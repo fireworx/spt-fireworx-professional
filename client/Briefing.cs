@@ -129,11 +129,11 @@ internal static class Briefing
             // quests of this map, of traders the player has met
             var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/quests/overview", "{}"));
             var quests = (reply["Quests"] as JArray ?? new JArray())
-                .Where(q => Discovery.KnowsTrader((string)q["TraderId"]) && (q["Maps"] as JArray ?? new JArray()).Any(m => QuestOverview.MapKeyOf((string)m) == map))
+                .Where(q => Discovery.KnowsTrader((string)q["TraderId"]) && KnownQuests.Show(q) && (q["Maps"] as JArray ?? new JArray()).Any(m => QuestOverview.MapKeyOf((string)m) == map))
                 .OrderBy(q => (string)q["Status"] == "Active" ? 0 : 1).ThenBy(q => (string)q["Name"])
                 .ToList();
             // quests without a map of their own (many repeatable ones) can be done here too: one line for them
-            var anyMap = (reply["Quests"] as JArray ?? new JArray()).Count(q => Discovery.KnowsTrader((string)q["TraderId"]) && !(q["Maps"] as JArray ?? new JArray()).Any(m => QuestOverview.MapKeyOf((string)m) != null));
+            var anyMap = (reply["Quests"] as JArray ?? new JArray()).Count(q => Discovery.KnowsTrader((string)q["TraderId"]) && KnownQuests.Show(q) && !(q["Maps"] as JArray ?? new JArray()).Any(m => QuestOverview.MapKeyOf((string)m) != null));
             if (quests.Count > 0)
             {
                 lines.Add("# QUESTS ON THIS MAP (" + quests.Count + ")");

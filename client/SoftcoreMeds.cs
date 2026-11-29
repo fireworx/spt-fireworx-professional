@@ -461,7 +461,7 @@ public static class SoftcoreDirect
                 chain = true; // after this plan the next need is looked at until the body is healed (author 2026-11-25: heal from start to end)
             }
 
-            if (item is FoodDrink && Plugin.AutoFood)
+            if (item is FoodDrink && Plugin.AutoFood && AutoFood.FromKey(item))
             {
                 // any food or drink is the trigger of the eat key: the need decides, the items of the quick slots are used last (AutoFood)
                 var pick = AutoFood.Choose(player, item, out var why, out var blocked);
@@ -486,7 +486,7 @@ public static class SoftcoreDirect
             {
                 amount = Mathf.Clamp(amount, 0f, food.HpPercent / food.MaxResource);
                 // only as much as the body needs (author 2026-11-25): the energy or water that is missing, not more than the item gives
-                var needed = item is FoodDrink eaten ? NeededAmount(health, eaten) : null;
+                var needed = item is FoodDrink eaten && !AutoFood.ByHand(eaten) ? NeededAmount(health, eaten) : null;
                 if (needed.HasValue)
                 {
                     if (needed.Value <= 0.001f)

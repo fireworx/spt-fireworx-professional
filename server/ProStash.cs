@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 using SPTarkov.Server.Core.Helpers.Profile;
 using SPTarkov.Server.Core.Models.Eft.Common;
 using SPTarkov.Server.Core.Models.Enums;
@@ -1124,6 +1124,8 @@ public static class ProStash
     private const string AmmoBase = "5485a8684bdc2da71d8b4567";
     private const string BarterBase = "5448eb774bdc2d0a728b4567";
     private const string MoneyBase = "543be5dd4bdc2deb348b4569";
+    private static readonly string[] FoodBases = ["5448e8d04bdc2ddf718b4569", "5448e8d64bdc2dce718b4568"];
+    private static readonly string[] MedBases = ["5448f3ac4bdc2dce718b4569", "5448f3a14bdc2d27728b4569", "5448f3a64bdc2d60728b456a"];
     /// <summary>Roubles, dollars and euros stack up to this many (author 2026-11-27, set in the client for the game).</summary>
     public const double MoneyStackMax = 500000;
 
@@ -1147,6 +1149,21 @@ public static class ProStash
         else if ((bool)itemHelper.IsOfBaseclass(template, new MongoId(MoneyBase)))
         {
             max = MoneyStackMax;
+        }
+        else if (FoodBases.Any(b => (bool)itemHelper.IsOfBaseclass(template, new MongoId(b))))
+        {
+            // food and medicine stack only when used up in one go (no fill level)
+            if (Convert.ToDouble(props?.MaxResource ?? 0) <= 1.01)
+            {
+                max = Math.Max(max, ProRules.FoodStacks);
+            }
+        }
+        else if (MedBases.Any(b => (bool)itemHelper.IsOfBaseclass(template, new MongoId(b))))
+        {
+            if (Convert.ToDouble(props?.MaxHpResource ?? 0) <= 1.01)
+            {
+                max = Math.Max(max, ProRules.MedStacks);
+            }
         }
 
         return max;
@@ -1262,20 +1279,7 @@ public static class ProStash
                     continue;
                 }
 
-                dynamic props = itemHelper.GetItem(group.Key.Tpl).Value.Properties;
-                double max = Convert.ToDouble(props?.StackMaxSize ?? 1);
-                if ((bool)itemHelper.IsOfBaseclass(group.Key.Tpl, new MongoId(AmmoBase)))
-                {
-                    max *= Math.Max(1, ProRules.AmmoStacks);
-                }
-                else if ((bool)itemHelper.IsOfBaseclass(group.Key.Tpl, new MongoId(BarterBase)))
-                {
-                    max = Math.Max(max, ProRules.BarterStacks); // barter items stack 1 in the database; the setting makes them stack
-                }
-                else if ((bool)itemHelper.IsOfBaseclass(group.Key.Tpl, new MongoId(MoneyBase)))
-                {
-                    max = MoneyStackMax;
-                }
+                double max = StackMax(itemHelper, group.Key.Tpl);
 
                 if (max <= 1)
                 {

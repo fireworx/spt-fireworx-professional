@@ -29,6 +29,8 @@ public static class SoftcoreWeight
     private static float _next;
     private static int _appliedStacks = -1;
     private static int _appliedBarter = -1;
+    private static int _appliedFood = -1;
+    private static int _appliedMed = -1;
     // the classes below the barter item class of the item database (electronics, tools, building material, household goods, jewelry, lubricant, battery, medical supplies, other)
     private static readonly HashSet<string> BarterClasses = new HashSet<string> { "57864a66245977548f04a81f", "57864c322459775490116fbf", "57864bb7245977548b3b66c2", "590c745b86f7743cc433c5f2", "57864e4c24597754843f8723", "57864c8c245977548867e7f1", "57864a3d24597754843f8721", "57864ada245977548638de91", "57864ee62459775490116fc1" };
     private static bool _stacksLogged;
@@ -55,6 +57,7 @@ public static class SoftcoreWeight
         _appliedAmmo = -1;
         _appliedStacks = -1;
         _appliedBarter = -1;
+        _appliedFood = -1;
         _appliedDrain = -1;
         _appliedLimit = -1f;
         _stamina = null;
@@ -83,6 +86,7 @@ public static class SoftcoreWeight
                 _appliedAmmo = -1;
                 _appliedStacks = -1;
                 _appliedBarter = -1;
+                _appliedFood = -1;
             }
 
             if (_appliedAmmo != Plugin.AmmoWeightPercent)
@@ -93,12 +97,14 @@ public static class SoftcoreWeight
                 }
             }
 
-            if (_appliedStacks != Plugin.AmmoStackMultiplier || _appliedBarter != Plugin.BarterStackMultiplier)
+            if (_appliedStacks != Plugin.AmmoStackMultiplier || _appliedBarter != Plugin.BarterStackMultiplier || _appliedFood != Plugin.FoodStackMultiplier || _appliedMed != Plugin.MedicalStackMultiplier)
             {
                 if (ApplyStacks(Plugin.AmmoStackMultiplier, Plugin.BarterStackMultiplier))
                 {
                     _appliedStacks = Plugin.AmmoStackMultiplier;
                     _appliedBarter = Plugin.BarterStackMultiplier;
+                    _appliedFood = Plugin.FoodStackMultiplier;
+                    _appliedMed = Plugin.MedicalStackMultiplier;
                 }
             }
 
@@ -135,6 +141,13 @@ public static class SoftcoreWeight
         }
     }
 
+    private static float Fill(object template, string name)
+    {
+        var type = template.GetType();
+        var value = type.GetField(name, Flags)?.GetValue(template) ?? type.GetProperty(name, Flags)?.GetValue(template);
+        return value == null ? 0f : Convert.ToSingle(value);
+    }
+
     /// <summary>The stack size of every ammunition type (not the boxes) multiplied; the original size is kept, so 1 gives it back.</summary>
     private static bool ApplyStacks(int factor, int barterFactor)
     {
@@ -160,7 +173,15 @@ public static class SoftcoreWeight
                 var parent = (type.GetProperty("_parent", Flags) ?? type.GetProperty("ParentId", Flags))?.GetValue(template)?.ToString();
                 var isBarter = parent != null && BarterClasses.Contains(parent);
                 var isMoney = parent == MoneyClass;
-                if (parent != AmmoClass && !isBarter && !isMoney)
+                // food and medicine stack only when they are used up in one go (no fill level)
+                var isFood = parent != null && ConsumableStacks.FoodClasses.Contains(parent);
+                var isMed = parent != null && ConsumableStacks.MedClasses.Contains(parent);
+                if ((isFood && Fill(template, "MaxResource") > 1.01f) || (isMed && Fill(template, "MaxHpResource") > 1.01f))
+                {
+                    continue;
+                }
+
+                if (parent != AmmoClass && !isBarter && !isMoney && !isFood && !isMed)
                 {
                     continue;
                 }
@@ -179,7 +200,7 @@ public static class SoftcoreWeight
                     OriginalStacks[template] = original;
                 }
 
-                var scaled = isMoney ? MoneyStack : Math.Max(1, original * (isBarter ? barterFactor : factor)); // money stacks are fixed (author 2026-11-27)
+                var scaled = isMoney ? MoneyStack : Math.Max(1, original * (isBarter ? barterFactor : isFood ? Plugin.FoodStackMultiplier : isMed ? Plugin.MedicalStackMultiplier : factor)); // money stacks are fixed (author 2026-11-27)
                 if (property != null && property.CanWrite)
                 {
                     property.SetValue(template, scaled);
@@ -202,10 +223,10 @@ public static class SoftcoreWeight
             return false;
         }
 
-        if (!_stacksLogged || _appliedStacks != factor || _appliedBarter != barterFactor)
+        if (!_stacksLogged || _appliedStacks != factor || _appliedBarter != barterFactor || _appliedFood != Plugin.FoodStackMultiplier || _appliedMed != Plugin.MedicalStackMultiplier)
         {
             _stacksLogged = true;
-            Plugin.Log("Immersion stacks: " + count + " ammo and barter templates now stack " + factor + " (ammo) and " + barterFactor + " (barter) times as high.");
+            Plugin.Log("Immersion stacks: " + count + " ammo and barter templates now stack " + factor + " (ammo) and " + barterFactor + " (barter) times as high; food " + Plugin.FoodStackMultiplier + ", medicine " + Plugin.MedicalStackMultiplier + ".");
         }
 
         return true;

@@ -24,6 +24,15 @@ internal sealed class StackWithFillPatch : ModulePatch
                 return;
             }
 
+            // stacked food and medicine (author 2026-11-29): used up in one go, so only the number of the stack
+            var food = item.GetItemComponent<EFT.InventoryLogic.FoodDrinkComponent>();
+            var kit = item.GetItemComponent<EFT.InventoryLogic.MedKitComponent>();
+            if ((food != null && food.MaxResource <= 1.01f) || (kit != null && kit.MaxHpResource <= 1))
+            {
+                __instance.CurrentItemValue = "<color=" + GridItemView.GetStackColor(item) + ">x" + item.StackObjectsCount + "</color>";
+                return;
+            }
+
             var resource = item.GetItemComponent<EFT.InventoryLogic.ResourceComponent>();
             if (resource == null)
             {

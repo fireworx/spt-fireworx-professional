@@ -71,7 +71,7 @@ public sealed class NeedsResponse
 /// <summary>
 /// What is still needed in the hideout, for the pocket menu (and the automatic wishlist): the materials of the next level of every station
 /// whose own station requirements are met (a station behind an unbuilt station is left out), the tools of every recipe that can be crafted,
-/// and the stock of water filter and fuel that should always be in the stash.
+/// and the stock the player wants to keep in the stash.
 /// </summary>
 public static class ProNeeds
 {
@@ -79,8 +79,9 @@ public static class ProNeeds
     internal const string ExpeditionaryTank = "5d1b371186f774253763a656";
     internal const string MetalTank = "5d1b36a186f7742523398433";
 
-    public static NeedsResponse Get(MongoId sessionId, ProfileHelper profiles, HideoutTable table, SPTarkov.Server.Core.Helpers.Quest.QuestHelper quests, SPTarkov.Server.Core.Utils.JsonUtil json)
+    public static NeedsResponse Get(MongoId sessionId, ProfileHelper profiles, HideoutTable table, SPTarkov.Server.Core.Helpers.Quest.QuestHelper quests, SPTarkov.Server.Core.Utils.JsonUtil json, IServiceProvider services)
     {
+        ProStock.Services = services;
         var response = new NeedsResponse();
         try
         {
@@ -149,11 +150,7 @@ public static class ProNeeds
             }
 
             response.Tools = tools.Where(t => t.Key != "").Select(t => new HideoutCostEntry { Tpl = t.Key, Count = t.Value, Stash = ProHideout.InStash(stash, t.Key) }).ToList();
-            response.Reserves =
-            [
-                new HideoutCostEntry { Tpl = WaterFilter, Count = 1, Stash = ProHideout.InStash(stash, WaterFilter) },
-                new HideoutCostEntry { Tpl = ExpeditionaryTank, Count = 1, Stash = ProHideout.InStash(stash, ExpeditionaryTank) + ProHideout.InStash(stash, MetalTank) },
-            ];
+            response.Reserves = ProStock.Needs(pmc, table, stash); // the stock the player wants (author 2026-11-29)
             response.Quests = QuestHandovers(sessionId, pmc, stash, quests, response.QuestList);
             response.CraftList = ProWishCraft.Sources(pmc, table, stash);
             response.Crafts = ProWishCraft.Needs(pmc, table, stash);

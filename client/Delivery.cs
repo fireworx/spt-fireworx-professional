@@ -113,7 +113,7 @@ internal static class Delivery
         return Task.FromResult(groups);
     }
 
-    private static Task<bool> TakeOut(Player player, Item item) => _fromStash ? RentStashScreen.DiscardFromStash(item) : LocalTrade.Take(player, item, item.StackObjectsCount);
+    private static Task<bool> TakeOut(Player player, Item item) => _fromStash ? RentStashScreen.DiscardFromStash(item) : LocalTrade.Take(player, item, item.StackObjectsCount, true);
 
     private static Task<bool> PutBack(Player player, Item item) => _fromStash ? RentStashScreen.PutBackIntoStash(item) : LocalTrade.Give(player, item);
 

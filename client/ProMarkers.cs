@@ -39,6 +39,9 @@ internal static class ProMarkers
     internal const float BodyReach = 3f;
 
     internal static readonly List<Marker> User = new List<Marker>();
+    /// <summary>The map reads its markers again.</summary>
+    internal static void Refreshed() => Changed?.Invoke();
+
     internal static List<(Vector3 Position, bool Mine)> Bodies = new List<(Vector3, bool)>();
 
     /// <summary>The markers or the bodies changed (the provider of the map draws them again).</summary>

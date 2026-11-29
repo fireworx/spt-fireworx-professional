@@ -55,10 +55,11 @@ The core (exfils, transits, the state of the map) is based on code under the MIT
   checked by the server.
   With the mod Hideout In Progress (tyfon7) installed, what it already took for a station counts as paid, and its contributions are cleared when the level is built here.
   `TRANSFER ITEMS` hands in material for a station ahead of time, first what you carry, then from the stash (up to what the level still needs); the server remembers it in `hideout-progress/<profile id>.json` in the mod folder and counts it as paid.
-* PROFESSIONAL menu (the last tab `POCKET MENU` of the inventory screen in a raid; left column: works anywhere in a raid; right column: the hideout menu, only in a hideout zone): Quests by map, Hideout needs by station, Missing tools, Stock to keep (water filter, fuel tank), Keys by map (keys with fewer than 2 usable copies), Needs overview, Map, Cases and the tile `Set hideout position here`.
-* Auto wishlist (setting `Auto Wishlist`): the hideout group of the wishlist follows what is still missing (material of the next levels, tools, water filter and fuel in the stash); your own entries stay.
+* PROFESSIONAL menu (the last tab `POCKET MENU` of the inventory screen in a raid; left column: works anywhere in a raid; right column: the hideout menu, only in a hideout zone): Quests by map, Hideout needs by station, Missing tools, Stock to keep (how many of an item you want in the stash, set with KEEP in the handbook; the item or its ingredients are wishlisted while missing), Keys by map (keys with fewer than 2 usable copies carried, in the stash and in the key ring; 1 when keys have no use limit; the auto wishlist follows the same rule), Needs overview, Map, Cases and the tile `Set hideout position here`.
+* Auto wishlist (setting `Auto Wishlist`): the hideout group of the wishlist follows what is still missing (material of the next levels, tools, your stock to keep); your own entries stay.
 * `Key ring` and `Map case` (zone menu, PROFESSIONAL menu and as tiles below the special slots of the inventory): keys (up to three copies of each) and maps that stay with the profile; keys open doors and containers like carried keys.
 * `Exit and save` leaves the raid like the normal extraction.
+* Hideout tiles show fuel and filters, running times and an arrow where material can be handed in.
 
 **Modify and Edit Build** (right-click menu of a weapon you carry, not an equipped one; needs the workbench at level 1):
 in a hideout zone and at a trader. With the **Leatherman Multitool** and the **#FireKlean gun lube** in your inventory you
@@ -66,6 +67,13 @@ can change weapon parts that are otherwise locked anywhere in the raid. The part
 offered. Edit Build opens the weapon builds screen on that weapon.
 
 Taking and sending items gives no Looting/Searching XP either.
+
+## Safety and comfort
+
+* **Stash backups:** at every server start the stash, rented stashes, key ring and map case are copied to `backups/` in the mod folder (the last ten). Restore one in the mod settings, section Debug (admin).
+* **Stock to keep:** press `KEEP` at an item in the handbook; while fewer full ones lie in the stash, the item or the ingredients of its craft are wishlisted.
+* **Auto Bot Cap** (section Bots, off by default, needs ABPS and ORBIT): the bot limit of a map follows the frame rate, half of it scavs, half PMCs.
+* **Stacks:** food and medicine that are used up in one go can stack (settings Food / Medical Stack Multiplier).
 
 ## Quests by map
 
@@ -177,6 +185,8 @@ In a hideout or trader zone a note appears at the bottom right ("Hideout zone en
 * **Hideout zone:** the inventory key shows the stash next to your gear (bar `SORT` / `TIDY UP` above it), and the last tab `POCKET MENU` has the hideout menu in its right column.
 * **Trader door:** looking at the door of the trader offers `Visit` (his trade screen); the inventory shows his rented stash with his buttons.
 ## Compatibility
+
+Incompatible mods (SimpleCrosshair, RaidSettingsSkipper, KeepLockedCases, UnlockExtractions) are named on the start screen and START stays off until they are removed.
 
 * **Wishlist Extended** ([danx91](https://github.com/danx91/WishlistExtended)): its item counts are cached and are not
   updated by changes that go through the server (mail, stash window, stations, crafts, delivery). After such a change this

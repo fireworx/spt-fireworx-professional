@@ -14,7 +14,7 @@ namespace Professional;
 /// Addon for the Profi mod: trader exits no longer end the raid, they offer the trader screen;
 /// the hideout exit offers a menu. Profi itself is not modified, its exfil trigger is patched on top.
 /// </summary>
-[BepInPlugin("com.fireworx.professional", "FireWorx-PROFESSIONAL", "1.0.0")]
+[BepInPlugin("com.fireworx.professional", "FireWorx-PROFESSIONAL", "1.1.0")]
 [BepInDependency("com.egbog.openbarters", BepInDependency.DependencyFlags.SoftDependency)]
 public class Plugin : BaseUnityPlugin
 {
@@ -49,6 +49,7 @@ public class Plugin : BaseUnityPlugin
     private static ConfigEntry<float> _sleepHydration;
     private static ConfigEntry<int> _lootHours;
     private static ConfigEntry<bool> _traderLevel;
+    private static ConfigEntry<bool> _skillLevel;
     private static ConfigEntry<bool> _questWait;
     private static ConfigEntry<bool> _surgeryLock;
     public static bool BlockMovementDuringSurgery => _surgeryLock?.Value ?? false;
@@ -118,6 +119,10 @@ public class Plugin : BaseUnityPlugin
 
     /// <summary>Immersion (author 2026-11-25, default off): DynamicMaps does not show the dropped vests and backpacks by itself, the player marks his loot with the marker button.</summary>
     public static bool ManualMarkLoot => _manualMarkLoot?.Value ?? false;
+    private static ConfigEntry<bool> _hideBodies;
+    private static ConfigEntry<bool> _hideQuests;
+    public static bool HideUnknownQuests => _hideQuests?.Value ?? false;
+    public static bool HideStrangerBodies => _hideBodies?.Value ?? true;
 
     /// <summary>Immersion (author 2026-11-25, default on): the add-on shows its crosshair; off = none.</summary>
     public static bool ShowCrosshair => _showCrosshair?.Value ?? true;
@@ -161,12 +166,21 @@ public class Plugin : BaseUnityPlugin
     public static bool DebugMenuEnabled => (_debugMenu?.Value ?? false) && DebugAccess.Allowed;
     public static KeyboardShortcut DebugMenuKey => _debugMenuKey?.Value ?? new KeyboardShortcut(KeyCode.F2);
     public static KeyboardShortcut DebugTravelKey => _debugTravelKey?.Value ?? new KeyboardShortcut(KeyCode.F3, KeyCode.LeftControl);
+    private static ConfigEntry<bool> _autoBotCap;
+    private static ConfigEntry<int> _botFps, _botCapMin, _botCapMax, _botMinutes, _botDropPercent, _botDropSeconds;
+    public static bool AutoBotCap => _autoBotCap?.Value ?? false;
+    public static int BotTargetFps => _botFps?.Value ?? 60;
+    public static int BotCapMinimum => _botCapMin?.Value ?? 8;
+    public static int BotCapMaximum => _botCapMax?.Value ?? 40;
+    public static int BotCheckMinutes => _botMinutes?.Value ?? 5;
+    public static int BotDropPercent => _botDropPercent?.Value ?? 10;
+    public static int BotDropSeconds => _botDropSeconds?.Value ?? 3;
     /// <summary>Tells the server the production times set in the BepInEx menu (0 = the server's own data).</summary>
     public static void PushRules()
     {
         try
         {
-            var body = Newtonsoft.Json.JsonConvert.SerializeObject(new { WaterSeconds = _waterSeconds?.Value ?? 0f, BitcoinSeconds = _bitcoinSeconds?.Value ?? 0f, LootHours = (double)LootHours, AmmoStacks = AmmoStackMultiplier, BarterStacks = BarterStackMultiplier, TraderLevelRequired = TraderLevelRequired, QuestWaitOriginal = QuestWaitOriginal, KeyUses = KeyUsesSetting });
+            var body = Newtonsoft.Json.JsonConvert.SerializeObject(new { WaterSeconds = _waterSeconds?.Value ?? 0f, BitcoinSeconds = _bitcoinSeconds?.Value ?? 0f, LootHours = (double)LootHours, AmmoStacks = AmmoStackMultiplier, BarterStacks = BarterStackMultiplier, FoodStacks = FoodStackMultiplier, MedStacks = MedicalStackMultiplier, TraderLevelRequired = TraderLevelRequired, SkillLevelRequired = SkillLevelRequired, QuestWaitOriginal = QuestWaitOriginal, KeyUses = KeyUsesSetting });
             SPT.Common.Http.RequestHandler.PostJson("/pro/rules", body);
         }
         catch (Exception e)
@@ -220,6 +234,9 @@ public class Plugin : BaseUnityPlugin
     public static bool KeepRaidTime => _keepRaidTime?.Value ?? true;
     public static float SleepEnergy => _sleepEnergy?.Value ?? 4f;
     public static int BarterStackMultiplier => _barterStacks?.Value ?? 1;
+    private static ConfigEntry<int> _foodStacks, _medStacks;
+    public static int FoodStackMultiplier => _foodStacks?.Value ?? 1;
+    public static int MedicalStackMultiplier => _medStacks?.Value ?? 1;
     public static bool QuestWaitOriginal => _questWait?.Value ?? false;
     private static ConfigEntry<bool> _traderMarkers;
     private static ConfigEntry<float> _traderMarkerDistance;
@@ -246,6 +263,7 @@ public class Plugin : BaseUnityPlugin
     /// <summary>Immersion (author 2026-11-28): how often a key opens a door; 0 = no limit (default), 1 to 40 = that many, -1 = as the game has it.</summary>
     public static int KeyUsesSetting => _keyUses?.Value ?? 0;
     public static bool TraderLevelRequired => _traderLevel?.Value ?? true;
+    public static bool SkillLevelRequired => _skillLevel?.Value ?? true;
     public static int LootHours => _lootHours?.Value ?? 48;
     public static bool RegenOn => _regenOn?.Value ?? true;
     public static int RegenFactor => _regenFactor?.Value ?? 100;
@@ -342,6 +360,9 @@ public class Plugin : BaseUnityPlugin
         _handbookKnown = Config.Bind("Immersion Settings", "Handbook Shows Only Known", false, "On = the handbook window (menu Anywhere) shows only the items you have examined, as the handbook of the game does for items you have not seen. Off = every item.");
         _searchTime = Config.Bind("Immersion Settings", "Search Time", 100, new ConfigDescription("How long it takes until the items of a container or a body show when you open it (the search), in percent of the game's own time (it includes your Attention skill). 100 = as the game does it, 50 = half the time, 0 = at once.", new AcceptableValueRange<int>(0, 100)));
         _showCrosshair = Config.Bind("Immersion Settings", "Show Crosshair", true, "On = the add-on draws a crosshair in the middle of the screen (hidden in menus, while healing and reloading, aiming, sprinting, at doors and anything you can use, in free look, and without a weapon, knife or grenade in the hands). Off = no crosshair.");
+        _hideBodies = Config.Bind("Immersion Settings", "Map Hides Stranger Bodies", true, "On (default) = the DynamicMaps map does not show the bodies of those you did not kill; a body shows once you have searched it. Your own kills show as before. Off = DynamicMaps shows all bodies.");
+        _hideBodies.SettingChanged += (s, e) => ProMarkers.Refreshed();
+        _hideQuests = Config.Bind("Immersion Settings", "Hide Unknown Quests", false, "On = a quest a trader offers is known only after you have been at that trader since he offers it: until then it is not in the briefing, Quests by map and the needs overview. Accepted quests are always shown. Off (default) = all quests of the traders you have met.");
         _manualMarkLoot = Config.Bind("Immersion Settings", "Manual Mark Your Loot", false, "On = the DynamicMaps map does not show your dropped backpacks (and vests) by itself any more; you mark your loot yourself with the marker button (MARK LOOT in a loot screen). Off = DynamicMaps shows them as before.");
         _hideUnknownDoors = Config.Bind("Immersion Settings", "Hide Unknown Doors On Map", true, "On = the DynamicMaps map shows a locked door only after you looked at that door (red without its key, green with it). Off = every locked door is shown.");        _ammoWeight = Config.Bind("Immersion Settings", "Ammo Weight Percent", 100, new ConfigDescription("Weight of ammunition and ammo boxes in percent of the normal weight (0 = weightless). Takes effect in the main menu and at the next raid.", new AcceptableValueRange<int>(0, 100)));
         _limitFactor = Config.Bind("Immersion Settings", "Weight Limit Multiplier", 1f, new ConfigDescription("Multiplies the weight limits from which the character gets slower and tired, and the inertia limit (1 = normal, 3 = three times as much).", new AcceptableValueRange<float>(1f, 3f)));
@@ -388,9 +409,15 @@ public class Plugin : BaseUnityPlugin
             "The Escape from Tarkov button of the main menu starts the raid at once: PMC, on the one map Profi leaves open.");
         _sleepEnergy = Config.Bind("Rest", "Energy Per Hour", 4f, new ConfigDescription("How much energy sleeping costs per hour slept.", new AcceptableValueRange<float>(0f, 30f)));
         _barterStacks = Config.Bind("Immersion Settings", "Barter Stack Multiplier", 1, new ConfigDescription("Barter items (nails, wires, bolts, tools ...) normally do not stack at all. With 5 five of one kind fit into one stack, with 10 ten. 1 = as the game has it. The hideout, crafts and quest hand-ins take exactly as many as they need out of a stack. Takes effect in the main menu and at the next raid; Tidy up merges the stacks.", new AcceptableValueRange<int>(1, 10)));
+        _foodStacks = Config.Bind("Immersion Settings", "Food Stack Multiplier", 1, new ConfigDescription("How many of one food or drink fit into one stack. Only things that are used up in one go (no fill level). 1 = as the game has it. Using one takes one off the stack.", new AcceptableValueRange<int>(1, 10)));
+        _medStacks = Config.Bind("Immersion Settings", "Medical Stack Multiplier", 1, new ConfigDescription("How many of one medical item fit into one stack. Only things used up in one go (bandage, splint, morphine, stimulators ...), not medkits and others with a fill level. 1 = as the game has it. Using one takes one off the stack.", new AcceptableValueRange<int>(1, 10)));
+        _foodStacks.SettingChanged += (s, e) => PushRules();
+        _medStacks.SettingChanged += (s, e) => PushRules();
         _lootHours = Config.Bind("Immersion Settings", "Loot Stays Hours", 48, new ConfigDescription("How long the loot of a map stays as you left it, in hours of raid time (the hours slept count). After that the kept loot of the map is deleted and the map is generated anew at the next raid there. 24 = a day, 48 = two days, 168 = a week.", new AcceptableValueRange<int>(1, 720)));
         _traderLevel = Config.Bind("Immersion Settings", "Trader Level Required", true, "On = a station upgrade can also need a trader loyalty level (as in the game). Off = trader levels are no requirement: the station windows do not show them and the upgrade does not wait for them.");
         _traderLevel.SettingChanged += (s, e) => PushRules();
+        _skillLevel = Config.Bind("Immersion Settings", "Skill Level Required", true, "On = a station upgrade (and some crafts) can also need a skill level (as in the game). Off = skill levels are no requirement: the station windows do not show them and the upgrade does not wait for them.");
+        _skillLevel.SettingChanged += (s, e) => PushRules();
         _questWait = Config.Bind("Immersion Settings", "Quest Wait Times", false, "On = the waiting times between quests as the game has them (a follow-up quest can take hours until a trader offers it). Off (default) = no waiting time. Takes effect when the quest list is read again (restart the game).");
         _questWait.SettingChanged += (s, e) => PushRules();
         _traderMarkers = Config.Bind("Immersion Settings", "Trader Markers", true, "On (default) = a floating marker above the door of a trader: green with the name when you have met the trader, red 'Unknown trader' when not. Off = none (you find the doors yourself).");
@@ -409,7 +436,11 @@ public class Plugin : BaseUnityPlugin
         }
 
         _keyUses = Config.Bind("Immersion Settings", "Key Uses", 0, new ConfigDescription("How often a key opens a door before it is used up. 0 (default) = no limit, 1 to 40 = that many uses, -1 = as the game has it (every key its own number). Keys already worn out stay as they are.", new AcceptableValueRange<int>(-1, 40)));
-        _keyUses.SettingChanged += (s, e) => PushRules();
+        _keyUses.SettingChanged += (s, e) =>
+        {
+            PushRules();
+            WishlistSync.Request(); // the number of copies wanted changes
+        };
         _surgeryLock = Config.Bind("Immersion Settings", "Block Movement While Surgery", false, "On = while you use the CMS kit or the Surv12 field surgical kit you cannot move (you are busy with the operation). Off (default) = you can walk meanwhile, as in the game.");
         _regenOn = Config.Bind("Hideout", "Hideout Regeneration", true, "On = while you are in a hideout zone, health, energy and hydration come back by the bonuses of the stations you built (the rates the game shows in the station windows, per hour of game time). Sleeping adds the hours slept. Off = no regeneration here.");
         _regenFactor = Config.Bind("Hideout", "Hideout Regeneration Factor", 100, new ConfigDescription("How fast the stations regenerate, in percent of the rates the game gives (100 = as the game does it, 200 = twice as fast).", new AcceptableValueRange<int>(0, 1000)));
@@ -467,7 +498,7 @@ public class Plugin : BaseUnityPlugin
         _siphonMax = Config.Bind("Fuel", "Fuel Per Car Max", 15,
             new ConfigDescription("Most fuel units a car holds.", new AcceptableValueRange<int>(0, 100)));
         _scanKey = Config.Bind(DebugSection, "Vehicle Scan Key", new KeyboardShortcut(KeyCode.F8),
-            "In a raid: writes the vehicle-like objects within 40 m and the carried fuel tanks / silicone tube into the log (finding aid for the fuel idea).");
+            "In a raid, only with Debug Menu on: writes the vehicle-like objects within 40 m and the carried fuel tanks / silicone tube into the log (finding aid). Takes a short moment.");
         _debugTravel = Config.Bind(DebugSection, "Debug Travel", false,
             "Debug fast travel: the key below opens a list of every trader point and your hideout, on all maps, in a raid. Free and without the raid clock. On the map you stand on you are put there at once; on another map a transit starts and Profi places you at the point. Off by default.");
         _debugTravelKey = Config.Bind(DebugSection, "Debug Travel Key", new KeyboardShortcut(KeyCode.F3, KeyCode.LeftControl),
@@ -482,6 +513,14 @@ public class Plugin : BaseUnityPlugin
             "Parts of the names of construction vehicles and barrels (comma separated, no case): they hold the fuel of a car times the Heavy Fuel Factor.");
         _siphonHeavyFactor = Config.Bind("Fuel", "Heavy Fuel Factor", 2f, new ConfigDescription("How much more fuel construction vehicles and barrels hold than a car.", new AcceptableValueRange<float>(0f, 20f)));
 
+        _autoBotCap = Config.Bind("Bots", "Auto Bot Cap", false,
+            "Sets the most bots alive on a map by the frame rate, in the running raid (needs ABPS and ORBIT). Below the target minus the reserve for some seconds the cap goes down by 1; at the target for some minutes with the cap used up it goes up by 1. Every change is written into the Max Bots setting of ABPS for the map. Half of the cap is held for scavs, the rest for PMCs, also the starting bots (set on the ABPS server in memory). A map starts with 10 (5 and 5). Off by default.");
+        _botFps = Config.Bind("Bots", "Target FPS", 60, new ConfigDescription("The frame rate that is to be held.", new AcceptableValueRange<int>(60, 144)));
+        _botCapMin = Config.Bind("Bots", "Bot Cap Minimum", 8, new ConfigDescription("Never fewer than this many bots as the cap.", new AcceptableValueRange<int>(1, 50)));
+        _botCapMax = Config.Bind("Bots", "Bot Cap Maximum", 40, new ConfigDescription("Never more than this many bots as the cap.", new AcceptableValueRange<int>(5, 60)));
+        _botMinutes = Config.Bind("Bots", "Bot Check Minutes", 5, new ConfigDescription("How many minutes of play at the target before the cap goes up by 1.", new AcceptableValueRange<int>(1, 15)));
+        _botDropPercent = Config.Bind("Bots", "Drop Reserve Percent", 10, new ConfigDescription("How far below the target the frame rate may fall (10 percent of 60 = 54 fps).", new AcceptableValueRange<int>(0, 30)));
+        _botDropSeconds = Config.Bind("Bots", "Drop After Seconds", 3, new ConfigDescription("How long the frame rate must stay below that before the cap goes down by 1. After a change it waits a minute.", new AcceptableValueRange<int>(1, 30)));
         _fileLog = Config.Bind(DebugSection, "Write Log File", false,
             "Write FireWorx-PRO.client.<date>_<time>.log (a new file for every game start) next to the plugin (older ones are moved into a \"logs\" folder there) with the add-on's own lines and extra detail (for bug reports). Restart the game after changing it.");
         MoveOldDebugValues();
@@ -516,6 +555,9 @@ public class Plugin : BaseUnityPlugin
         EnablePatch(new SearchXpPatch(), "SearchXpPatch");
         EnablePatch(new StackWithFillPatch(), "StackWithFillPatch");
         EnablePatch(new TransitTimePatch(), "TransitTimePatch");
+        EnablePatch(new StackedUsePatch(), "StackedUsePatch");
+        EnablePatch(new QuickSlotUsePatch(), "QuickSlotUsePatch");
+        EnablePatch(new BotCapSettingsPatch(), "BotCapSettingsPatch");
         EnablePatch(new TransitWithoutEndPatch(), "TransitWithoutEndPatch");
         EnablePatch(new PlaceOneFromStackPatch(), "PlaceOneFromStackPatch");
         EnablePatch(new NoAddModAnimationPatch(), "NoAddModAnimationPatch");
@@ -660,6 +702,9 @@ public class Plugin : BaseUnityPlugin
         ModHelp.Tick();
         Perf.Mark("DynamicMapsCompat"); DynamicMapsCompat.Tick();
         Perf.Mark("SoftcoreWeight"); SoftcoreWeight.Tick();
+        Perf.Mark("BotCap"); BotCap.Tick();
+        Perf.Mark("InventoryBehind"); InventoryBehind.Tick();
+        Perf.Mark("QuestItemsLive"); QuestItemsLive.Tick();
         Perf.Mark("SoftcoreWait"); SoftcoreWait.Tick();
         Perf.Mark("UseSpeed"); UseSpeed.Tick();
         Perf.Mark("Crosshair"); Crosshair.Tick();
@@ -675,7 +720,9 @@ public class Plugin : BaseUnityPlugin
         Perf.Mark("VehicleFuel"); VehicleFuel.Tick();
         Perf.Mark("MailKeepSync"); MailKeepSync.Tick();
         Perf.Mark("KnownGear"); KnownGear.Tick();
-        if (_scanKey != null && !MessagesPanel.IsOpen && _scanKey.Value.IsDown() && IsInRaid())
+        // only with the debug menu on (2026-11-29: it ran on every F8, a hitch of 375 ms that the timing booked on KnownGear)
+        Perf.Mark("VehicleScan");
+        if (DebugMenuEnabled && _scanKey != null && !MessagesPanel.IsOpen && _scanKey.Value.IsDown() && IsInRaid())
         {
             VehicleScan.Scan(40f);
         }

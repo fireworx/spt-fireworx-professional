@@ -159,7 +159,7 @@ public static class WishlistSync
             }
         }
 
-        // keys of all maps with fewer than the wanted usable copies (keys wear out)
+        // keys of all maps with fewer than the wanted usable copies (carried, stash and key ring): 2, with keys without a limit 1 (the server says it)
         try
         {
             var keys = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/keys", Keyring.OwnedBody()));
@@ -171,7 +171,7 @@ public static class WishlistSync
                     foreach (var key in map["Keys"] as JArray ?? new JArray())
                     {
                         var tpl = (string)key["Tpl"];
-                        if (Have(tpl, (int?)key["Stash"] ?? 0) < wanted)
+                        if (Have(tpl, (int?)key["Stash"] ?? 0) + Keyring.Count(tpl) < wanted) // the keys of the ring count too (author 2026-11-29)
                         {
                             list.Add(tpl);
                         }

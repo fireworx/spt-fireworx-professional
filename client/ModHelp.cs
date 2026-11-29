@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -43,7 +43,8 @@ internal static class ModHelp
         },
         ["STOCK TO KEEP"] = new[]
         {
-            "Items you should keep because quests or the hideout will need them later.",
+            "How many of an item you want in your stash. Add items with KEEP in the Handbook; change or remove them here. Only full ones count, variants do not count together.",
+            "While some are missing, the item, its ingredients or both go on the wishlist (the setting Auto Wishlist). Ingredients: one level of a recipe of a station you have built, tools once.",
         },
         ["GUNSMITH HELPER"] = new[]
         {
@@ -52,7 +53,8 @@ internal static class ModHelp
         },
         ["KEYS BY MAP"] = new[]
         {
-            "The keys of each map and whether you have them.",
+            "The keys of each map that are missing. Carried keys, the stash and the key ring count.",
+            "Wanted are 2 copies of each key (keys wear out), with the setting Key Uses at 0 (no limit) 1. The auto wishlist follows the same rule; the key ring holds up to 3.",
         },
         ["HANDBOOK"] = new[]
         {
@@ -77,6 +79,8 @@ internal static class ModHelp
         ["HIDEOUT"] = new[]
         {
             "The overview of your stations as tiles: it shows whether a station is on, crafting, ready or can be upgraded. A click opens the menu of the station.",
+            "The bottom left corner of a tile: fuel and filters inside and how long they last (a warning when empty), the time of the scav case and the circle of cultists or that they can be used, the next training, running and finished crafts.",
+            "A green arrow in the bottom right corner of a tile: something for its next level can be handed in now (TRANSFER ITEMS), from what you carry or the stash.",
             "Stations whose conditions are not met yet are not shown.",
         },
         ["STATIONS"] = new[]
@@ -155,6 +159,7 @@ internal static class ModHelp
             "PERSISTENT LOOT shows how long the loot of each map is kept and can wipe it (two presses).",
             "PROFILES saves all settings under a name of your own on the server. SAVE, LOAD, UPDATE (two presses) and DELETE (two presses). PRESET profiles come with the mod.",
             "EMERGENCY leaves the raid and saves (two presses), for when the Exit and save entry of the menus is missing.",
+            "DEBUG (admin): STASH BACKUPS lists the copies of your stash made at every start of the server; RESTORE (two presses) brings one back at the next start.",
         },
         ["MOD HANDBOOK"] = new[]
         {

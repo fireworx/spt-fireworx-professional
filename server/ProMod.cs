@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Linq;
 using SPTarkov.DI.Annotations;
 using SPTarkov.Server.Core.DI;
@@ -19,7 +19,7 @@ public class ModMetadata : IModMetadata
     public string ModGuid { get; init; } = "com.fireworx.professional";
     public string Name { get; init; } = "PROFESSIONAL";
     public string Author { get; init; } = "FireWorx";
-    public SemanticVersioning.Version Version { get; init; } = new("1.0.0");
+    public SemanticVersioning.Version Version { get; init; } = new("1.1.0");
     public SemanticVersioning.Range SptVersion { get; init; } = new("~4.1.6");
     public bool HasPrepatcher { get; init; }
     public string? Url { get; init; }
@@ -154,7 +154,7 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
     new RouteAction(
         "/pro/needs",
         (_, _, sessionID, _, _) =>
-            ValueTask.FromResult<object>(jsonUtil.Serialize(ProNeeds.Get(sessionID, profileHelper, hideoutTable, questHelper, jsonUtil)) ?? "{}"),
+            ValueTask.FromResult<object>(jsonUtil.Serialize(ProNeeds.Get(sessionID, profileHelper, hideoutTable, questHelper, jsonUtil, services)) ?? "{}"),
         typeof(UnlockRequest) // body is ignored
     ),
     new RouteAction(
@@ -241,7 +241,7 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
     new RouteAction(
         "/pro/briefing",
         (_, _, sessionID, _, _) =>
-            ValueTask.FromResult<object>(jsonUtil.Serialize(ProBriefing.Handle(sessionID, profileHelper, services)) ?? "{}"),
+            ValueTask.FromResult<object>(jsonUtil.Serialize(ProBriefing.Handle(sessionID, profileHelper, services, hideoutTable)) ?? "{}"),
         typeof(UnlockRequest) // body is ignored
     ),
     new RouteAction<UnpackRequest>(
@@ -531,6 +531,41 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
         (_, _, sessionID, _, _) =>
             ValueTask.FromResult<object>(jsonUtil.Serialize(ProTransits.ResetNetwork(sessionID, profileHelper)) ?? "{}"),
         typeof(UnlockRequest) // body is ignored
+    ),
+    new RouteAction<StockRequest>(
+        "/pro/stock/list",
+        (_, _, sessionID, _, _) =>
+        {
+            ProStock.Services = services;
+            return ValueTask.FromResult(jsonUtil.Serialize(ProStock.List(sessionID, profileHelper, hideoutTable)) ?? "{}");
+        }
+    ),
+    new RouteAction<StockRequest>(
+        "/pro/stock/set",
+        (_, payload, sessionID, _, _) =>
+        {
+            ProStock.Services = services;
+            return ValueTask.FromResult(jsonUtil.Serialize(ProStock.Set(sessionID, payload, profileHelper, hideoutTable)) ?? "{}");
+        }
+    ),
+    new RouteAction<BackupRequest>(
+        "/pro/incompatible",
+        (_, _, _, _, _) => ValueTask.FromResult(jsonUtil.Serialize(new { Mods = ProIncompatible.Found() }) ?? "{}")
+    ),
+    new RouteAction<BackupRequest>(
+        "/pro/backups/list",
+        (_, _, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProBackup.List(sessionID.ToString())) ?? "{}")
+    ),
+    new RouteAction<BackupRequest>(
+        "/pro/backups/restore",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(ProAdmin.Allowed(sessionID, profileHelper) ? jsonUtil.Serialize(ProBackup.Order(sessionID.ToString(), payload)) ?? "{}" : "{\"Ok\":false,\"Error\":\"not allowed\"}")
+    ),
+    new RouteAction<BotCapRequest>(
+        "/pro/botcap",
+        (_, payload, _, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProBotCap.Apply(payload)) ?? "{}")
     ),
     new RouteAction(
         "/pro/debug/allowed",
@@ -870,6 +905,8 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
 public sealed class MailRequest : IRequestData
 {
     public List<string>? RootIds { get; set; }
+    /// <summary>What stays of an item of a message (stacks dragged out in part); 0 = nothing.</summary>
+    public Dictionary<string, int>? Counts { get; set; }
 }
 
 /// <summary>Items the player sends to the hideout from inside a raid.</summary>
@@ -1473,6 +1510,8 @@ public static class ProMail
         try
         {
             var taken = new HashSet<string>(request.RootIds ?? []);
+            var counts = request.Counts ?? new Dictionary<string, int>();
+            taken.UnionWith(counts.Where(c => c.Value <= 0).Select(c => c.Key));
             var profile = profiles.GetFullProfile(sessionId);
             foreach (var message in Pending(profile).ToList())
             {
@@ -1481,6 +1520,13 @@ public static class ProMail
                 {
                     var remove = new HashSet<string>(WithChildren(root, data).Select(x => x.Id.ToString()));
                     data.RemoveAll(x => remove.Contains(x.Id.ToString()));
+                }
+
+                foreach (var root in Roots(message).Where(x => counts.TryGetValue(x.Id.ToString(), out var count) && count > 0).ToList())
+                {
+                    root.Upd ??= new SPTarkov.Server.Core.Models.Eft.Common.Tables.Upd();
+                    ProLog.Info("TEST mail: of " + root.Template + " " + counts[root.Id.ToString()] + " stay in the message - ok.");
+                    root.Upd.StackObjectsCount = counts[root.Id.ToString()];
                 }
 
                 if (data.Count == 0)

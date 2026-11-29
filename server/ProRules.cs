@@ -63,8 +63,13 @@ public sealed class RulesRequest : SPTarkov.Server.Core.Models.Utils.IRequestDat
     public int AmmoStacks { get; set; }
     /// <summary>The multiplier of the barter item stacks (setting Barter Stack Multiplier of the client); Tidy up merges barter items up to this many (1 = they do not stack).</summary>
     public int BarterStacks { get; set; }
+    /// <summary>The settings Food and Medical Stack Multiplier of the client (things used up in one go).</summary>
+    public int FoodStacks { get; set; }
+    public int MedStacks { get; set; }
     /// <summary>The setting Trader Level Required of the client: false = trader loyalty levels are no requirement of the stations (null keeps the last value).</summary>
     public bool? TraderLevelRequired { get; set; }
+    /// <summary>The setting Skill Level Required of the client: false = skill levels are no requirement of the stations (null keeps the last value).</summary>
+    public bool? SkillLevelRequired { get; set; }
     /// <summary>The setting Quest Wait Times of the client: true = the waiting times between quests as the game has them, false (default) = none (null keeps the last value).</summary>
     public bool? QuestWaitOriginal { get; set; }
     /// <summary>The setting Key Uses of the client: 0 = keys have no limit, 1 to 40 = that many uses, -1 = as the game has it (null keeps the last value).</summary>
@@ -120,9 +125,14 @@ public class ProRules(HideoutTable table) : IOnLoad
 
     /// <summary>The barter stack multiplier the client reported (1 until it did).</summary>
     public static int BarterStacks { get; private set; } = 1;
+    public static int FoodStacks { get; private set; } = 1;
+    public static int MedStacks { get; private set; } = 1;
 
     /// <summary>Trader loyalty levels count as a requirement of hideout stations (the client's setting, on by default).</summary>
     public static bool TraderLevelRequired { get; private set; } = true;
+
+    /// <summary>Skill levels count as a requirement of hideout stations (the client's setting, on by default).</summary>
+    public static bool SkillLevelRequired { get; private set; } = true;
 
     /// <summary>The waiting times between quests of the game apply (the client's setting, off by default).</summary>
     public static bool QuestWaitOriginal { get; private set; }
@@ -152,6 +162,12 @@ public class ProRules(HideoutTable table) : IOnLoad
                 ProLog.Info("Quests: the waiting times between quests are now " + (QuestWaitOriginal ? "as the game has them" : "none") + " (setting of the client).");
             }
 
+            if (request.SkillLevelRequired.HasValue && request.SkillLevelRequired.Value != SkillLevelRequired)
+            {
+                SkillLevelRequired = request.SkillLevelRequired.Value;
+                ProLog.Info("Hideout: skill levels are now " + (SkillLevelRequired ? "a requirement" : "no requirement") + " of the stations (setting of the client).");
+            }
+
             if (request.TraderLevelRequired.HasValue && request.TraderLevelRequired.Value != TraderLevelRequired)
             {
                 TraderLevelRequired = request.TraderLevelRequired.Value;
@@ -161,6 +177,16 @@ public class ProRules(HideoutTable table) : IOnLoad
             if (request.BarterStacks >= 1)
             {
                 BarterStacks = request.BarterStacks;
+            }
+
+            if (request.FoodStacks >= 1)
+            {
+                FoodStacks = request.FoodStacks;
+            }
+
+            if (request.MedStacks >= 1)
+            {
+                MedStacks = request.MedStacks;
             }
 
             if (request.LootHours >= 1 && Math.Abs(Config.PersistentLootHours - request.LootHours) > 0.001)

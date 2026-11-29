@@ -21,7 +21,8 @@ internal static class StartScreen
     private static bool _visible;
 
     /// <summary>The black start screen is shown; never when the setting "Start Screen" is off (the menu of the game is seen as it is).</summary>
-    internal static bool Visible { get => _visible && Plugin.StartScreenOn; private set => _visible = value; }
+    // with a mod installed that does not work with this one the screen shows also when it is switched off (author 2026-11-29)
+    internal static bool Visible { get => _visible && (Plugin.StartScreenOn || Incompatible.Any); private set => _visible = value; }
 
     /// <summary>START was pressed (or the autostart timer ran out): the raid is being started in the background, the briefing takes the screen over.</summary>
     internal static bool Go { get; private set; }
@@ -89,6 +90,13 @@ internal static class StartScreen
     /// <summary>START (or the timer): the raid is started in the background through the original menu, which the player never sees.</summary>
     internal static void Press(string how)
     {
+        if (Incompatible.Any)
+        {
+            _timerAt = 0f;
+            Plugin.Log("TEST incompatible: START (" + how + ") refused - ok.");
+            return;
+        }
+
         if (Creating)
         {
             return;
@@ -705,6 +713,9 @@ internal static class StartScreenGui
     private const string TickerWords = "Persistence Realism Openworld Fidelity Essential Story Survival Immersion Overwhelming Narcotic Agony Lethal";
     private const string TickerGap = "     \u00B7     ";
 
+    private static float _tickerAt;
+    private static int _tickerFrame;
+
     private static void Ticker(Rect row, GUIStyle style)
     {
         var width = style.CalcSize(new GUIContent("Persistence Realism Openworld Fidelity Immersion")).x;
@@ -712,12 +723,61 @@ internal static class StartScreenGui
         var text = TickerWords + TickerGap;
         var length = left.CalcSize(new GUIContent(text)).x;
         var window = new Rect((row.width - width) / 2f, row.y, width, row.height);
-        var offset = (Time.unscaledTime * Mathf.Max(40f, Screen.height / 20f)) % length;
+        // the game loads behind this screen and stands still for seconds: the line moves on by at most a thirtieth of a second per frame, so it does not jump (author 2026-11-29), on whole pixels
+        if (Time.frameCount != _tickerFrame)
+        {
+            _tickerFrame = Time.frameCount;
+            _tickerAt = (_tickerAt + Mathf.Min(Time.unscaledDeltaTime, 1f / 30f) * Mathf.Max(40f, Screen.height / 20f)) % length;
+        }
+
+        var offset = Mathf.Round(_tickerAt);
         GUI.BeginGroup(window);
         GUI.Label(new Rect(-offset, 0f, length + 40f, row.height), text, left);
         GUI.Label(new Rect(length - offset, 0f, length + 40f, row.height), text, left);
         GUI.EndGroup();
     }
+    private static bool _understood;
+
+    /// <summary>The window over the start screen (drawn instead of its buttons, so nothing behind it can be clicked).</summary>
+    private static void Warning(int w, int h, Font font, GUIStyle button, System.Collections.Generic.List<string> mods)
+    {
+        var previous = GUI.color;
+        GUI.color = new Color(0f, 0f, 0f, 0.85f);
+        GUI.DrawTexture(new Rect(0f, 0f, w, h), Texture2D.whiteTexture);
+        var width = Mathf.Min(w * 0.7f, h * 1.2f);
+        var line = Mathf.Max(24f, h * 0.036f);
+        var height = line * (mods.Count + 7);
+        var box = new Rect((w - width) / 2f, (h - height) / 2f, width, height);
+        GUI.color = new Color32(22, 22, 20, 255);
+        GUI.DrawTexture(box, Texture2D.whiteTexture);
+        GUI.color = StartScreen.Gold;
+        GUI.DrawTexture(new Rect(box.x, box.y, box.width, 3f), Texture2D.whiteTexture);
+        GUI.color = Color.white;
+
+        var title = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, font = font, fontSize = Mathf.Max(18, h / 36), normal = { textColor = new Color32(230, 90, 75, 255) } };
+        var text = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, wordWrap = true, font = font, fontSize = Mathf.Max(14, h / 52), normal = { textColor = StartScreen.Ink } };
+        var y = box.y + line * 0.8f;
+        GUI.Label(new Rect(box.x, y, width, line * 1.4f), "INCOMPATIBLE MODS", title);
+        y += line * 1.8f;
+        GUI.Label(new Rect(box.x + 20f, y, width - 40f, line), "These mods do not work with PROFESSIONAL:", text);
+        y += line * 1.3f;
+        foreach (var mod in mods)
+        {
+            GUI.Label(new Rect(box.x + 20f, y, width - 40f, line), mod, new GUIStyle(text) { fontStyle = FontStyle.Bold });
+            y += line;
+        }
+
+        GUI.Label(new Rect(box.x + 20f, y + line * 0.3f, width - 40f, line), "Leave with EXIT, remove them and start the game again.", text);
+        var bw = Mathf.Max(260f, w * 0.14f);
+        if (GUI.Button(new Rect(box.x + (width - bw) / 2f, box.yMax - line * 2f, bw, line * 1.5f), "UNDERSTOOD", button))
+        {
+            _understood = true;
+            Plugin.Log("TEST incompatible: the warning was confirmed - ok.");
+        }
+
+        GUI.color = previous;
+    }
+
     internal static void Draw()
     {
         if (!StartScreen.Visible)
@@ -815,10 +875,22 @@ internal static class StartScreenGui
             return;
         }
 
+        // incompatible mods (author 2026-11-29): a window over the screen names them; after UNDERSTOOD the screen is there again with START off (leave with EXIT)
+        var blocked = Incompatible.All;
+        if (blocked.Count > 0 && !_understood)
+        {
+            Warning(w, h, font, button, blocked);
+            GUI.color = previous;
+            return;
+        }
+
+        GUI.enabled = blocked.Count == 0;
         if (GUI.Button(new Rect(x, y, bw, bh), "START", button))
         {
             StartScreen.Press("button");
         }
+
+        GUI.enabled = true;
 
         var check = new GUIStyle(GUI.skin.toggle) { fontSize = Mathf.Max(14, h / 50), font = StartScreen.GameFont(), normal = { textColor = StartScreen.Ink }, onNormal = { textColor = StartScreen.Ink }, hover = { textColor = StartScreen.Gold }, onHover = { textColor = StartScreen.Gold } };
         var auto = GUI.Toggle(new Rect(x + bw + 18f, y + bh * 0.2f, bw, bh * 0.6f), Plugin.StartAutostart, "  Autostart" + (StartScreen.TimerLeft > 0 ? " (" + StartScreen.TimerLeft + " s)" : ""), check);

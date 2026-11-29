@@ -492,33 +492,54 @@ public sealed class PersistentLootBeginPatch : AbstractPatch
     public static void Postfix() => ProPersistentLoot.Stored = null;
 }
 
+/// <summary>
+/// A kept map is not generated: the stored loot is handed out instead. Quest items are not part of it (the game keeps them aside and the client never saves them), so they are taken from a
+/// generation of the map and added (author 2026-11-29: the golden Zibbo of "Golden Swag" was missing). Quest items of an older stored list are left out, so none is doubled.
+/// </summary>
 public sealed class PersistentLootGeneratePatch : AbstractPatch
 {
+    /// <summary>The item templates of the server (set at the start): is an item a quest item?</summary>
+    internal static SPTarkov.Server.Core.Helpers.Items.ItemHelper? Items;
+
     protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(LocationLootGenerator), "GenerateLocationLoot");
 
-    [PatchPrefix]
-    [HarmonyPriority(Priority.First)]
-    public static bool Prefix(ref List<SpawnpointTemplate> __result)
+    [PatchPostfix]
+    [HarmonyPriority(Priority.Last)]
+    public static void Postfix(ref List<SpawnpointTemplate> __result)
     {
         var stored = ProPersistentLoot.Stored;
         if (stored == null)
         {
-            return true;
+            return;
         }
 
-        __result = stored;
-        return false; // the generation (and everything that hooks into it) does not run
+        try
+        {
+            var quest = (__result ?? []).Where(IsQuest).ToList();
+            var result = stored.Where(e => e.IsContainer == true || !IsQuest(e)).ToList();
+            result.AddRange(quest);
+            __result = result;
+            ProLog.Info("TEST persistent loot: " + quest.Count + " quest item(s) of the map added to the kept loot - ok.");
+        }
+        catch (Exception e)
+        {
+            ProLog.Error("persistent loot (quest items)", e);
+            __result = stored;
+        }
     }
-}
 
+    private static bool IsQuest(SpawnpointTemplate entry) =>
+        Items != null && (entry.Items ?? []).Any(i => Items.GetItem(i.Template).Value?.Properties?.QuestItem == true);
+}
 [Injectable(TypePriority = 100000)]
-public class ProPersistentLootStart(JsonUtil json) : IOnLoad
+public class ProPersistentLootStart(JsonUtil json, SPTarkov.Server.Core.Helpers.Items.ItemHelper items) : IOnLoad
 {
     public Task OnLoadAsync(CancellationToken cancellationToken)
     {
         try
         {
             ProPersistentLoot.Json = json;
+            PersistentLootGeneratePatch.Items = items;
             new PersistentLootBeginPatch().Enable();
             new PersistentLootGeneratePatch().Enable();
             ProLog.Info("Persistent loot: " + (ProRules.Config.PersistentLoot ? "on, the loot of a map is kept for " + ProRules.Config.PersistentLootHours + " raid hours." : "off (setting PersistentLoot)."));

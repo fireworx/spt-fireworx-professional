@@ -98,7 +98,12 @@ internal static class TransitNotice
         var top = Screen.height * 0.18f;
         var label = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = Mathf.Max(11, Mathf.RoundToInt(Screen.height / 55f * TextScale)), fontStyle = FontStyle.Bold, normal = { textColor = new Color(0.77f, 0.63f, 0.28f) } };
         GUI.Label(new Rect(0f, top - Screen.height / 20f, Screen.width, Screen.height / 20f), "BRIEFING", label);
-        GUI.Label(new Rect(0f, top, Screen.width, Mathf.Max(60f, Screen.height / 12f)), (_raidStart ? "Deploying to your hideout in " : "Travelling to ") + FastTravel.MapName(_map) + dots, title);
+        // the text stands still in the middle, the moving dots follow it (author 2026-11-29: they must not push it to the left)
+        var heading = (_raidStart ? "Deploying to your hideout in " : "Travelling to ") + FastTravel.MapName(_map);
+        var headingHeight = Mathf.Max(60f, Screen.height / 12f);
+        GUI.Label(new Rect(0f, top, Screen.width, headingHeight), heading, title);
+        var after = (Screen.width + title.CalcSize(new GUIContent(heading)).x) / 2f;
+        GUI.Label(new Rect(after, top, Screen.width - after, headingHeight), dots, new GUIStyle(title) { alignment = TextAnchor.MiddleLeft, padding = new RectOffset(0, 0, title.padding.top, title.padding.bottom), margin = new RectOffset() });
         var size = Mathf.Max(13, Mathf.RoundToInt(Screen.height / 48f * TextScale));
         var head = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleLeft, fontSize = size, fontStyle = FontStyle.Bold, normal = { textColor = new Color(0.77f, 0.63f, 0.28f) } };
         var line = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleLeft, fontSize = size, normal = { textColor = new Color(0.88f, 0.88f, 0.85f) } };

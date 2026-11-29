@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -141,7 +141,7 @@ public static class PocketMenu
         new Entry { Label = "Needs overview", Picture = "5d1b2fa286f77425227d1674", Open = OpenOverview },
         new Entry { Label = "Hideout needs by station", Picture = "590c639286f774151567fa95", Open = OpenStations },
         new Entry { Label = "Missing tools", Picture = "590c2e1186f77425357b6124", Open = OpenTools },
-        new Entry { Label = "Stock to keep", Picture = ProStockPicture, Open = OpenStock },
+        new Entry { Label = "Stock to keep", Picture = ProStockPicture, Open = StockWindow.Open },
         new Entry { Label = "Gunsmith Helper", Picture = "5447a9cd4bdc2dbd208b4567", Open = BuildParts.Open },
         new Entry { Label = "Keys by map", Picture = "5c1d0c5f86f7744bb2683cf0", Open = OpenKeys },
         new Entry { Label = "Handbook", Picture = "5c1d0c5f86f7744bb2683cf0", Open = HandbookWindow.Open },
@@ -455,7 +455,7 @@ public static class PocketMenu
         foreach (var quest in reply["QuestList"] as JArray ?? new JArray())
         {
             // only the quests of traders the player has met (like Quests by map; author 2026-11-24: not met traders are hidden in the menus)
-            if (!Discovery.KnowsTrader((string)quest["TraderId"]))
+            if (!Discovery.KnowsTrader((string)quest["TraderId"]) || !KnownQuests.Show(quest))
             {
                 skippedQuests++;
                 continue;
@@ -591,48 +591,6 @@ public static class PocketMenu
         if (groups != null)
         {
             MessagesPanel.Open("MISSING TOOLS", "TOOLS", "", groups, ToolGroups, false);
-        }
-    }
-
-    private static async Task<List<MessagesPanel.Group>> StockGroups()
-    {
-        var reply = await Needs();
-        var player = GamePlayerOwner.MyPlayer;
-        if (reply == null || player == null)
-        {
-            return null;
-        }
-
-        var carried = HideoutBuild.Carried(player);
-        var factory = Singleton<ItemFactory>.Instance;
-        var group = new MessagesPanel.Group { Name = "Stock to keep", Key = "stock" };
-        foreach (var stock in reply["Reserves"] as JArray ?? new JArray())
-        {
-            var tpl = (string)stock["Tpl"];
-            var need = (int)stock["Count"];
-            var stash = (int?)stock["Stash"] ?? 0;
-            var label = Line(factory, tpl, stash, need, 0, 0, out var item);
-            if (tpl == "5d1b371186f774253763a656")
-            {
-                label = "Fuel tank (to refill the generator)   " + stash + " / " + need + " in the stash";
-            }
-            else
-            {
-                label += " in the stash";
-            }
-
-            group.Rows.Add(new MessagesPanel.Row { Item = item, Label = label, Good = stash >= need });
-        }
-
-        return new List<MessagesPanel.Group> { group };
-    }
-
-    private static async Task OpenStock()
-    {
-        var groups = await StockGroups();
-        if (groups != null)
-        {
-            MessagesPanel.Open("STOCK TO KEEP", "STASH", "", groups, StockGroups, false);
         }
     }
 

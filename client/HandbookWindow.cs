@@ -49,7 +49,11 @@ internal static class HandbookWindow
         return Task.CompletedTask;
     }
 
-    private static void Show() => MessagesPanel.Open("HANDBOOK", "CATEGORIES", "", Groups(), () => Task.FromResult(Groups()), false);
+    private static async void Show()
+    {
+        await StockWindow.Load(); // the items say how many are kept
+        MessagesPanel.Open("HANDBOOK", "CATEGORIES", "", Groups(), () => Task.FromResult(Groups()), false);
+    }
 
     private static WishlistManager Manager() => GamePlayerOwner.MyPlayer?.Profile?.WishlistManager;
 
@@ -169,12 +173,15 @@ internal static class HandbookWindow
         MessagesPanel.Row RowOf(Entry e)
         {
             var on = wished.Contains(e.Id);
-            var row = new MessagesPanel.Row { Item = e.Item, Label = e.Name, Note = e.PriceText + (on ? "   ★ wishlisted" : ""), Good = true };
+            StockWindow.Kept.TryGetValue(e.Id, out var keep);
+            var row = new MessagesPanel.Row { Item = e.Item, Label = e.Name, Note = e.PriceText + (on ? "   ★ wishlisted" : "") + (keep > 0 ? "   keep " + keep : ""), Good = true };
             if (e.CanWish)
             {
                 row.Verb = on ? "UNWISH" : "WISHLIST";
                 row.NoBulk = true;
                 row.Act = () => Toggle(e, !on);
+                row.Verb2 = "KEEP +1"; // how many of it are wanted in the stash (author 2026-11-29); less: Stock to keep
+                row.Act2 = () => StockWindow.Change(e.Id, 1);
             }
 
             return row;

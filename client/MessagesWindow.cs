@@ -109,6 +109,9 @@ internal static class MessagesWindow
         // the virtual stash of this sender, built once (the items live in it; it is shown again and again without being built again)
         public CompoundItem Box;
         public ItemController BoxController;
+        // what the box held when it was built: the stack size of each item of the messages, and the ids of what is inside them (rounds, parts)
+        public Dictionary<string, int> Built = new Dictionary<string, int>();
+        public HashSet<string> Inner = new HashSet<string>();
     }
 
     private static GameObject _canvas;
@@ -127,42 +130,8 @@ internal static class MessagesWindow
     private static bool _targetRent;
     private static RectTransform _switchRow;
 
-    // the inventory screen behind the window is not drawn while the window is open (author 2026-11-26: the trader stash was drawn twice, behind and in the window): its group is made fully transparent (the renderers are culled) and takes no clicks
-    private static CanvasGroup _hiddenScreen;
-    private static float _hiddenAlpha;
-
-    private static void HideInventoryBehind()
-    {
-        try
-        {
-            var screen = PanelLocator.Screen;
-            if (screen == null || _hiddenScreen != null)
-            {
-                return;
-            }
-
-            _hiddenScreen = screen.GetComponent<CanvasGroup>() ?? screen.gameObject.AddComponent<CanvasGroup>();
-            _hiddenAlpha = _hiddenScreen.alpha;
-            _hiddenScreen.alpha = 0f;
-            _hiddenScreen.blocksRaycasts = false;
-            Plugin.Log("TEST messages window: the inventory screen behind the window is not drawn while it is open - ok.");
-        }
-        catch (Exception e)
-        {
-            Plugin.LogError("Messages window: hiding the inventory behind: " + e.Message);
-            _hiddenScreen = null;
-        }
-    }
-
-    private static void ShowInventoryBehind()
-    {
-        if (_hiddenScreen != null)
-        {
-            _hiddenScreen.alpha = _hiddenAlpha;
-            _hiddenScreen.blocksRaycasts = true;
-            _hiddenScreen = null;
-        }
-    }
+    /// <summary>The window is on the screen (the inventory behind it is then not drawn, see InventoryBehind).</summary>
+    internal static bool Shown => _canvas != null;
 
     private static bool RentOffered => RentStashScreen.Active && RentStashScreen.Stash != null && RentStashScreen.Controller != null;
 
@@ -234,7 +203,6 @@ internal static class MessagesWindow
             }
             Build();
             MenuStack.Push("messages", null);
-            HideInventoryBehind();
             MessagesPanel.LockInput(true);
             Plugin.Log("TEST messages window: " + _senders.Count + " sender(s), " + _senders.Sum(s => s.Notes.Count) + " message(s), " + _senders.Sum(s => s.Notes.Sum(n => n.Items.Count)) + " item(s) in the virtual stashes, mode " + (_carried ? "transfer into the carried gear (trader)" : _transfer ? "transfer (hideout, stash loaded)" : "read only (on the road)") + " - ok.");
         }
@@ -390,23 +358,55 @@ internal static class MessagesWindow
             return;
         }
 
-        var rentIds = new HashSet<string>();
-        HashSet<string> inStash;
-        if (_carried)
+        // what left the messages (author 2026-11-29: money dragged onto a stack of the stash merged with it, the message kept the sum and gave it again). Not "which item is in the stash now",
+        // but "what of the message is no longer in its box": gone items are taken, and of stacks (money, ammo, barter) exactly the amount that is missing in the box.
+        var changes = new Dictionary<string, int>(); // item of a message -> what stays of it (0 = nothing)
+        var names = new List<string>();
+        var rebuild = new List<Sender>();
+        foreach (var sender in _senders.Where(s => s.Box != null))
         {
-            inStash = CarriedIds();
-            if (RentOffered)
+            var inBox = sender.Box.GetAllItems().Where(x => !ReferenceEquals(x, sender.Box)).ToList();
+            var ids = new HashSet<string>(inBox.Select(x => (string)x.Id));
+            var roots = sender.Notes.SelectMany(n => n.Items).Where(i => sender.Built.ContainsKey(i.Id)).ToList();
+            foreach (var single in roots.Where(i => i.StackMaxSize <= 1 && !ids.Contains(i.Id)))
             {
-                rentIds = new HashSet<string>(RentStashScreen.Stash.Grid.Items.Select(i => (string)i.Id));
-                inStash.UnionWith(rentIds);
+                changes[single.Id] = 0;
+                names.Add(single.ShortName.Localized());
+            }
+
+            foreach (var kind in roots.Where(i => i.StackMaxSize > 1).GroupBy(i => (string)i.TemplateId))
+            {
+                var there = inBox.Where(x => (string)x.TemplateId == kind.Key && !sender.Inner.Contains(x.Id)).Sum(x => x.StackObjectsCount);
+                var before = kind.Sum(i => sender.Built[i.Id]);
+                if (there >= before)
+                {
+                    continue; // all of it still lies in the box (moved or merged inside it)
+                }
+
+                var left = there;
+                var stays = new Dictionary<string, int>();
+                foreach (var item in kind)
+                {
+                    stays[item.Id] = ids.Contains(item.Id) ? Math.Min(item.StackObjectsCount, left) : 0;
+                    left -= stays[item.Id];
+                }
+
+                if (left > 0)
+                {
+                    var first = kind.First();
+                    stays[first.Id] += left; // a part split off inside the box stays with the message
+                    rebuild.Add(sender);
+                }
+
+                foreach (var item in kind.Where(i => stays[i.Id] != sender.Built[i.Id]))
+                {
+                    changes[item.Id] = stays[item.Id];
+                    names.Add(item.ShortName.Localized());
+                }
             }
         }
-        else
-        {
-            inStash = new HashSet<string>(_stash.Grid.Items.Select(i => (string)i.Id));
-        }
-        var moved = _senders.SelectMany(s => s.Notes.SelectMany(n => n.Items.Select(i => (Sender: s, Note: n, Item: i)))).Where(x => inStash.Contains(x.Item.Id)).ToList();
-        if (moved.Count == 0)
+
+        if (changes.Count == 0)
         {
             return;
         }
@@ -414,8 +414,8 @@ internal static class MessagesWindow
         _taking = true;
         try
         {
-            var inRent = moved.Any(x => rentIds.Contains(x.Item.Id));
-            if (inRent && !await RentStashScreen.SaveNow())
+            var rent = _carried && RentOffered;
+            if (rent && !await RentStashScreen.SaveNow())
             {
                 NotificationGate.Warn("The trader's stash could not be saved, the items stay in your messages for now.");
                 return;
@@ -427,8 +427,8 @@ internal static class MessagesWindow
                 return;
             }
 
-            var ids = moved.Select(x => (string)x.Item.Id).ToList();
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/mail/taken", new JObject { ["RootIds"] = new JArray(ids) }.ToString(Newtonsoft.Json.Formatting.None)));
+            var body = new JObject { ["RootIds"] = new JArray(), ["Counts"] = JObject.FromObject(changes) };
+            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/mail/taken", body.ToString(Newtonsoft.Json.Formatting.None)));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Messages window: the messages did not give the items up: " + reply["Error"]);
@@ -436,20 +436,33 @@ internal static class MessagesWindow
                 return;
             }
 
-            foreach (var x in moved)
+            foreach (var sender in _senders)
             {
-                x.Note.Items.Remove(x.Item);
+                foreach (var note in sender.Notes)
+                {
+                    note.Items.RemoveAll(i => changes.TryGetValue(i.Id, out var count) && count == 0);
+                    foreach (var item in note.Items.Where(i => changes.ContainsKey(i.Id)))
+                    {
+                        item.StackObjectsCount = changes[item.Id];
+                        sender.Built[item.Id] = changes[item.Id];
+                    }
+                }
             }
 
-            var names = string.Join(", ", moved.Select(x => x.Item.ShortName.Localized()));
+            foreach (var sender in rebuild.Distinct())
+            {
+                sender.Box = null;
+                sender.BoxController = null;
+            }
+
             if (_carried && _guarded)
             {
                 StatsGuard.Revert();
             }
 
-            var where = inRent ? "the trader's stash" : _carried ? "your inventory" : "your stash";
-            NotificationGate.Message(names + (moved.Count == 1 ? " is in " : " are in ") + where + ".");
-            Plugin.Log("TEST messages window: " + moved.Count + " item(s) dragged into the " + (inRent ? "trader stash" : _carried ? "carried gear" : "stash") + ", sent and taken out of their messages (" + names + ") - ok.");
+            var list = string.Join(", ", names.Distinct());
+            NotificationGate.Message(list + " taken out of your messages.");
+            Plugin.Log("TEST messages window: " + changes.Count + " item(s) taken out of their messages (" + list + "; stays: " + string.Join(", ", changes.Values) + ") - ok.");
         }
         catch (Exception e)
         {
@@ -461,6 +474,20 @@ internal static class MessagesWindow
         }
     }
 
+    /// <summary>Notes what the box of a sender holds when it is built.</summary>
+    private static void Remember(Sender sender)
+    {
+        sender.Built.Clear();
+        sender.Inner.Clear();
+        foreach (var root in sender.Notes.SelectMany(n => n.Items))
+        {
+            sender.Built[root.Id] = root.StackObjectsCount;
+            foreach (var child in root.GetAllItems().Where(x => !ReferenceEquals(x, root)))
+            {
+                sender.Inner.Add(child.Id);
+            }
+        }
+    }
     private static bool _takingAll;
 
     /// <summary>
@@ -474,6 +501,8 @@ internal static class MessagesWindow
         {
             return;
         }
+
+        await TakeCheck(); // what was dragged out before is taken off the messages first
 
         _takingAll = true;
         _taking = true;
@@ -582,7 +611,6 @@ internal static class MessagesWindow
     private static void Destroy()
     {
         MenuStack.Pop("messages");
-        ShowInventoryBehind();
         foreach (var view in Views)
         {
             try
@@ -972,6 +1000,7 @@ internal static class MessagesWindow
                 var rows = Math.Max(6, cells * 2 / Columns + 8);
                 sender.Box = BuildBox(items, rows, out var made);
                 sender.BoxController = made;
+                Remember(sender);
             }
 
             ShowGrid(holder, sender.Box, sender.BoxController, false);

@@ -797,6 +797,7 @@ public static class ZoneService
     }
 
     private static bool _traderScreenOpen;
+    private static string _openTraderId = "";
     private static bool _buildsOpen; // the weapon builds screen
     private static bool _openingBuilds;
     private static EditBuildScreen.EditBuildScreenController _buildsController;
@@ -981,6 +982,7 @@ public static class ZoneService
         if (_openFrames > 10 && (group == null || !group.gameObject.activeInHierarchy))
         {
             _traderScreenOpen = false;
+            KnownQuests.Visit(_openTraderId); // also what appeared while the screen was open (a follow-up quest)
             _openFrames = 0;
             _unityLogUntil = Time.realtimeSinceStartup + 5f;
             return;
@@ -1073,7 +1075,9 @@ public static class ZoneService
             }
 
             _traderScreenOpen = true;
+            _openTraderId = traderId;
             _openFrames = 0;
+            KnownQuests.Visit(traderId); // what he offers is known now
             if (Plugin.DebugUnityErrors)
             {
                 _unityLogUntil = Time.realtimeSinceStartup + 900f; // keep forwarding errors while the screen is open

@@ -52,6 +52,7 @@ internal class InventoryStashPatch : ModulePatch
         {
             var trader = traders[0];
             _ = Discovery.Note(FastTravel.CurrentMap(), traders.ToList()); // a trader you stand at is known (the black board needs it)
+            KnownQuests.Visit(trader); // and what he offers
             Open(__instance, exitAction, tab, () => RentStashScreen.TryShow(trader), "Inventory: at a trader (" + ZoneService.TraderName(trader) + "), his rented stash is shown next to the gear.");
             return false;
         }

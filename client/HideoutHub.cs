@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -55,6 +55,8 @@ internal static class HideoutHub
         public List<(string Tpl, int Count, int Stash)> Costs = new List<(string, int, int)>();
         public List<(string Text, bool Met)> OtherTexts = new List<(string, bool)>();
         public List<(string Product, int Count, int Left)> Crafts = new List<(string, int, int)>();
+        /// <summary>The lines of the bottom left corner of the tile: Left >= 0 counts down, the text then stands before the time.</summary>
+        public List<(string Text, Color Ink, int Left)> Corner = new List<(string, Color, int)>();
     }
 
     private static readonly Tile[] Tiles =
@@ -283,8 +285,75 @@ internal static class HideoutHub
             Plugin.LogError("Hideout hub: generator: " + e.Message);
         }
 
+        await Corners(states);
         _states = states;
         return true;
+    }
+
+    private static string Span(double seconds)
+    {
+        var span = TimeSpan.FromSeconds(Math.Max(0, seconds));
+        return span.TotalDays >= 1 ? (int)span.TotalDays + "d " + span.Hours + "h" : span.TotalHours >= 1 ? (int)span.TotalHours + "h " + span.Minutes + "m" : span.Minutes + "m " + span.Seconds + "s";
+    }
+
+    /// <summary>
+    /// The bottom left corner of the tiles (author 2026-11-29): what is in the generator, the water collector and the air filter and how long it lasts, the time of the scav case and the cultist
+    /// circle or that something can be done there, the next training of the gym, and running or finished crafts.
+    /// </summary>
+    private static async Task Corners(Dictionary<int, AreaState> states)
+    {
+        foreach (var pair in states.Where(p => p.Value.Level > 0))
+        {
+            var area = pair.Key;
+            var s = pair.Value;
+            try
+            {
+                if (area == 4 || area == 6 || area == 17)
+                {
+                    var info = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/station/info", "{\"Area\":" + area + "}"));
+                    var slots = info["Slots"] as JArray ?? new JArray();
+                    var filled = slots.Count(x => !string.IsNullOrEmpty((string)x["Tpl"]) && ((double?)x["Value"] ?? 0d) > 0d);
+                    var seconds = (double?)info["Seconds"] ?? 0d;
+                    var what = area == 4 ? "FUEL" : "FILTERS";
+                    s.Corner.Add(filled == 0 ? ("!  " + what + " EMPTY", Red, -1) : (what + " " + filled + "/" + slots.Count + "   " + Span(seconds), MessagesPanel.Ink, -1));
+                }
+                else if (area == 14)
+                {
+                    var running = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/scavcase/list", "{}"))["Running"] as JObject;
+                    var left = running != null && running.HasValues ? (int?)running["Left"] ?? 0 : -1;
+                    s.Corner.Add(left > 0 ? ("BACK IN", MessagesPanel.Gold, left) : left == 0 ? ("COLLECT", Green, -1) : ("CAN BE SENT", MessagesPanel.Dim, -1));
+                }
+                else if (area == 27)
+                {
+                    var info = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/cultist/info", "{}"));
+                    var state = (string)info["State"] ?? "idle";
+                    s.Corner.Add(state == "running" ? ("ANSWER IN", MessagesPanel.Gold, (int?)info["Left"] ?? 0) : state == "ready" ? ("COLLECT", Green, -1) : ("CAN BE USED", MessagesPanel.Dim, -1));
+                }
+                else if (area == 23)
+                {
+                    var hours = GymWindow.CooldownHours;
+                    s.Corner.Add(hours > 0f ? ("AGAIN IN " + GymWindow.Days(hours), MessagesPanel.Dim, -1) : ("TRAINING POSSIBLE", Green, -1));
+                }
+            }
+            catch (Exception e)
+            {
+                Plugin.LogError("Hideout hub: station " + area + ": " + e.Message);
+            }
+
+            // crafts of the other stations
+            if (area != 14 && area != 27)
+            {
+                if (s.Ready > 0)
+                {
+                    s.Corner.Add(("COLLECT " + s.Ready, Green, -1));
+                }
+
+                if (s.Running > 0 && s.RunningLeft >= 0)
+                {
+                    s.Corner.Add(("CRAFTING", MessagesPanel.Gold, s.RunningLeft));
+                }
+            }
+        }
     }
 
     private static List<Tile> Visible_Tiles() => Tiles.Where(t => t.Areas.Any(a => State(a).Known && (State(a).Level > 0 || State(a).OthersMet))).ToList();
@@ -362,7 +431,7 @@ internal static class HideoutHub
 
         foreach (var old in _body.GetComponents<LayoutGroup>())
         {
-            UnityEngine.Object.Destroy(old);
+            UnityEngine.Object.DestroyImmediate(old); // at once: with the old one still there no new layout can be added in the same frame (refresh broke 2026-11-29)
         }
     }
 
@@ -429,21 +498,6 @@ internal static class HideoutHub
             lines.Add((PowerWord(s).ToUpperInvariant(), s.Active && _powered ? Green : Red));
         }
 
-        var tileLeft = -1;
-        var tileFetched = 0f;
-        if (running > 0)
-        {
-            var left = states.Where(s => s.RunningLeft >= 0).Select(s => s.RunningLeft).DefaultIfEmpty(0).Min();
-            tileLeft = left;
-            tileFetched = states.Where(s => s.RunningLeft >= 0).Select(s => s.Fetched).DefaultIfEmpty(0f).Max();
-            lines.Add(("CRAFTING  " + (left >= 3600 ? left / 3600 + "h " + left % 3600 / 60 + "m" : left / 60 + "m " + left % 60 + "s"), MessagesPanel.Gold));
-        }
-
-        if (ready > 0)
-        {
-            lines.Add(("READY  " + ready, Green));
-        }
-
         if (upgrade)
         {
             lines.Add((built ? "UPGRADE POSSIBLE" : "CAN BE BUILT", Green));
@@ -453,12 +507,31 @@ internal static class HideoutHub
         {
             var line = MessagesPanel.Text(node, text, 17f, ink, true);
             line.enableWordWrapping = false;
-            if (tileLeft >= 0 && text.StartsWith("CRAFTING", StringComparison.Ordinal))
+        }
+
+        var corner = states.SelectMany(s => s.Corner.Select(c => (c.Text, c.Ink, c.Left, Since: s.Fetched > 0f ? s.Fetched : Time.realtimeSinceStartup))).Take(2).ToList();
+        if (corner.Count > 0)
+        {
+            var box = MessagesPanel.Node(node, "corner");
+            box.anchorMin = Vector2.zero;
+            box.anchorMax = new Vector2(1f, 0f);
+            box.pivot = Vector2.zero;
+            box.offsetMin = new Vector2(14f, 8f);
+            box.offsetMax = new Vector2(-38f, 8f + corner.Count * 21f); // the arrow stands at the right
+            box.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
+            MessagesPanel.Vertical(box, 0f, new RectOffset(0, 0, 0, 0));
+            foreach (var (text, ink, left, since) in corner)
             {
-                // the time on the tile runs (author 2026-11-28); when it is up the hub reads its state again
-                var tileRest = tileLeft;
-                var since = tileFetched;
-                LiveText.On(line, () => { var l = LiveText.Left(tileRest, since); return "CRAFTING  " + (l >= 3600 ? l / 3600 + "h " + l % 3600 / 60 + "m" : l / 60 + "m " + l % 60 + "s"); }, () => LiveText.Left(tileRest, since), RefreshView);
+                var line = MessagesPanel.Text(box, left >= 0 ? text + "  " + Span(left) : text, 16f, ink, true);
+                line.enableWordWrapping = false;
+                line.overflowMode = TextOverflowModes.Ellipsis;
+                if (left > 0)
+                {
+                    var rest0 = left;
+                    var from = since;
+                    var head = text;
+                    LiveText.On(line, () => head + "  " + Span(LiveText.Left(rest0, from)), () => LiveText.Left(rest0, from), RefreshView);
+                }
             }
         }
 
@@ -474,6 +547,21 @@ internal static class HideoutHub
             image.sprite = StarSprite();
             image.color = MessagesPanel.Gold;
             image.raycastTarget = false;
+        }
+
+        // a green arrow in the bottom right corner: something for the next level can be handed in now (author 2026-11-29)
+        var carriedNow = GamePlayerOwner.MyPlayer == null ? new Dictionary<string, int>() : HideoutBuild.Carried(GamePlayerOwner.MyPlayer);
+        if (states.Any(s => !s.Maxed && CanTransfer(s, carriedNow)))
+        {
+            var arrow = MessagesPanel.Node(node, "transfer arrow");
+            arrow.anchorMin = arrow.anchorMax = arrow.pivot = new Vector2(1f, 0f);
+            arrow.sizeDelta = new Vector2(26f, 26f);
+            arrow.anchoredPosition = new Vector2(-8f, 8f);
+            arrow.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
+            var up = arrow.gameObject.AddComponent<Image>();
+            up.sprite = ArrowSprite();
+            up.color = Green;
+            up.raycastTarget = false;
         }
 
         var hit = node.gameObject.AddComponent<HubTile>();
@@ -499,6 +587,37 @@ internal static class HideoutHub
     private static readonly Color Dimmed = new Color32(231, 229, 212, 150);
 
     private static Sprite _star;
+    private static Sprite _arrow;
+
+    /// <summary>TRANSFER ITEMS has something to hand in: a material the next level still needs, carried or in the stash (money is not handed in ahead).</summary>
+    private static bool CanTransfer(AreaState s, Dictionary<string, int> carried) =>
+        s.Costs.Any(x => x.Count > 0 && !HideoutBuild.IsMoney(x.Tpl) && ((carried.TryGetValue(x.Tpl, out var h) ? h : 0) + x.Stash) > 0);
+
+    /// <summary>An arrow pointing up drawn into a small texture: a head and a shaft.</summary>
+    private static Sprite ArrowSprite()
+    {
+        if (_arrow != null)
+        {
+            return _arrow;
+        }
+
+        const int size = 48;
+        var texture = new Texture2D(size, size, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, name = "pro arrow" };
+        for (var y = 0; y < size; y++)
+        {
+            for (var x = 0; x < size; x++)
+            {
+                var middle = Mathf.Abs(x + 0.5f - size / 2f);
+                var head = y >= 22 && y <= 46 && middle <= 46 - y;
+                var shaft = y >= 2 && y < 22 && middle <= 9f;
+                texture.SetPixel(x, y, head || shaft ? Color.white : new Color(1f, 1f, 1f, 0f));
+            }
+        }
+
+        texture.Apply();
+        _arrow = Sprite.Create(texture, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f));
+        return _arrow;
+    }
 
     /// <summary>A five pointed star drawn into a small texture (the game font may not have the character).</summary>
     private static Sprite StarSprite()
@@ -688,7 +807,7 @@ internal static class HideoutHub
 
             var costs = s.Costs;
             var number = area;
-            var anyCarried = s.Costs.Any(x => !HideoutBuild.IsMoney(x.Tpl) && ((carried.TryGetValue(x.Tpl, out var h) ? h : 0) + x.Stash) > 0);
+            var anyCarried = CanTransfer(s, carried);
             MessagesPanel.Button(left, "TRANSFER ITEMS", () => RunTransfer(number, tile, costs), anyCarried, 560f, false);
             MessagesPanel.Button(left, s.Level == 0 ? "BUILD" : "UPGRADE", () => RunBuild(number, tile, costs), s.ItemsMet && s.OthersMet, 560f, s.ItemsMet && s.OthersMet);
         }

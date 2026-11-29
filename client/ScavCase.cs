@@ -180,7 +180,7 @@ public static class ScavCase
             StatsGuard.Begin(player.Profile);
             guarded = true;
 
-            var stock = LocalTrade.SendableItems(player).Select(x => x.Item).ToList();
+            var stock = LocalTrade.SendableItems(player).Select(x => x.Item).Where(x => !LocalTrade.HoldsThings(x)).ToList(); // filled boxes are never material
             var fromStash = new List<object>();
             var pay = new List<(string Tpl, int Carried)>();
             foreach (var (tpl, need, stash) in plan)

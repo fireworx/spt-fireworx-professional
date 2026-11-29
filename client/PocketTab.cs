@@ -273,9 +273,17 @@ internal class PocketTabPatch : ModulePatch
     {
         var player = GamePlayerOwner.MyPlayer;
         var inHideout = player != null && (ZoneService.InHideoutZone || ZoneService.PlayerInHideoutZone(player));
+        // a shade over the whole inventory lies behind the panel: nothing of the inventory or the stash can be clicked or dragged while the menu is open (author 2026-11-29)
+        var shade = new GameObject("ProPocketShade", typeof(RectTransform), typeof(Image));
+        var cover = shade.GetComponent<RectTransform>();
+        cover.SetParent(screen.transform, false);
+        cover.anchorMin = Vector2.zero;
+        cover.anchorMax = Vector2.one;
+        cover.offsetMin = cover.offsetMax = Vector2.zero;
+        shade.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.7f);
         var root = new GameObject("ProPocketPanel", typeof(RectTransform), typeof(Image));
         var rect = root.GetComponent<RectTransform>();
-        rect.SetParent(screen.transform, false);
+        rect.SetParent(cover, false);
         rect.anchorMin = new Vector2(inHideout ? 0.2f : 0.3f, 0.06f);
         rect.anchorMax = new Vector2(inHideout ? 0.8f : 0.7f, 0.86f);
         rect.offsetMin = rect.offsetMax = Vector2.zero;
@@ -317,7 +325,7 @@ internal class PocketTabPatch : ModulePatch
             }
         }
 
-        return root;
+        return shade;
     }
 }
 

@@ -152,6 +152,7 @@ public static class Keyring
     private static void Apply(JArray ring)
     {
         Ring.Clear();
+        WishlistSync.Request(); // a key in or out of the ring changes what is wanted
         foreach (var entry in ring ?? new JArray())
         {
             var tpl = (string)entry["Tpl"];

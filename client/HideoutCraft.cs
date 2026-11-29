@@ -358,6 +358,7 @@ public static class HideoutCraft
                     group.Rows.Add(entry.Row);
                 }
 
+                group.Rows.Add(new MessagesPanel.Row { Label = StockWindow.Hint, Good = true }); // author 2026-11-29
                 groups.Add(group);
             }
 
@@ -417,7 +418,7 @@ public static class HideoutCraft
             StatsGuard.Begin(player.Profile);
             guarded = true;
 
-            var stock = LocalTrade.SendableItems(player).Select(x => x.Item).ToList();
+            var stock = LocalTrade.SendableItems(player).Select(x => x.Item).Where(x => !LocalTrade.HoldsThings(x)).ToList(); // filled boxes are never material
             var fromStash = new List<object>();
             var pay = new List<(string Tpl, int Carried)>();
             foreach (var (tpl, need, stash) in plan)

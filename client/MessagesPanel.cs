@@ -218,7 +218,7 @@ public static class MessagesPanel
 
     private static RectTransform _hostRect;
 
-    private static bool Embedded => _hostRect != null;
+    internal static bool Embedded => _hostRect != null;
 
     /// <summary>The embedding is over: the panel closes and the next Open makes a window of its own again.</summary>
     internal static void EndEmbed()

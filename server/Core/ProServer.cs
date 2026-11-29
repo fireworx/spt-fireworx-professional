@@ -39,6 +39,7 @@ public sealed class ProLoader : IOnLoad
     public Task OnLoadAsync(CancellationToken cancellationToken)
     {
         ProConfig.Initialize();
+        Professional.Server.ProBackup.OnStart(); // before anything reads the stash
         ExfilsConfig.Initialize();
         TraderLocationsConfig.Initialize();
         StaticTransitionsConfig.Initialize();

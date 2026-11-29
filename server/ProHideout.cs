@@ -150,7 +150,17 @@ public static class ProHideout
 
     internal static int InStash(List<Item> stash, string tpl)
     {
-        return stash.Where(x => x.Template.ToString() == tpl).Sum(StackOf);
+        return stash.Where(x => x.Template.ToString() == tpl && !HoldsThings(x, stash)).Sum(StackOf);
+    }
+
+    /// <summary>
+    /// A box, case, rig or bag with something stored in it. It is never used up as material: it would take its content with it (a junk box with 100 items was handed in this way on 2026-11-29).
+    /// Mounted parts of a weapon and rounds in a magazine are not stored things.
+    /// </summary>
+    internal static bool HoldsThings(Item item, List<Item> all)
+    {
+        var id = item.Id.ToString();
+        return all.Any(c => c.ParentId == id && c.Location != null && c.SlotId != "cartridges");
     }
 
     /// <summary>Takes count of tpl out of the stash; returns false (and changes nothing) if there is not enough.</summary>
@@ -162,7 +172,7 @@ public static class ProHideout
         }
 
         var left = count;
-        foreach (var item in stash.Where(x => x.Template.ToString() == tpl).OrderBy(StackOf).ToList())
+        foreach (var item in stash.Where(x => x.Template.ToString() == tpl && !HoldsThings(x, stash)).OrderBy(StackOf).ToList())
         {
             if (left <= 0)
             {
@@ -239,7 +249,7 @@ public static class ProHideout
                 levels.TryGetValue(area.ToString(), out var have);
                 result.Add(new HideoutOtherRequirement { Kind = "Area", Id = area.ToString(), Level = wanted, Met = have >= wanted });
             }
-            else if (kind.Equals("Skill", StringComparison.OrdinalIgnoreCase))
+            else if (ProRules.SkillLevelRequired && kind.Equals("Skill", StringComparison.OrdinalIgnoreCase))
             {
                 var name = Prop(need, "SkillName")?.ToString() ?? "";
                 var wanted = AsInt(Prop(need, "SkillLevel"));

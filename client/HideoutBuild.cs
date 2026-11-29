@@ -50,6 +50,11 @@ public static class HideoutBuild
         var counts = new Dictionary<string, int>();
         foreach (var (item, _) in LocalTrade.SendableItems(player))
         {
+            if (LocalTrade.HoldsThings(item))
+            {
+                continue; // a filled box is never material
+            }
+
             counts[item.TemplateId] = counts.TryGetValue(item.TemplateId, out var have) ? have + item.StackObjectsCount : item.StackObjectsCount;
         }
 
@@ -207,7 +212,7 @@ public static class HideoutBuild
             StatsGuard.Begin(player.Profile);
             guarded = true;
 
-            var stock = LocalTrade.SendableItems(player).Select(x => x.Item).ToList();
+            var stock = LocalTrade.SendableItems(player).Select(x => x.Item).Where(x => !LocalTrade.HoldsThings(x)).ToList();
             var given = new List<object>();
             var fromStash = new List<object>();
             foreach (var (tpl, count, stash) in costs)
@@ -344,7 +349,7 @@ public static class HideoutBuild
             guarded = true;
 
             // materials first: out of what is carried, the rest is taken from the stash by the server
-            var stock = LocalTrade.SendableItems(player).Select(x => x.Item).ToList();
+            var stock = LocalTrade.SendableItems(player).Select(x => x.Item).Where(x => !LocalTrade.HoldsThings(x)).ToList(); // filled boxes are never material
             var fromStash = new List<object>();
             var plan = new List<(string Tpl, int Carried)>();
             foreach (var (tpl, count, stash) in costs)

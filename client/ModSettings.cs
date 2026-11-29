@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using BepInEx.Configuration;
@@ -604,6 +604,96 @@ internal static class ModSettings
         foreach (var entry in _entries.Where(e => SectionOf(e) == _section))
         {
             Row(entry);
+        }
+
+        if (_section == "Z Debug" && DebugAccess.Allowed)
+        {
+            FillBackups();
+        }
+    }
+
+    private static string _armedRestore;
+
+    // the backups of the stash, written at every start of the server (author 2026-11-29): RESTORE (two presses) orders one, it is carried out at the next start
+    private static async void FillBackups()
+    {
+        var list = _list;
+        var holder = MessagesPanel.Node(list, "backups");
+        MessagesPanel.Vertical(holder, 6f, new RectOffset(0, 0, 14, 8));
+        MessagesPanel.Heading(holder, "STASH BACKUPS");
+        var info = MessagesPanel.Text(holder, "Reading the backups ...", 17f, MessagesPanel.Dim, false);
+        try
+        {
+            var reply = Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/backups/list", "{}"));
+            if (_list != list || info == null)
+            {
+                return;
+            }
+
+            if (!((bool?)reply["Ok"] ?? false))
+            {
+                info.text = "Backups: " + (string)reply["Error"];
+                return;
+            }
+
+            var pending = (string)reply["Pending"] ?? "";
+            info.text = "Stash, rented stashes, key ring and map case are copied at every start of the server (the last ten are kept). RESTORE brings one back at the next start; what was handed in since then comes back too."
+                + (pending.Length > 0 ? "\nOrdered for the next start: " + pending + ". Restart the server." : "");
+            foreach (var entry in reply["Backups"] as Newtonsoft.Json.Linq.JArray ?? new Newtonsoft.Json.Linq.JArray())
+            {
+                var name = (string)entry["Name"];
+                var line = MessagesPanel.Node(holder, "backup " + name);
+                MessagesPanel.Horizontal(line, 14f);
+                var label = MessagesPanel.Text(line, name.Replace('_', ' ') + "   " + (int)entry["Items"] + " items in the stash", 19f, MessagesPanel.Ink, false);
+                label.enableWordWrapping = false;
+                MessagesPanel.Fixed(label.gameObject, 620f);
+                if (name == pending)
+                {
+                    MessagesPanel.Button(line, "CANCEL", () => { _armedRestore = null; SendOrder(""); }, true, 200f, true);
+                    continue;
+                }
+
+                var armed = _armedRestore == name;
+                MessagesPanel.Button(line, armed ? "SURE?" : "RESTORE", () =>
+                {
+                    if (_armedRestore != name)
+                    {
+                        _armedRestore = name;
+                        FillList();
+                        return;
+                    }
+
+                    _armedRestore = null;
+                    SendOrder(name);
+                }, true, 200f, armed);
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Mod settings: backups: " + e.Message);
+            if (info != null)
+            {
+                info.text = "Could not read the backups: " + e.Message;
+            }
+        }
+    }
+
+    private static async void SendOrder(string name)
+    {
+        try
+        {
+            await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/backups/restore", Newtonsoft.Json.JsonConvert.SerializeObject(new { Name = name }));
+            NotificationGate.Message(name.Length == 0 ? "The restore is cancelled." : "Restart the server to restore the backup.");
+            Plugin.Log("TEST mod settings: backup '" + name + "' ordered - ok.");
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Mod settings: the restore could not be ordered: " + e.Message);
+        }
+
+        if (_canvas != null && _section == "Z Debug")
+        {
+            FillList();
         }
     }
 

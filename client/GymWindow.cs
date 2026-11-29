@@ -81,6 +81,25 @@ public static class GymWindow
         }
     }
 
+    /// <summary>Game hours until the next training (0 = now).</summary>
+
+    internal static float CooldownHours
+
+    {
+
+        get
+
+        {
+
+            Load0();
+
+            return _cooldown;
+
+        }
+
+    }
+
+
     /// <summary>
     /// Every frame (cheap): while a raid runs, the game hours that pass (also jumps by sleeping) run the cooldown and the soreness
     /// down; the pain on the legs is put on once per raid while there is soreness, and taken off when it is over.
@@ -265,7 +284,7 @@ public static class GymWindow
         return null;
     }
 
-    private static string Days(float hours) => hours >= 24f ? Math.Round(hours / 24f, 1) + " days" : Math.Ceiling(hours) + " hours";
+    internal static string Days(float hours) => hours >= 24f ? Math.Round(hours / 24f, 1) + " days" : Math.Ceiling(hours) + " hours";
 
     public static async void Open()
     {

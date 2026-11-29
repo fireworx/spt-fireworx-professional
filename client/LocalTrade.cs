@@ -454,8 +454,19 @@ namespace Professional
             return true;
         }
 
-        public static async Task<bool> Take(Player player, Item item, int count)
+        /// <summary>A box, case, rig or bag with something stored in it (not mounted parts or rounds).</summary>
+        public static bool HoldsThings(Item item) => item is CompoundItem compound && compound.Grids != null && compound.Grids.Any(g => g.Items.Any());
+
+        /// <summary>Takes items away (hand-in, payment, material). A filled box is never taken: its content would be gone with it; only the delivery, which sends the content along, may.</summary>
+        public static async Task<bool> Take(Player player, Item item, int count, bool withContent = false)
         {
+            if (!withContent && HoldsThings(item))
+            {
+                NotificationGate.Warn("Empty " + item.ShortName.Localized() + " first: there is something in it.");
+                Plugin.Log("TEST filled box: " + item.ShortName.Localized() + " was not taken, it has content - ok.");
+                return false;
+            }
+
             var controller = player.InventoryController;
             if (item.StackObjectsCount > count)
             {

@@ -1,4 +1,4 @@
-using System.Linq;
+﻿using System.Linq;
 using EFT;
 using EFT.HealthSystem;
 using EFT.InventoryLogic;
@@ -12,8 +12,26 @@ namespace Professional;
 /// </summary>
 internal static class AutoFood
 {
-    /// <summary>Never chosen by the auto food (author 2026-11-28): sugar and mayonnaise, they are for the crafts and the quests, not for eating.</summary>
-    private static readonly System.Collections.Generic.HashSet<string> Never = new System.Collections.Generic.HashSet<string> { "59e3577886f774176a362503", "5bc9b156d4351e00367fbce9" };
+    /// <summary>
+    /// Never chosen by the auto food (author 2026-11-28 and -29): sugar and mayonnaise (for crafts and quests), vodka (both bottles), whiskey, the Pevko beer and the Fierce Hatchling moonshine. Using one of them by hand in the inventory
+    /// (use / use all) still takes exactly that one.
+    /// </summary>
+    private static readonly System.Collections.Generic.HashSet<string> Never = new System.Collections.Generic.HashSet<string> { "59e3577886f774176a362503", "5bc9b156d4351e00367fbce9", "5d40407c86f774318526545a", "614451b71e5874611e2c7ae5", "5d403f9186f7743cac3f229b", "62a09f32621468534a797acb", "5d1b376e86f774252519444e" };
+
+    private static Item _keyItem;
+    private static float _keyAt;
+
+    /// <summary>A quick slot key was pressed: only then the auto food chooses (author 2026-11-29), an item used from the inventory is that item.</summary>
+    internal static void KeyPressed(Item bound)
+    {
+        _keyItem = bound;
+        _keyAt = UnityEngine.Time.unscaledTime;
+    }
+
+    /// <summary>One of the things the key never chooses, taken by hand: used as the player says, also when nothing is missing.</summary>
+    internal static bool ByHand(Item item) => Never.Contains(item.TemplateId.ToString()) && !FromKey(item);
+
+    internal static bool FromKey(Item item) => ReferenceEquals(item, _keyItem) && UnityEngine.Time.unscaledTime - _keyAt < 3f;
 
     internal static FoodDrink Choose(Player player, Item trigger, out string reason, out string blocked)
     {
@@ -57,5 +75,20 @@ internal static class AutoFood
     {
         var effects = item.HealthEffectsComponent?.HealthEffects;
         return effects != null && effects.TryGetValue(type, out var effect) && effect.Value > 0f;
+    }
+}
+
+/// <summary>Notes which item a quick slot key is about to use.</summary>
+internal class QuickSlotUsePatch : SPT.Reflection.Patching.ModulePatch
+{
+    protected override System.Reflection.MethodBase GetTargetMethod() => HarmonyLib.AccessTools.Method(typeof(Player), nameof(Player.SetQuickSlotItem));
+
+    [SPT.Reflection.Patching.PatchPrefix]
+    private static void Prefix(Player __instance, EBoundItem quickSlot)
+    {
+        if (__instance.IsYourPlayer)
+        {
+            AutoFood.KeyPressed(__instance.InventoryController.Inventory.FastAccess.GetBoundItem(quickSlot));
+        }
     }
 }

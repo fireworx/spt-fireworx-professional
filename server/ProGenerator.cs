@@ -208,6 +208,13 @@ public static class ProGenerator
         return rate is > 0 ? rate.Value : 0.004722;
     }
 
+    /// <summary>How long the amount in a station lasts, in seconds (generator, water collector, air filtering unit).</summary>
+    internal static double LastsSeconds(PmcData pmc, HideoutTable table, int area, double total) =>
+        area == GeneratorArea ? total / FlowPerSecond(table)
+        // a water filter (100 units) lasts 8 h 12 min = 295.2 s per unit, 25 % longer with elite Hideout Management
+        : area == WaterArea ? total * 295.2 / (IsElite(pmc) ? 0.75 : 1)
+        : area == AirArea ? total / (AirFlowPerSecond(table) * (IsElite(pmc) ? 0.75 : 1)) : 0;
+
     private static double FlowPerSecond(HideoutTable table)
     {
         var rate = Number(ProHideout.Prop(table, "Settings"), "GeneratorFuelFlowRate");
@@ -342,7 +349,8 @@ public static class ProGenerator
     }
 
     /// <summary>Every station that is built: its level, the highest level and whether it needs the generator.</summary>
-    private static readonly HashSet<string> TracedBonuses = new();
+    // written by requests that run at the same time (the tiles of the hideout): concurrent (a plain set broke here, 2026-11-29)
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> TracedBonuses = new();
 
     public static AreaOverviewResponse Overview(MongoId sessionId, ProfileHelper profiles, HideoutTable table)
     {
@@ -416,7 +424,7 @@ public static class ProGenerator
                     }
                 }
 
-                if (TracedBonuses.Add(type + ":" + level))
+                if (TracedBonuses.TryAdd(type + ":" + level, true))
                     ProLog.Trace("station bonuses " + type + " level " + level + ": " + string.Join(", ", bonuses.Values.Select(b => b.Type + (b.Skill != null ? "(" + b.Skill + ")" : "") + "=" + b.Value)));
                 response.Areas.Add(new AreaOverview
                 {
@@ -483,8 +491,7 @@ public static class ProGenerator
             }
 
             var rate = FlowPerSecond(table);
-            // a water filter (100 units) lasts 8 h 12 min = 295.2 s per unit, 25 % longer with elite Hideout Management
-            response.Seconds = request.Area == GeneratorArea ? total / rate : request.Area == WaterArea ? total * 295.2 / (IsElite(pmc) ? 0.75 : 1) : request.Area == AirArea ? total / (AirFlowPerSecond(table) * (IsElite(pmc) ? 0.75 : 1)) : 0;
+            response.Seconds = LastsSeconds(pmc, table, request.Area, total);
             if (request.Area == BitcoinArea && ProHideout.Prop(pmc.Hideout, "Production") is IDictionary running && running.Contains(new MongoId(BitcoinRecipe)))
             {
                 var farm = running[new MongoId(BitcoinRecipe)]!;

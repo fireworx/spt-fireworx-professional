@@ -161,6 +161,12 @@ public static class StationsWindow
                 groups.AddRange(Build(station, infos[station.Area], player, generatorOn));
             }
 
+            // how fuel and filters get on the wishlist (author 2026-11-29): under every station
+            foreach (var group in groups)
+            {
+                group.Rows.Add(new MessagesPanel.Row { Label = StockWindow.Hint, Good = true });
+            }
+
             return HideoutHub.Filter(groups, g => g.Key.StartsWith("station") && int.TryParse(g.Key.Substring(7), out var number) ? number : (int?)null);
         }
         catch (Exception e)

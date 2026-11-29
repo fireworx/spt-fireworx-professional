@@ -549,7 +549,7 @@ internal static class LootMarkers
                 if ((corpse.Item != null && (ReferenceEquals(corpse.Item, gear) || corpse.Item.Id == gear?.Id))
                     || (corpse.ItemOwner?.RootItem != null && (ReferenceEquals(corpse.ItemOwner.RootItem, gear) || corpse.ItemOwner.RootItem.Id == gear?.Id)))
                 {
-                    MarkBody(corpse.PlayerProfileID);
+                    MarkBody(corpse);
                     return;
                 }
 
@@ -563,7 +563,7 @@ internal static class LootMarkers
 
             if (nearest != null && !(gear != null && gear.Id == player.Profile?.Inventory?.Equipment?.Id))
             {
-                MarkBody(nearest.PlayerProfileID);
+                MarkBody(nearest);
             }
         }
         catch (Exception e)
@@ -572,8 +572,10 @@ internal static class LootMarkers
         }
     }
 
-    private static void MarkBody(string profileId)
+    private static void MarkBody(Corpse corpse)
     {
+        var profileId = corpse.PlayerProfileID;
+        TouchedBodies.Add(corpse.transform.position); // the map may show it (setting Map Hides Strangers' Bodies)
         if (!SeenStore.Has("body:" + profileId))
         {
             SeenStore.Add("body:" + profileId);

@@ -28,8 +28,14 @@ public static class ProBriefing
         (17, "Air filtering unit", "filter"),
     ];
 
+    private static string Time(double seconds)
+    {
+        var span = TimeSpan.FromSeconds(Math.Max(0, seconds));
+        return span.TotalHours >= 1 ? (int)span.TotalHours + " h " + span.Minutes + " min" : span.Minutes + " min";
+    }
+
     /// <summary>What the briefing shows besides the quests: the day and the season of the raid time, and the stations that need fuel or a filter.</summary>
-    public static BriefingResponse Handle(MongoId sessionId, ProfileHelper profiles, IServiceProvider services)
+    public static BriefingResponse Handle(MongoId sessionId, ProfileHelper profiles, IServiceProvider services, SPTarkov.Server.Core.Models.Spt.Tables.HideoutTable table)
     {
         var response = new BriefingResponse();
         try
@@ -68,7 +74,8 @@ public static class ProBriefing
                             var tpl = ProHideout.Prop(item, "Template")?.ToString() ?? ProHideout.Prop(item, "Tpl")?.ToString();
                             if (tpl != null && itemHelper != null)
                             {
-                                var resourceMax = itemHelper.GetItem(tpl).Value.Properties.Resource;
+                                var properties = itemHelper.GetItem(tpl).Value.Properties;
+                                var resourceMax = properties.MaxResource ?? properties.Resource;
                                 if (resourceMax != null && (double)resourceMax > 0)
                                 {
                                     full = (double)resourceMax;
@@ -78,6 +85,12 @@ public static class ProBriefing
                         catch (Exception)
                         {
                             // the item stays at 100 as the full value
+                        }
+
+                        // a container that was never used has no value of its own: it is full
+                        if (resource == null)
+                        {
+                            value = full;
                         }
 
                         have += value;
@@ -93,7 +106,7 @@ public static class ProBriefing
                 else if (count == 1 && have < max)
                 {
                     // the last container is opened (author 2026-11-25): that is when the need shows, with how much is left
-                    response.Needs.Add(consumer.Name + ": last " + consumer.What + (consumer.What == "fuel" ? " tank" : "") + " at " + Math.Round(have / max * 100) + " %");
+                    response.Needs.Add(consumer.Name + ": last " + consumer.What + (consumer.What == "fuel" ? " tank" : "") + " at " + Math.Round(have / max * 100) + " %, " + Time(ProGenerator.LastsSeconds(pmc!, table, consumer.Type, have)) + " left");
                 }
             }
 

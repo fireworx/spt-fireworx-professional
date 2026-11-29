@@ -157,7 +157,7 @@ public static class QuestOverview
             foreach (var quest in reply["Quests"] as JArray ?? new JArray())
             {
                 // only what the player has found out: quests of traders he has met, on maps he has been to
-                if (!Discovery.KnowsTrader((string)quest["TraderId"]))
+                if (!Discovery.KnowsTrader((string)quest["TraderId"]) || !KnownQuests.Show(quest))
                 {
                     continue;
                 }

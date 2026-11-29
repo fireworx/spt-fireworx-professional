@@ -104,7 +104,8 @@ public static class ProKeys
         return response;
     }
 
-    private const int WantedCopies = 2;
+    // two copies because keys wear out; with the setting Key Uses at 0 (no limit) one is enough (author 2026-11-29)
+    private static int WantedCopies => ProRules.KeyUses == 0 ? 1 : 2;
     private static readonly string[] KeyParents = ["5c99f98d86f7745c314214b3", "5c164d2286f774194c5e69fa"]; // mechanical key, keycard
     private static List<(string Id, string Name, List<string> Keys)>? _maps;
     private static Dictionary<string, int> _maxUses = new();

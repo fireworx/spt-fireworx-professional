@@ -277,6 +277,7 @@ public static class DynamicMapsCompat
         HookTraderMarkers();
         ForceDoorsOff();
         ForceBackpackOff();
+        ForceCorpsesOff();
     }
 
     private static bool _backpackDone;
@@ -338,6 +339,58 @@ public static class DynamicMapsCompat
         {
             _backpackDone = true;
             Plugin.LogError("DynamicMaps backpack setting could not be changed: " + e.Message);
+        }
+    }
+
+    private static bool? _corpsesHidden;
+    private static float _corpsesNext;
+
+    /// <summary>With Map Hides Stranger Bodies on, DynamicMaps does not show corpses the player did not kill (others, bosses, friendly kills); turned off again they are shown again.</summary>
+    private static void ForceCorpsesOff()
+    {
+        var hide = Plugin.HideStrangerBodies;
+        if (_corpsesHidden == hide || Time.unscaledTime < _corpsesNext)
+        {
+            return;
+        }
+
+        _corpsesNext = Time.unscaledTime + 5f;
+        try
+        {
+            var plugin = BepInEx.Bootstrap.Chainloader.PluginInfos.Values
+                .FirstOrDefault(p => (p.Metadata.GUID ?? "").IndexOf("dynamicmaps", StringComparison.OrdinalIgnoreCase) >= 0
+                                     || (p.Metadata.Name ?? "").Replace(" ", "").IndexOf("dynamicmaps", StringComparison.OrdinalIgnoreCase) >= 0);
+            var config = plugin?.Instance?.Config;
+            if (config == null)
+            {
+                return;
+            }
+
+            if (!hide && _corpsesHidden == null)
+            {
+                _corpsesHidden = false; // off from the start: DynamicMaps stays as the player has it
+                return;
+            }
+
+            var changed = 0;
+            foreach (var definition in config.Keys.ToList())
+            {
+                if (definition.Key != "Show Other Corpses In Raid" && definition.Key != "Show Boss Corpses In Raid" && definition.Key != "Show Friendly-killed Corpses In Raid")
+                {
+                    continue;
+                }
+
+                config[definition].BoxedValue = !hide;
+                changed++;
+            }
+
+            _corpsesHidden = hide;
+            Plugin.Log("TEST map bodies: " + changed + " corpse setting(s) of DynamicMaps " + (hide ? "off" : "on") + " - ok.");
+        }
+        catch (Exception e)
+        {
+            _corpsesNext = Time.unscaledTime + 60f;
+            Plugin.LogError("DynamicMaps corpse settings could not be changed: " + e.Message);
         }
     }
 

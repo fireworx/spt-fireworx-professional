@@ -243,10 +243,36 @@ public class ProMarkerProvider : IDynamicMarkerProvider
         // a Loot marker at a body (set in its loot screen) makes the body gold, shot by the player or not; the marker itself is not drawn then, so there are not two markers
         var gold = new Color(1f, 0.84f, 0f);
         var lootMarkers = ProMarkers.User.Where(m => m.IsLoot).ToList();
+        // setting Map Hides Stranger Bodies (author 2026-11-29): bodies of others only when the player has touched them
+        var hide = Plugin.HideStrangerBodies;
+        var corpses = UnityEngine.Object.FindObjectsOfType<EFT.Interactive.Corpse>().Where(c => c != null && !string.IsNullOrEmpty(c.PlayerProfileID)).ToList();
+        // your own kills of this raid are DynamicMaps' (red): no second mark on them
+        var own = corpses.Where(c => Kills.Mine.Contains(c.PlayerProfileID)).Select(c => c.transform.position).ToList();
+        var touched = TouchedBodies.Here.ToList();
+        // and what the loot memory knows (author 2026-11-29): every body of this map whose gear was ever searched, also before this setting
+        touched.AddRange(corpses.Where(c => SeenStore.Has("body:" + c.PlayerProfileID)).Select(c => c.transform.position)
+            .Where(p => !touched.Any(t => Vector3.Distance(t, p) <= ProMarkers.BodyReach)).ToList());
+        var grey = new Color(0.55f, 0.55f, 0.55f); // a stranger's body you have searched
+        if (hide)
+        {
+            // searched bodies of this raid that are not part of the kept loot (DynamicMaps does not show them then)
+            foreach (var position in touched.Where(p => !ProMarkers.Bodies.Any(b => Vector3.Distance(b.Position, p) <= ProMarkers.BodyReach)
+                         && !own.Any(o => Vector3.Distance(o, p) <= ProMarkers.BodyReach)))
+            {
+                Add(position, "Body (searched)", "PRO Body", "Markers/skull.png", grey);
+            }
+        }
+
         foreach (var (position, mine) in ProMarkers.Bodies)
         {
             var looted = lootMarkers.Any(m => Vector3.Distance(m.Position, position) <= ProMarkers.BodyReach);
-            Add(position, looted ? "Body (looted)" : mine ? "Body (shot by you)" : "Body", looted ? "PRO Looted Body" : mine ? "PRO Killed Body" : "PRO Body", "Markers/skull.png", looted ? gold : mine ? Color.red : Color.white);
+            var searched = !mine && touched.Any(p => Vector3.Distance(p, position) <= ProMarkers.BodyReach);
+            if (hide && !mine && !looted && !searched)
+            {
+                continue;
+            }
+
+            Add(position, looted ? "Body (looted)" : mine ? "Body (shot by you)" : searched ? "Body (searched)" : "Body", looted ? "PRO Looted Body" : mine ? "PRO Killed Body" : "PRO Body", "Markers/skull.png", looted ? gold : mine ? Color.red : searched ? grey : Color.white);
         }
 
         foreach (var marker in ProMarkers.User)

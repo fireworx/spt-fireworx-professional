@@ -331,6 +331,13 @@ internal static class MessagesWindow
         _closing = true;
         try
         {
+            // a check that is still running (sender or target changed just before) is waited for, then everything is checked once more
+            for (var wait = 0; wait < 100 && _taking; wait++)
+            {
+                await System.Threading.Tasks.Task.Delay(100);
+            }
+
+            Plugin.Log("TEST messages window: closing, check wanted " + (_canvas != null && (_stash != null || _carried) && _transfer) + " (stash " + (_stash != null) + ", carried " + _carried + ", busy " + _taking + ") - ok.");
             if (_canvas != null && (_stash != null || _carried))
             {
                 await TakeCheck();
@@ -363,9 +370,24 @@ internal static class MessagesWindow
         var changes = new Dictionary<string, int>(); // item of a message -> what stays of it (0 = nothing)
         var names = new List<string>();
         var rebuild = new List<Sender>();
+        // what lies in the target now (the stash, or at a trader the carried gear): an item found there has left its message, whatever its box still lists
+        var target = new HashSet<string>();
+        try
+        {
+            var home = _carried ? GamePlayerOwner.MyPlayer?.Profile?.Inventory?.Equipment : (Item)_stash;
+            if (home != null)
+            {
+                target.UnionWith(home.GetAllItems().Select(x => (string)x.Id));
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Messages window: reading the target of the take check: " + e.Message);
+        }
+
         foreach (var sender in _senders.Where(s => s.Box != null))
         {
-            var inBox = sender.Box.GetAllItems().Where(x => !ReferenceEquals(x, sender.Box)).ToList();
+            var inBox = sender.Box.GetAllItems().Where(x => !ReferenceEquals(x, sender.Box) && !target.Contains(x.Id) && LiesIn(x, sender.Box)).ToList();
             var ids = new HashSet<string>(inBox.Select(x => (string)x.Id));
             var roots = sender.Notes.SelectMany(n => n.Items).Where(i => sender.Built.ContainsKey(i.Id)).ToList();
             foreach (var single in roots.Where(i => i.StackMaxSize <= 1 && !ids.Contains(i.Id)))
@@ -406,6 +428,7 @@ internal static class MessagesWindow
             }
         }
 
+        Plugin.Log("TEST messages window: take check, " + _senders.Count(s => s.Box != null) + " sender box(es), " + target.Count + " item(s) in the target, " + changes.Count + " to take off the messages - ok.");
         if (changes.Count == 0)
         {
             return;
@@ -472,6 +495,23 @@ internal static class MessagesWindow
         {
             _taking = false;
         }
+    }
+
+    /// <summary>The item really lies in this box (its own place leads up to it), not only listed by one of its grids.</summary>
+    private static bool LiesIn(Item item, Item box)
+    {
+        for (var step = 0; item != null && step < 20; step++)
+        {
+            var parent = item.CurrentAddress?.Container?.ParentItem;
+            if (ReferenceEquals(parent, box))
+            {
+                return true;
+            }
+
+            item = ReferenceEquals(parent, item) ? null : parent;
+        }
+
+        return false;
     }
 
     /// <summary>Notes what the box of a sender holds when it is built.</summary>

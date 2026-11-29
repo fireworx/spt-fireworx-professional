@@ -24,6 +24,8 @@ public sealed class NeedSource
     /// <summary>Crafts: how often it is wished.</summary>
     public int Times { get; set; }
     public List<HideoutCostEntry> Items { get; set; } = [];
+    /// <summary>Quests: the items of objectives that are already done (handed in or left).</summary>
+    public List<HideoutCostEntry> Done { get; set; } = [];
     /// <summary>Crafts: tools (needed once, not used up).</summary>
     public List<HideoutCostEntry> Tools { get; set; } = [];
 }
@@ -324,6 +326,19 @@ public static class ProNeeds
         try
         {
             var progress = (ProHideout.Prop(pmc, "Quests") as IEnumerable)?.Cast<object>().ToList() ?? [];
+            // how far each objective has got (3 of 7 tags handed in)
+            var counters = new Dictionary<string, int>();
+            foreach (var counter in (ProHideout.Prop(pmc, "TaskConditionCounters") as IDictionary)?.Values.Cast<object>() ?? [])
+            {
+                var counterId = ProHideout.Prop(counter, "Id")?.ToString();
+                if (!string.IsNullOrEmpty(counterId))
+                {
+                    counters[counterId] = ProHideout.AsInt(ProHideout.Prop(counter, "Value"));
+                }
+            }
+
+            var handedTotal = 0;
+            var inCases = 0;
             foreach (var (quest, state, suffix) in ProQuests.AllQuests(sessionId, pmc, quests))
             {
                 if (state != "Started")
@@ -332,6 +347,8 @@ public static class ProNeeds
                 }
 
                 var mine = progress.FirstOrDefault(q => (ProHideout.Prop(q, "QId") ?? ProHideout.Prop(q, "Qid"))?.ToString() == quest.Id.ToString());
+                var finished = new Dictionary<string, int>();
+                var partly = new Dictionary<string, int>();
                 var own = new Dictionary<string, int>();
                 var ownPlace = new Dictionary<string, int>();
                 var ownFind = new Dictionary<string, int>();
@@ -342,7 +359,13 @@ public static class ProNeeds
                     var isHand = condition.ConditionType == "HandoverItem";
                     var isPlace = condition.ConditionType == "LeaveItemAtLocation" || condition.ConditionType == "PlaceBeacon";
                     var isFind = condition.ConditionType == "FindItem";
-                    if ((!isHand && !isPlace && !isFind) || done.Contains(condition.Id.ToString()) || condition.Target == null)
+                    if ((!isHand && !isPlace && !isFind) || condition.Target == null)
+                    {
+                        continue;
+                    }
+
+                    var isDone = done.Contains(condition.Id.ToString());
+                    if (isDone && isFind)
                     {
                         continue;
                     }
@@ -350,6 +373,7 @@ public static class ProNeeds
                     var bucket = isHand ? own : isPlace ? ownPlace : ownFind;
 
                     var count = Math.Max(1, (int)(condition.Value ?? 1));
+                    var handed = !isFind && counters.TryGetValue(condition.Id.ToString(), out var reached) ? Math.Clamp(reached, 0, count) : 0;
                     var tpls = new List<string>();
                     if (condition.Target.IsList)
                     {
@@ -359,6 +383,20 @@ public static class ProNeeds
                     {
                         tpls.Add(condition.Target.Item);
                     }
+
+                    // done: listed as handed in, nothing of it is needed any more
+                    if (isDone || (!isFind && handed >= count))
+                    {
+                        if (tpls.Count > 0)
+                        {
+                            finished[tpls[0]] = (finished.TryGetValue(tpls[0], out var before) ? before : 0) + count;
+                            handedTotal++;
+                        }
+
+                        continue;
+                    }
+
+                    count -= handed;
 
                     // a hand-over that takes any of several variants: counted together in the overview (author 2026-11-28: 7 tags, USEC or BEAR)
                     if (isHand && tpls.Count > 1)
@@ -378,11 +416,15 @@ public static class ProNeeds
                         }
 
                         bucket[tpl] = Math.Max(bucket.TryGetValue(tpl, out var mineHave) ? mineHave : 0, count);
+                        if (handed > 0)
+                        {
+                            partly[tpl] = handed;
+                        }
                     }
                 }
 
                 // an item that is handed in or left somewhere already has its own list: the find step is not shown twice
-                foreach (var tpl in ownFind.Keys.Where(t => own.ContainsKey(t) || ownPlace.ContainsKey(t)).ToList())
+                foreach (var tpl in ownFind.Keys.Where(t => own.ContainsKey(t) || ownPlace.ContainsKey(t) || finished.ContainsKey(t)).ToList())
                 {
                     ownFind.Remove(tpl);
                 }
@@ -427,12 +469,26 @@ public static class ProNeeds
                         var entries = bag.Where(w => !folded.Contains(w.Key)).Select(w =>
                         {
                             var others = bag == own && variants.TryGetValue(w.Key, out var alt) ? alt : new List<string>();
-                            return new HideoutCostEntry { Tpl = w.Key, Count = w.Value, Any = others, Stash = find ? InQuestStash(pmc, w.Key) : ProHideout.InStash(stash, w.Key) + others.Sum(o => ProHideout.InStash(stash, o)) };
+                            var entry = new HideoutCostEntry { Tpl = w.Key, Count = w.Value, Any = others, Stash = find ? InQuestStash(pmc, w.Key) : ProHideout.InStash(stash, w.Key) + others.Sum(o => ProHideout.InStash(stash, o)) };
+                            if (!find)
+                            {
+                                entry.Handed = partly.TryGetValue(w.Key, out var part) ? part : 0;
+                                entry.Ring = ProKeyring.CountOf(pmc, w.Key);
+                                entry.MapCase = ProMapCase.CountOf(pmc, w.Key);
+                                inCases += entry.Ring + entry.MapCase > 0 ? 1 : 0;
+                            }
+
+                            return entry;
                         }).ToList();
-                        perQuest.Add(new NeedSource { Id = quest.Id.ToString(), Name = name ?? "", Place = place, Find = find, TraderId = quest.TraderId.ToString(), Places = PlacesOf(quest.TraderId.ToString()), Maps = maps.Where(m => !string.IsNullOrEmpty(m)).Distinct().ToList(), Items = entries });
+                        // the finished objectives of the quest are listed once, with its hand-over list (or the first list there is)
+                        var doneEntries = finished.Select(f => new HideoutCostEntry { Tpl = f.Key, Count = f.Value }).ToList();
+                        finished.Clear();
+                        perQuest.Add(new NeedSource { Id = quest.Id.ToString(), Name = name ?? "", Place = place, Find = find, TraderId = quest.TraderId.ToString(), Places = PlacesOf(quest.TraderId.ToString()), Maps = maps.Where(m => !string.IsNullOrEmpty(m)).Distinct().ToList(), Items = entries, Done = doneEntries });
                     }
                 }
             }
+
+            ProLog.Info("TEST needs quests: " + handedTotal + " finished objective(s) listed as handed in, " + inCases + " needed item(s) found in the key ring or the map case - ok.");
         }
         catch (Exception e)
         {

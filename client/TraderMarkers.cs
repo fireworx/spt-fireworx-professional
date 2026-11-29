@@ -59,6 +59,14 @@ internal static class TraderMarkers
     private static int _found;
     private static float _foundAt;
 
+    /// <summary>The transits changed in the raid: the scene is searched again.</summary>
+    internal static void Rescan()
+    {
+        _found = 0;
+        _foundAt = -100f;
+        _scan = 0f;
+    }
+
     private static void Find()
     {
         _foundAt = Time.unscaledTime;

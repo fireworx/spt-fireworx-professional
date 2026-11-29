@@ -416,6 +416,20 @@ public static class ProKeys
         ["woods"] = ["591ae8f986f77406f854be45", "591afe0186f77431bd616a11", "664d3db6db5dea2bad286955", "6761a6ccd9bbb27ad703c48a"],
     };
 
+    /// <summary>The first map whose doors the key opens (its place in the display order, its name); keys of no listed map come last.</summary>
+    internal static (int Order, string Name) MapOf(string tpl)
+    {
+        for (var i = 0; i < MapGroups.Length; i++)
+        {
+            if (MapKeyIds.TryGetValue(MapGroups[i].Id, out var keys) && keys.Contains(tpl))
+            {
+                return (i, MapGroups[i].Name);
+            }
+        }
+
+        return (MapGroups.Length, "Other");
+    }
+
     private static (string Id, string Name)? MapGroup(params string[] names)
     {
         foreach (var raw in names)

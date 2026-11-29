@@ -36,6 +36,11 @@ public sealed class HideoutCostEntry
     public int Stash { get; set; }
     /// <summary>Other templates that count the same (a quest takes any of several variants, e.g. a USEC or a BEAR tag); Stash is the sum over all of them.</summary>
     public List<string> Any { get; set; } = [];
+    /// <summary>Quests: how many were already handed in (or left); Count is what is still missing.</summary>
+    public int Handed { get; set; }
+    /// <summary>Quests: how many lie in the key ring or the map case (they have to be taken out first).</summary>
+    public int Ring { get; set; }
+    public int MapCase { get; set; }
 }
 
 /// <summary>A requirement of a station that is not material: another station, a skill, a trader level.</summary>
@@ -93,7 +98,21 @@ public static class ProHideout
     internal static List<Item> StashItems(PmcData pmc)
     {
         // a copy: another request (tidy up, sort) may change the inventory at the same time (found 2026-11-26: 'Collection was modified' in the needs)
-        var all = (pmc.Inventory?.Items ?? []).ToList();
+        // the copy itself can meet the change (2026-11-29, stock list: "Destination array was not long enough"): it is taken again
+        var all = new List<Item>();
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                all = (pmc.Inventory?.Items ?? []).ToList();
+                break;
+            }
+            catch (Exception e) when (attempt < 5 && e is ArgumentException or InvalidOperationException)
+            {
+                Thread.Sleep(10);
+            }
+        }
+
         var stash = pmc.Inventory?.Stash?.ToString();
         var byId = new Dictionary<string, Item>();
         foreach (var item in all)

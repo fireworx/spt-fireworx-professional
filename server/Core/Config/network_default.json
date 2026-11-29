@@ -1,4 +1,87 @@
 {
+  "Spots": [
+    {
+      "Id": "SPOT_60C0D4",
+      "Map": "Labyrinth",
+      "X": -10.232874,
+      "Y": 0.05128283,
+      "Z": 41.673256,
+      "R": 353.65347,
+      "Size": 2
+    },
+    {
+      "Id": "SPOT_9F5943",
+      "Map": "shoreline",
+      "X": -195.69081,
+      "Y": -8.292303,
+      "Z": -76.68561,
+      "R": 31.568977,
+      "Size": 2
+    },
+    {
+      "Id": "SPOT_4B551F",
+      "Map": "shoreline",
+      "X": -204.46329,
+      "Y": -5.1409745,
+      "Z": -70.82193,
+      "R": 96.28608,
+      "Size": 2
+    },
+    {
+      "Id": "SPOT_43D1FC",
+      "Map": "laboratory",
+      "X": -169.07996,
+      "Y": 1.32,
+      "Z": -420.87805,
+      "R": 0,
+      "Size": 0
+    },
+    {
+      "Id": "SPOT_AF4916",
+      "Map": "factory",
+      "X": -26.539,
+      "Y": -4.085,
+      "Z": -42.013,
+      "R": 0,
+      "Size": 0
+    },
+    {
+      "Id": "SPOT_3700F4",
+      "Map": "streets",
+      "X": 259.298,
+      "Y": -5.314,
+      "Z": 76.97,
+      "R": 0,
+      "Size": 0
+    },
+    {
+      "Id": "SPOT_3BA75A",
+      "Map": "woods",
+      "X": -467.818,
+      "Y": 8.167,
+      "Z": -524.334,
+      "R": 331.695,
+      "Size": 0
+    },
+    {
+      "Id": "SPOT_1EF47B",
+      "Map": "reserve",
+      "X": 238.80054,
+      "Y": -6.2542043,
+      "Z": -128.04886,
+      "R": 0,
+      "Size": 0
+    },
+    {
+      "Id": "SPOT_4964F1",
+      "Map": "lighthouse",
+      "X": -294.6,
+      "Y": 15.259114,
+      "Z": -780.1,
+      "R": 0,
+      "Size": 0
+    }
+  ],
   "Transits": [
     {
       "Id": "PRO_CT_AB28E1",
@@ -10,6 +93,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -22,6 +106,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -34,6 +119,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -46,6 +132,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -58,6 +145,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": false,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -70,6 +158,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": false,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -82,6 +171,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": false,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -94,6 +184,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": false,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -106,6 +197,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": false,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -118,6 +210,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": false,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -130,6 +223,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": false,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -142,6 +236,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": false,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -153,7 +248,8 @@
       "Z": -780.1,
       "R": 0,
       "TwoWay": true,
-      "Deleted": false,
+      "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -165,7 +261,8 @@
       "Z": -128.04886,
       "R": 0,
       "TwoWay": true,
-      "Deleted": false,
+      "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -178,6 +275,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": false,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -190,6 +288,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": false,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -202,6 +301,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": false,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -214,6 +314,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": false,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -226,6 +327,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": false,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -238,6 +340,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": false,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -250,6 +353,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -262,6 +366,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -274,6 +379,7 @@
       "R": 0,
       "TwoWay": false,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -286,6 +392,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -298,6 +405,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": false,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -310,6 +418,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": false,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -322,6 +431,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -334,6 +444,7 @@
       "R": 0,
       "TwoWay": false,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -346,6 +457,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": false,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -358,6 +470,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": false,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -370,6 +483,7 @@
       "R": 0,
       "TwoWay": false,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -382,6 +496,7 @@
       "R": 0,
       "TwoWay": false,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -394,6 +509,7 @@
       "R": 0,
       "TwoWay": false,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -406,6 +522,7 @@
       "R": 89.99994,
       "TwoWay": false,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -418,6 +535,7 @@
       "R": 0,
       "TwoWay": false,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -430,6 +548,7 @@
       "R": 89.99994,
       "TwoWay": false,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -442,6 +561,7 @@
       "R": 0,
       "TwoWay": false,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -454,6 +574,7 @@
       "R": 0,
       "TwoWay": false,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -466,6 +587,7 @@
       "R": 0,
       "TwoWay": false,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -478,6 +600,7 @@
       "R": 0,
       "TwoWay": false,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -490,6 +613,7 @@
       "R": 0,
       "TwoWay": false,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -502,6 +626,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -514,6 +639,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -526,6 +652,7 @@
       "R": 0,
       "TwoWay": false,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -538,6 +665,7 @@
       "R": 0,
       "TwoWay": false,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -550,6 +678,7 @@
       "R": 0,
       "TwoWay": false,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -562,6 +691,7 @@
       "R": 0,
       "TwoWay": false,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -573,7 +703,8 @@
       "Z": -42.013,
       "R": 0,
       "TwoWay": false,
-      "Deleted": false,
+      "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -586,6 +717,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": false,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -598,6 +730,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": false,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -610,6 +743,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": false,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -622,6 +756,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": false,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -634,6 +769,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -646,6 +782,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -658,6 +795,7 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": false,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -670,6 +808,7 @@
       "R": 0,
       "TwoWay": false,
       "Deleted": false,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -681,7 +820,8 @@
       "Z": 76.97,
       "R": 0,
       "TwoWay": false,
-      "Deleted": false,
+      "Deleted": true,
+      "Size": 0,
       "Needs": null
     },
     {
@@ -693,7 +833,257 @@
       "Z": -420.87805,
       "R": 0,
       "TwoWay": false,
+      "Deleted": true,
+      "Size": 0,
+      "Needs": null
+    },
+    {
+      "Id": "PRO_CT_D7C78C",
+      "Map": "FactoryDay",
+      "Dest": "Customs",
+      "X": 18.51,
+      "Y": -0.423,
+      "Z": -48.33,
+      "R": 0,
+      "TwoWay": true,
       "Deleted": false,
+      "Size": 0,
+      "Needs": null
+    },
+    {
+      "Id": "PRO_CT_29ED4E",
+      "Map": "Customs",
+      "Dest": "FactoryDay",
+      "X": 354.31,
+      "Y": 2.31,
+      "Z": -190.1,
+      "R": 0,
+      "TwoWay": true,
+      "Deleted": false,
+      "Size": 0,
+      "Needs": null
+    },
+    {
+      "Id": "PRO_CT_541DEB",
+      "Map": "Labyrinth",
+      "Dest": "Shoreline",
+      "X": -10.232874,
+      "Y": 0.05128283,
+      "Z": 41.673256,
+      "R": 353.65347,
+      "TwoWay": false,
+      "Deleted": true,
+      "Size": 2,
+      "Needs": null
+    },
+    {
+      "Id": "PRO_CT_9955E7",
+      "Map": "Shoreline",
+      "Dest": "Labyrinth",
+      "X": -195.69081,
+      "Y": -8.292303,
+      "Z": -76.68561,
+      "R": 31.568977,
+      "TwoWay": false,
+      "Deleted": true,
+      "Size": 2,
+      "Needs": null
+    },
+    {
+      "Id": "PRO_CT_D5EBB9",
+      "Map": "Labyrinth",
+      "Dest": "Shoreline",
+      "X": -10.232874,
+      "Y": 0.05128283,
+      "Z": 41.673256,
+      "R": 353.65347,
+      "TwoWay": false,
+      "Deleted": true,
+      "Size": 2,
+      "Needs": null
+    },
+    {
+      "Id": "PRO_CT_3D8C83",
+      "Map": "Labyrinth",
+      "Dest": "Shoreline",
+      "X": -10.232874,
+      "Y": 0.05128283,
+      "Z": 41.673256,
+      "R": 353.65347,
+      "TwoWay": false,
+      "Deleted": true,
+      "Size": 2,
+      "Needs": null
+    },
+    {
+      "Id": "PRO_CT_B61225",
+      "Map": "Shoreline",
+      "Dest": "Labyrinth",
+      "X": -195.69081,
+      "Y": -8.292303,
+      "Z": -76.68561,
+      "R": 31.568977,
+      "TwoWay": false,
+      "Deleted": true,
+      "Size": 2,
+      "Needs": null
+    },
+    {
+      "Id": "PRO_CT_6CED25",
+      "Map": "Labyrinth",
+      "Dest": "Shoreline",
+      "X": -10.232874,
+      "Y": 0.05128283,
+      "Z": 41.673256,
+      "R": 353.65347,
+      "TwoWay": false,
+      "Deleted": false,
+      "Size": 2,
+      "Needs": null
+    },
+    {
+      "Id": "PRO_CT_58E6D8",
+      "Map": "Shoreline",
+      "Dest": "Labyrinth",
+      "X": -195.69081,
+      "Y": -8.292303,
+      "Z": -76.68561,
+      "R": 31.568977,
+      "TwoWay": false,
+      "Deleted": false,
+      "Size": 2,
+      "Needs": [
+        {
+          "Tpl": "679b9819a2f2dd4da9023512",
+          "Count": 1
+        }
+      ]
+    },
+    {
+      "Id": "PRO_CT_A1BD51",
+      "Map": "FactoryDay",
+      "Dest": "Labs",
+      "X": -26.539,
+      "Y": -4.085,
+      "Z": -42.013,
+      "R": 0,
+      "TwoWay": false,
+      "Deleted": false,
+      "Size": 0,
+      "Needs": [
+        {
+          "Tpl": "5c94bbff86f7747ee735c08f",
+          "Count": 1
+        }
+      ]
+    },
+    {
+      "Id": "PRO_CT_841C90",
+      "Map": "Labs",
+      "Dest": "FactoryDay",
+      "X": -169.07996,
+      "Y": 1.32,
+      "Z": -420.87805,
+      "R": 0,
+      "TwoWay": false,
+      "Deleted": false,
+      "Size": 0,
+      "Needs": null
+    },
+    {
+      "Id": "PRO_CT_E5FA05",
+      "Map": "Labs",
+      "Dest": "Streets",
+      "X": -169.07996,
+      "Y": 1.32,
+      "Z": -420.87805,
+      "R": 0,
+      "TwoWay": false,
+      "Deleted": true,
+      "Size": 0,
+      "Needs": null
+    },
+    {
+      "Id": "PRO_CT_E54CF3",
+      "Map": "Labs",
+      "Dest": "Streets",
+      "X": -169.07996,
+      "Y": 1.32,
+      "Z": -420.87805,
+      "R": 0,
+      "TwoWay": false,
+      "Deleted": true,
+      "Size": 0,
+      "Needs": null
+    },
+    {
+      "Id": "PRO_WD_ST",
+      "Map": "Woods",
+      "Dest": "Streets",
+      "X": 0,
+      "Y": 0,
+      "Z": 0,
+      "R": 0,
+      "TwoWay": false,
+      "Deleted": true,
+      "Size": 0,
+      "Needs": null
+    },
+    {
+      "Id": "PRO_CT_005078",
+      "Map": "Labs",
+      "Dest": "Streets",
+      "X": -169.07996,
+      "Y": 1.32,
+      "Z": -420.87805,
+      "R": 0,
+      "TwoWay": false,
+      "Deleted": false,
+      "Size": 0,
+      "Needs": null
+    },
+    {
+      "Id": "PRO_CT_711601",
+      "Map": "Streets",
+      "Dest": "Labs",
+      "X": 206.955,
+      "Y": -8.382,
+      "Z": 82.194,
+      "R": 0,
+      "TwoWay": false,
+      "Deleted": false,
+      "Size": 0,
+      "Needs": [
+        {
+          "Tpl": "5c94bbff86f7747ee735c08f",
+          "Count": 1
+        }
+      ]
+    },
+    {
+      "Id": "PRO_CT_0E0D88",
+      "Map": "Reserve",
+      "Dest": "Lighthouse",
+      "X": 238.80054,
+      "Y": -6.2542043,
+      "Z": -128.04886,
+      "R": 0,
+      "TwoWay": true,
+      "Deleted": false,
+      "Size": 0,
+      "Needs": null
+    },
+    {
+      "Id": "PRO_CT_F6CCDB",
+      "Map": "Lighthouse",
+      "Dest": "Reserve",
+      "X": -294.6,
+      "Y": 15.259114,
+      "Z": -780.1,
+      "R": 0,
+      "TwoWay": true,
+      "Deleted": false,
+      "Size": 0,
       "Needs": null
     }
   ],
@@ -921,10 +1311,10 @@
     {
       "From": "Labs",
       "To": "FactoryDay",
-      "X": -19.106998,
-      "Y": 0.26000002,
-      "Z": -43.166,
-      "R": 89.99994,
+      "X": -26.539,
+      "Y": -4.085,
+      "Z": -42.013,
+      "R": 0,
       "Auto": false,
       "Random": false
     },
@@ -981,9 +1371,9 @@
     {
       "From": "Labs",
       "To": "Streets",
-      "X": 206.955,
-      "Y": -8.382,
-      "Z": 82.194,
+      "X": 259.298,
+      "Y": -5.314,
+      "Z": 76.97,
       "R": 0,
       "Auto": false,
       "Random": false
@@ -1017,6 +1407,26 @@
       "R": 0,
       "Auto": false,
       "Random": false
+    },
+    {
+      "From": "Labyrinth",
+      "To": "Shoreline",
+      "X": -204.46329,
+      "Y": -5.1409745,
+      "Z": -70.82193,
+      "R": 96.28608,
+      "Auto": false,
+      "Random": false
+    },
+    {
+      "From": "Shoreline",
+      "To": "Labyrinth",
+      "X": -99999,
+      "Y": -99999,
+      "Z": -99999,
+      "R": 0,
+      "Auto": false,
+      "Random": true
     }
   ]
 }

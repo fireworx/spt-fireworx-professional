@@ -14,7 +14,7 @@ namespace Professional;
 /// Addon for the Profi mod: trader exits no longer end the raid, they offer the trader screen;
 /// the hideout exit offers a menu. Profi itself is not modified, its exfil trigger is patched on top.
 /// </summary>
-[BepInPlugin("com.fireworx.professional", "FireWorx-PROFESSIONAL", "1.1.0")]
+[BepInPlugin("com.fireworx.professional", "FireWorx-PROFESSIONAL", "1.2.0")]
 [BepInDependency("com.egbog.openbarters", BepInDependency.DependencyFlags.SoftDependency)]
 public class Plugin : BaseUnityPlugin
 {
@@ -166,6 +166,8 @@ public class Plugin : BaseUnityPlugin
     public static bool DebugMenuEnabled => (_debugMenu?.Value ?? false) && DebugAccess.Allowed;
     public static KeyboardShortcut DebugMenuKey => _debugMenuKey?.Value ?? new KeyboardShortcut(KeyCode.F2);
     public static KeyboardShortcut DebugTravelKey => _debugTravelKey?.Value ?? new KeyboardShortcut(KeyCode.F3, KeyCode.LeftControl);
+    private static ConfigEntry<bool> _everyoneFights;
+    public static bool EveryoneFights => _everyoneFights?.Value ?? false;
     private static ConfigEntry<bool> _autoBotCap;
     private static ConfigEntry<int> _botFps, _botCapMin, _botCapMax, _botMinutes, _botDropPercent, _botDropSeconds;
     public static bool AutoBotCap => _autoBotCap?.Value ?? false;
@@ -521,6 +523,8 @@ public class Plugin : BaseUnityPlugin
         _botMinutes = Config.Bind("Bots", "Bot Check Minutes", 5, new ConfigDescription("How many minutes of play at the target before the cap goes up by 1.", new AcceptableValueRange<int>(1, 15)));
         _botDropPercent = Config.Bind("Bots", "Drop Reserve Percent", 10, new ConfigDescription("How far below the target the frame rate may fall (10 percent of 60 = 54 fps).", new AcceptableValueRange<int>(0, 30)));
         _botDropSeconds = Config.Bind("Bots", "Drop After Seconds", 3, new ConfigDescription("How long the frame rate must stay below that before the cap goes down by 1. After a change it waits a minute.", new AcceptableValueRange<int>(1, 30)));
+        _everyoneFights = Config.Bind("Bots", "Everyone Fights Everyone", true,
+            "Every bot is the enemy of every other bot, only the members of one group (what spawned together) are not: scavs fight scavs and bosses, PMCs fight their own side. The BTR gunner, Santa and the event priests stay peaceful. Takes effect for bots that spawn from then on. On by default.");
         _fileLog = Config.Bind(DebugSection, "Write Log File", false,
             "Write FireWorx-PRO.client.<date>_<time>.log (a new file for every game start) next to the plugin (older ones are moved into a \"logs\" folder there) with the add-on's own lines and extra detail (for bug reports). Restart the game after changing it.");
         MoveOldDebugValues();
@@ -584,6 +588,9 @@ public class Plugin : BaseUnityPlugin
         EnablePatch(new LocalSellPatch(), "LocalSellPatch");
         EnablePatch(new CarriedPaymentPatch(), "CarriedPaymentPatch");
         EnablePatch(new DrawPackItemsPatch(), "DrawPackItemsPatch");
+        EnablePatch(new BotWar.EnemyPatch(), "BotWar.EnemyPatch");
+        EnablePatch(new BotWar.MemberPatch(), "BotWar.MemberPatch");
+        EnablePatch(new BotWar.GroupPatch(), "BotWar.GroupPatch");
         EnablePatch(new QuestStartItemsPatch(), "QuestStartItemsPatch");
         EnablePatch(new QuestHandoverLogPatch(), "QuestHandoverLogPatch");
         EnablePatch(new QuestRewardItemsPatch(), "QuestRewardItemsPatch");
@@ -627,7 +634,7 @@ public class Plugin : BaseUnityPlugin
         EnablePatch(new SoftcoreDirectProceedFoodPatch(), "SoftcoreDirectProceedFoodPatch");
         EnablePatch(new SoftcoreMedsDoPatch(), "SoftcoreMedsDoPatch");
         EnablePatch(new SoftcoreMedsStartedPatch(), "SoftcoreMedsStartedPatch");
-        Log("Loaded, version 1.1.1 (zone menu window: " + ZoneMenuWindow + ").");
+        Log("Loaded, version " + Info.Metadata.Version + " (zone menu window: " + ZoneMenuWindow + ").");
     }
 
     /// <summary>The section was called "Debug" before: the values saved there are taken over once.</summary>
@@ -705,6 +712,7 @@ public class Plugin : BaseUnityPlugin
         Perf.Mark("BotCap"); BotCap.Tick();
         Perf.Mark("InventoryBehind"); InventoryBehind.Tick();
         Perf.Mark("QuestItemsLive"); QuestItemsLive.Tick();
+        Perf.Mark("LabyrinthKey"); LabyrinthKey.Tick();
         Perf.Mark("SoftcoreWait"); SoftcoreWait.Tick();
         Perf.Mark("UseSpeed"); UseSpeed.Tick();
         Perf.Mark("Crosshair"); Crosshair.Tick();

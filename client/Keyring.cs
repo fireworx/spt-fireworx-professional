@@ -31,6 +31,7 @@ public static class Keyring
         public string Tpl;
         public int Used;
         public int Max;
+        public string Map;
         public Item Item;
         public KeyComponent Component;
     }
@@ -165,7 +166,7 @@ public static class Keyring
 
             var used = (int?)entry["Used"] ?? 0;
             component.NumberOfUsages = used;
-            Ring.Add(new Slot { Tpl = tpl, Used = used, Max = (int?)entry["Max"] ?? 0, Item = item, Component = component });
+            Ring.Add(new Slot { Tpl = tpl, Map = (string)entry["Map"], Used = used,Max = (int?)entry["Max"] ?? 0, Item = item, Component = component });
         }
     }
 
@@ -412,7 +413,7 @@ public static class Keyring
                 ring.Rows.Add(new MessagesPanel.Row
                 {
                     Item = MakeItem(slot.Tpl),
-                    Label = Name(slot.Item, slot.Tpl) + "   " + Uses(slot.Used, slot.Max),
+                    Label = (string.IsNullOrEmpty(slot.Map) ? "" : slot.Map + ":   ") + Name(slot.Item, slot.Tpl) + "   " + Uses(slot.Used, slot.Max),
                     Verb = "TAKE OUT",
                     NoBulk = true,
                     Act = () => TakeOut(index),
@@ -485,11 +486,21 @@ public static class Keyring
         }
     }
 
-    private static async Task<bool> TakeOut(int index)
+    private static Task<bool> TakeOut(int index) => TakeOut(new { Index = index });
+
+    /// <summary>One key of this kind goes from the ring back into the stash (needs overview).</summary>
+    internal static async Task<bool> TakeOutKind(string tpl)
+    {
+        var taken = await TakeOut(new { Index = -1, Tpl = tpl });
+        await Refresh();
+        return taken;
+    }
+
+    private static async Task<bool> TakeOut(object body)
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/keyring/take", JsonConvert.SerializeObject(new { Index = index })));
+            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/keyring/take", JsonConvert.SerializeObject(body)));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 NotificationGate.Warn("Could not take the key out: " + reply["Error"]);

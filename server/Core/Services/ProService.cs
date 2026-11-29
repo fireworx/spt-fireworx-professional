@@ -29,6 +29,37 @@ internal static class ProService
         state.TransitState = null;
     }
 
+    /// <summary>
+    /// The game was just started and the saved state still says the player is on a way (a transit that never ended in a proper exit: the game was closed there), or in the Labyrinth, which
+    /// the map screen does not offer (author 2026-11-29: after Alt+F4 always back to the hideout). A proper exit (hideout, exit and save at a door) leaves no transit and stays as it is.
+    /// </summary>
+    public static void BackToHideoutAtStart(MongoId sessionId)
+    {
+        try
+        {
+            StateService.WithState(sessionId, state =>
+            {
+                var was = state.CurrentMap;
+                if (state.TransitState == null && ProLocations.NormaliseMapName(state.CurrentMap) != RaidLocation.Labyrinth)
+                {
+                    return;
+                }
+
+                var hideout = state.HideoutState ?? Professional.Server.ProDoorBinds.DefaultHideoutState();
+                state.HideoutState = hideout;
+                state.CurrentMap = ProLocations.NormaliseMapName(hideout.Map).ToString();
+                state.LastExit = $"{HideoutService.HideoutIdPrefix}{hideout.Id}";
+                state.TransitState = null;
+                StateService.SaveState(sessionId, state);
+                Professional.Server.ProLog.Info("TEST start at the hideout: the game was closed on a way (" + was + "), " + sessionId + " is back at the hideout on " + state.CurrentMap + " - ok.");
+            });
+        }
+        catch (Exception e)
+        {
+            Professional.Server.ProLog.Error("start at the hideout", e);
+        }
+    }
+
     /// <summary>The smallest secured container (Alpha, 2 x 2): a new character keeps this one and nothing else.</summary>
     private const string SmallestSecureContainer = "544a11ac4bdc2d470e8b456a";
 

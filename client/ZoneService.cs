@@ -2416,6 +2416,31 @@ public static class ZoneService
         }
     }
 
+    /// <summary>
+    /// A map whose only exit is hidden (the Labyrinth, author 2026-11-29): the player is in the exit but no countdown runs and the raid goes on. When the raid is still running after the exit time
+    /// and some more, it is ended as survived, the way the exit would have done it.
+    /// </summary>
+    private static IEnumerator EndIfStillThere(ExfiltrationPoint point, Player player, GameWorld world)
+    {
+        yield return new WaitForSeconds(15f);
+        try
+        {
+            var game = Singleton<AbstractGame>.Instance as LocalGame;
+            if (game == null || player == null || !ReferenceEquals(Singleton<GameWorld>.Instance, world) || game.Status != GameStatus.Started || player.HealthController?.IsAlive != true)
+            {
+                yield break;
+            }
+
+            var name = point != null ? point.Settings?.Name : null;
+            Plugin.Log("TEST exit and save: the exit did not end the raid, it is ended directly (exit " + name + ") - ok.");
+            game.Stop(player.ProfileId, ExitStatus.Survived, name);
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Exit and save: ending the raid directly failed: " + e);
+        }
+    }
+
     private static DoorBinds.Bound _resumeDoor;
 
     /// <summary>The emergency way out of the mod settings: leaves the raid from where the player stands, the next raid goes on at the hideout.</summary>
@@ -2489,6 +2514,7 @@ public static class ZoneService
             if (player != null && Plugin.Instance != null)
             {
                 Plugin.Instance.StartCoroutine(RetryLeave(point, collider, player));
+                Plugin.Instance.StartCoroutine(EndIfStillThere(point, player, Singleton<GameWorld>.Instance));
             }
         }
         else

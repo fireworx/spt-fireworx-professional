@@ -19,7 +19,7 @@ public class ModMetadata : IModMetadata
     public string ModGuid { get; init; } = "com.fireworx.professional";
     public string Name { get; init; } = "PROFESSIONAL";
     public string Author { get; init; } = "FireWorx";
-    public SemanticVersioning.Version Version { get; init; } = new("1.1.0");
+    public SemanticVersioning.Version Version { get; init; } = new("1.2.0");
     public SemanticVersioning.Range SptVersion { get; init; } = new("~4.1.6");
     public bool HasPrepatcher { get; init; }
     public string? Url { get; init; }
@@ -516,6 +516,11 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
         (_, payload, sessionID, _, _) =>
             ValueTask.FromResult(jsonUtil.Serialize(ProTransits.Needs(sessionID, payload, profileHelper)) ?? "{}")
     ),
+    new RouteAction<TransitPointRequest>(
+        "/pro/transit/point",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProTransits.Point(sessionID, payload, profileHelper)) ?? "{}")
+    ),
     new RouteAction<TransitDeleteRequest>(
         "/pro/transit/delete",
         (_, payload, sessionID, _, _) =>
@@ -549,8 +554,12 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
         }
     ),
     new RouteAction<BackupRequest>(
-        "/pro/incompatible",
-        (_, _, _, _, _) => ValueTask.FromResult(jsonUtil.Serialize(new { Mods = ProIncompatible.Found() }) ?? "{}")
+        "/pro/incompatible", // asked once when the game starts
+        (_, _, sessionID, _, _) =>
+        {
+            Core.Services.ProService.BackToHideoutAtStart(sessionID);
+            return ValueTask.FromResult(jsonUtil.Serialize(new { Mods = ProIncompatible.Found() }) ?? "{}");
+        }
     ),
     new RouteAction<BackupRequest>(
         "/pro/backups/list",
@@ -661,6 +670,11 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
         (_, _, sessionID, _, _) =>
             ValueTask.FromResult<object>(jsonUtil.Serialize(ProStash.Tidy(sessionID, profileHelper, services)) ?? "{}"),
         typeof(UnlockRequest) // body is ignored
+    ),
+    new RouteAction<LootKeepRequest>(
+        "/pro/persistentloot/keep",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProPersistentLoot.Keep(sessionID, payload, profileHelper)) ?? "{}")
     ),
     new RouteAction<LootDoorsRequest>(
         "/pro/persistentloot/doors",

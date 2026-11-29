@@ -26,6 +26,8 @@ public sealed class KeyringSlot
     public string Tpl { get; set; } = "";
     public int Used { get; set; }
     public int Max { get; set; }
+    /// <summary>The map the key belongs to (the ring is sorted by it).</summary>
+    public string Map { get; set; } = "";
 }
 
 public sealed class KeyringStashKey
@@ -69,7 +71,9 @@ public static class ProKeyring
             var file = FileOf(pmc);
             if (File.Exists(file))
             {
-                return System.Text.Json.JsonSerializer.Deserialize<List<KeyringSlot>>(File.ReadAllText(file)) ?? [];
+                var ring = System.Text.Json.JsonSerializer.Deserialize<List<KeyringSlot>>(File.ReadAllText(file)) ?? [];
+                Sort(ring);
+                return ring;
             }
         }
         catch (Exception e)
@@ -80,8 +84,33 @@ public static class ProKeyring
         return [];
     }
 
+    internal static int CountOf(PmcData pmc, string tpl)
+    {
+        lock (Lock)
+        {
+            return Load(pmc).Count(x => x.Tpl == tpl);
+        }
+    }
+
+    /// <summary>
+    /// By map, the same keys next to each other (author 2026-11-29). The order of equal keys stays, so a use does not move them. Done when read and before written: the places the client names
+    /// (take out, use) are those of the list it was sent.
+    /// </summary>
+    private static void Sort(List<KeyringSlot> ring)
+    {
+        foreach (var slot in ring)
+        {
+            slot.Map = ProKeys.MapOf(slot.Tpl).Name;
+        }
+
+        var sorted = ring.OrderBy(x => ProKeys.MapOf(x.Tpl).Order).ThenBy(x => x.Tpl, StringComparer.Ordinal).ToList(); // OrderBy keeps the order of equals
+        ring.Clear();
+        ring.AddRange(sorted);
+    }
+
     private static void Save(PmcData pmc, List<KeyringSlot> ring)
     {
+        Sort(ring);
         var file = FileOf(pmc);
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file)!);
         File.WriteAllText(file, System.Text.Json.JsonSerializer.Serialize(ring));
@@ -225,7 +254,8 @@ public static class ProKeyring
 
                 var ring = Load(pmc);
                 var index = request.Index;
-                if (request.Carried && index < 0 && !string.IsNullOrEmpty(request.Tpl))
+                // by template: a key dragged into what is carried, or taken out from the needs overview
+                if (index < 0 && !string.IsNullOrEmpty(request.Tpl))
                 {
                     index = ring.FindIndex(x => x.Tpl == request.Tpl && x.Used == request.Used);
                     if (index < 0)

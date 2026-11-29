@@ -342,6 +342,38 @@ public static class DynamicMapsCompat
         }
     }
 
+    private static bool _ownCorpsesOff;
+
+    /// <summary>The own kills are drawn by the add-on (gold while not searched): DynamicMaps' marker for them is switched off, once our map provider is drawing.</summary>
+    internal static void ForceOwnCorpsesOff()
+    {
+        if (_ownCorpsesOff)
+        {
+            return;
+        }
+
+        _ownCorpsesOff = true;
+        try
+        {
+            var plugin = BepInEx.Bootstrap.Chainloader.PluginInfos.Values
+                .FirstOrDefault(p => (p.Metadata.GUID ?? "").IndexOf("dynamicmaps", StringComparison.OrdinalIgnoreCase) >= 0
+                                     || (p.Metadata.Name ?? "").Replace(" ", "").IndexOf("dynamicmaps", StringComparison.OrdinalIgnoreCase) >= 0);
+            var config = plugin?.Instance?.Config;
+            var changed = 0;
+            foreach (var definition in config?.Keys.Where(d => d.Key == "Show Player-killed Corpses In Raid").ToList() ?? new System.Collections.Generic.List<BepInEx.Configuration.ConfigDefinition>())
+            {
+                config[definition].BoxedValue = false;
+                changed++;
+            }
+
+            Plugin.Log("TEST map bodies: " + changed + " own-kill setting(s) of DynamicMaps off - ok.");
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("DynamicMaps own-kill setting could not be changed: " + e.Message);
+        }
+    }
+
     private static bool? _corpsesHidden;
     private static float _corpsesNext;
 

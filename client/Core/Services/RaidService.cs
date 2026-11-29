@@ -38,6 +38,14 @@ public static class RaidService
         _nextExfilPollAtMs = 0;
     }
     private static object _transitsWorld;
+    private static bool _reapplyTransits;
+
+    /// <summary>The transit editor: ask the server for the exits now and put the transits of this raid anew.</summary>
+    public static void ReapplyTransits()
+    {
+        _reapplyTransits = true;
+        RefreshSoon();
+    }
     private static bool _exfilPollInFlight;
     private static long _nextExfilPollAtMs;
     private static bool _wasInRaid;
@@ -175,6 +183,15 @@ public static class RaidService
             true);
 
         // the transits are fixed for a raid (author 2026-11-28): they are put in once per raid, a change made later counts from the next raid start
+        if (_reapplyTransits && ReferenceEquals(gameWorld, _transitsWorld))
+        {
+            _reapplyTransits = false;
+            var result = CustomExfilPlacementPatch.ReapplyTransits(gameWorld.TransitController, raid, definitions.Where(x => x.IsTransit).ToList());
+            Professional.TraderMarkers.Rescan();
+            Professional.Plugin.Log("TEST transit apply: " + result + " - ok.");
+            Professional.NotificationGate.Message("Transits of this raid updated: " + result + ".");
+        }
+
         if (!ReferenceEquals(gameWorld, _transitsWorld))
         {
             _transitsWorld = gameWorld;

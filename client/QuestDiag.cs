@@ -33,6 +33,18 @@ internal static class QuestDiag
         }
 
         Hook(harmony, prefix, typeof(QuestObjectiveView), "QuestHandover");
+        foreach (var method in typeof(QuestObjectiveView).GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+        {
+            if (method.Name == "QuestHandover" && method.ReturnType == typeof(System.Threading.Tasks.Task))
+            {
+                harmony.Patch(method, postfix: new HarmonyMethod(typeof(QuestDiag), nameof(HandedOver)));
+            }
+            else if (method.Name == "OnConditionChanged")
+            {
+                harmony.Patch(method, postfix: new HarmonyMethod(typeof(QuestDiag), nameof(HideDeadButton)));
+            }
+        }
+
         // the window's base classes: the accept button, its switch and the close paths
         foreach (var type in typeof(Player).Assembly.GetTypes())
         {
@@ -100,6 +112,54 @@ internal static class QuestDiag
         catch (Exception e)
         {
             Plugin.Log("Quest hand-in check failed: " + e.Message);
+        }
+    }
+
+    private static void HandedOver(QuestObjectiveView __instance, ref System.Threading.Tasks.Task __result)
+    {
+        __result = HideAfter(__instance, __result);
+    }
+
+    private static async System.Threading.Tasks.Task HideAfter(QuestObjectiveView view, System.Threading.Tasks.Task handover)
+    {
+        await handover;
+        HideDeadButton(view);
+    }
+
+    /// <summary>
+    /// After a part was handed in (88 of 5000 dollars) the game leaves TURN IN standing although nothing is left to hand in; pressing it
+    /// again threw (author 2026-11-29). The button is hidden when no item that is still somewhere fits the objective.
+    /// </summary>
+    private static void HideDeadButton(QuestObjectiveView __instance)
+    {
+        try
+        {
+            var button = __instance != null ? __instance._handoverButton : null;
+            if (button == null || !button.gameObject.activeSelf)
+            {
+                return;
+            }
+
+            // fields of the base class of the view, not properties (the first version looked for properties and so never did anything)
+            var found = AccessTools.Field(__instance.GetType(), "Condition")?.GetValue(__instance);
+            var profile = AccessTools.Field(__instance.GetType(), "Profile")?.GetValue(__instance) as Profile;
+            if (found == null || profile == null)
+            {
+                Plugin.LogError("Quest hand-in: the TURN IN button could not be checked (condition " + (found != null) + ", profile " + (profile != null) + ").");
+                return;
+            }
+
+            if (!(found is ConditionHandoverItem condition) || ConditionalController<Quest>.GetItemsForCondition(profile.Inventory, condition).Any(x => x?.CurrentAddress != null))
+            {
+                return;
+            }
+
+            button.gameObject.SetActive(false);
+            Plugin.Log("TEST quest hand-in: nothing left to hand in for this objective, TURN IN hidden - ok.");
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Quest hand-in: checking the TURN IN button failed: " + e.Message);
         }
     }
 

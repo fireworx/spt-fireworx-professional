@@ -63,6 +63,14 @@ public static class ProMapCase
         return [];
     }
 
+    internal static int CountOf(PmcData pmc, string tpl)
+    {
+        lock (Lock)
+        {
+            return Load(pmc).Count(x => x == tpl);
+        }
+    }
+
     private static void Save(PmcData pmc, List<string> maps)
     {
         var file = FileOf(pmc);

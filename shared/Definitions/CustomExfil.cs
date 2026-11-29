@@ -20,6 +20,9 @@ public sealed class CustomExfil
     /// </summary>
     public bool IsTransit { get; set; }
 
+    /// <summary>The width and depth of the zone of a transit in metres; 0 = the usual 5 m (set in the transit editor, for a small room).</summary>
+    public float Size { get; set; }
+
     /// <summary>
     /// Existing scene exfil used only as a template for the cloned trigger/component setup.
     /// </summary>

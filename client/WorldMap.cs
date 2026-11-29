@@ -668,6 +668,45 @@ internal static class WorldMap
                     refresh?.Invoke();
                 });
                 points.Add((tile.Key, world, text, dot, color));
+                if (kind == 0)
+                {
+                    var dotMap = tile.Key;
+                    var dotAt = world;
+                    dot.gameObject.AddComponent<RightClick>().Action = () => DeletePoint(dotMap, dotAt, screen, font);
+                }
+            }
+
+            // free points (their way was deleted): grey, picked like the others, a right click twice removes them
+            foreach (var spot in TransitEdit.Spots.Where(p => string.Equals(p.Map, tile.Key, StringComparison.OrdinalIgnoreCase)
+                         && !found.Any(m => Vector2.Distance(new Vector2(m.World.x, m.World.z), new Vector2(p.Position.x, p.Position.z)) < 3f)))
+            {
+                var color = new Color32(150, 150, 150, 255);
+                WorldMapMaps.AddDot(tile.Map, spot.Position, color, 15f, out var dot);
+                dot.raycastTarget = true;
+                var entry = (tile.Key, spot.Position, "Free point", spot.Rot);
+                dot.gameObject.AddComponent<Button>().onClick.AddListener(() =>
+                {
+                    if (_pickA == null || _pickB != null || _pickA.Value.Map == entry.Item1)
+                    {
+                        _pickA = (entry.Item1, entry.Item2, entry.Item3, entry.Item4);
+                        _pickB = null;
+                    }
+                    else
+                    {
+                        _pickB = (entry.Item1, entry.Item2, entry.Item3, entry.Item4);
+                    }
+
+                    refresh?.Invoke();
+                });
+                var spotId = spot.Id;
+                dot.gameObject.AddComponent<RightClick>().Action = () =>
+                {
+                    if (Asked(spotId, "Right-click again to remove this free point."))
+                    {
+                        TransitEdit.Delete(spotId, () => _ = AfterEdit(screen, _lastFont ?? font));
+                    }
+                };
+                points.Add((tile.Key, spot.Position, "Free point", dot, color));
             }
 
             // the hideout of the map (author 2026-11-28): the second point of a way, which then is one way only and not drawn on the normal map
@@ -718,6 +757,8 @@ internal static class WorldMap
             points.Add((tile.Key, randomWorld, "Random spawn", redDot, (Color)Red));
         }
 
+        _ = KeepButtons(tiles, font);
+
         var bar = NewRect("DebugBar", rect);
         bar.anchorMin = new Vector2(0.01f, 0.012f);
         bar.anchorMax = new Vector2(0.99f, 0.105f);
@@ -735,6 +776,12 @@ internal static class WorldMap
         var random = MakeButton(bar, font, "ONE WAY TO A RANDOM SPAWN", 0.43f, 0.70f);
         var clear = MakeButton(bar, font, "CLEAR", 0.91f, 0.99f);
         var reset = MakeButton(bar, font, "RESET TO DEFAULT", 0.81f, 0.99f);
+        var apply = MakeButton(bar, font, "APPLY NOW", 0.69f, 0.80f);
+        apply.Button.onClick.AddListener(() =>
+        {
+            Professional.Core.Services.RaidService.ReapplyTransits();
+            NotificationGate.Message("Asking the server for the transits...");
+        });
         var resetArmed = false;
         Action again = () => _ = AfterEdit(screen, _lastFont ?? font);
 
@@ -767,13 +814,14 @@ internal static class WorldMap
             var hideoutB = ready && _pickB.Value.Text == "Hideout"; // a way into the hideout is one way only
             back.Button.gameObject.SetActive(ready && !randomB && !hideoutB);
             both.Button.gameObject.SetActive(ready && !randomB && !hideoutB);
-            needs.Button.gameObject.SetActive(ready && !randomB);
+            needs.Button.gameObject.SetActive(ready); // a way to a random spawn can ask for items too (author 2026-11-29)
             random.Button.gameObject.SetActive(randomB);
             clear.Button.gameObject.SetActive(_pickA != null);
             reset.Button.gameObject.SetActive(_pickA == null); // nothing picked: the bar has room for the reset of the whole network
+            apply.Button.gameObject.SetActive(_pickA == null && Plugin.IsInRaid());
             if (_pickA == null)
             {
-                info.text = "Press a transit point (white dot) or an exit (green dot), then a point of another map. Then choose the direction: there, back or both. Right-click a way to delete it.";
+                info.text = "Press a transit point (white, grey = free) or an exit (green), then a point of another map. Right-click twice: a way = delete it, its point stays; a point = remove it.";
                 return;
             }
 
@@ -793,7 +841,7 @@ internal static class WorldMap
             var ba = Find(mapB, mapA);
             if (_pickB.Value.Text == "Random spawn")
             {
-                info.text = saved + nameA + " > " + nameB + ": the way ends at a random spawn point of " + nameB + " (one way).";
+                info.text = saved + nameA + " > " + nameB + ": the way ends at a random spawn point of " + nameB + " (one way). NEEDS makes the way (if missing) and sets what it asks for.";
             }
             else
             info.text = saved + nameA + "  <->  " + nameB + "\n" + nameA + " > " + nameB + ": " + (ab == null ? "no transit yet" : TransitEdit.Status(ab)) + "   |   " + nameB + " > " + nameA + ": " + (ba == null ? "no transit yet" : TransitEdit.Status(ba));
@@ -804,7 +852,7 @@ internal static class WorldMap
             back.Button.onClick.RemoveAllListeners();
             back.Button.onClick.AddListener(() => TransitEdit.Link(_pickA.Value.Map, _pickA.Value.World, _pickA.Value.Rot, _pickB.Value.Map, _pickB.Value.World, _pickB.Value.Rot, 2, again));
             needs.Button.onClick.RemoveAllListeners();
-            needs.Button.onClick.AddListener(() => TransitNeedsMenu.Open(_pickA.Value.Map, _pickB.Value.Map, again));
+            needs.Button.onClick.AddListener(() => OpenNeeds(again));
             random.Button.onClick.RemoveAllListeners();
             random.Button.onClick.AddListener(() => TransitEdit.Link(_pickA.Value.Map, _pickA.Value.World, _pickA.Value.Rot, _pickB.Value.Map, _pickB.Value.World, _pickB.Value.Rot, 4, again));
             both.Button.onClick.RemoveAllListeners();
@@ -836,6 +884,130 @@ internal static class WorldMap
     }
     private static string _rightAsked;
     private static float _rightAt;
+
+    /// <summary>
+    /// NEEDS of the picked pair. A way that can only go one way (to a random spawn point or into the hideout) is made first when it is missing (author 2026-11-29: the button was there before
+    /// the way, and the window said there is none). A pair of two points keeps to the ways it has: there the direction has to be chosen.
+    /// </summary>
+    private static void OpenNeeds(Action again)
+    {
+        if (_pickA == null || _pickB == null)
+        {
+            return;
+        }
+
+        var a = _pickA.Value;
+        var b = _pickB.Value;
+        var random = b.Text == "Random spawn";
+        var missing = !(TransitEdit.Cache ?? new List<TransitEdit.Transit>()).Any(t => string.Equals(t.Map, a.Map, StringComparison.OrdinalIgnoreCase) && string.Equals(t.Dest, b.Map, StringComparison.OrdinalIgnoreCase));
+        if (!missing || !random && b.Text != "Hideout")
+        {
+            TransitNeedsMenu.Open(a.Map, b.Map, again);
+            return;
+        }
+
+        TransitEdit.Link(a.Map, a.World, a.Rot, b.Map, b.World, b.Rot, random ? 4 : 1, async () =>
+        {
+            await TransitEdit.Load();
+            again();
+            TransitNeedsMenu.Open(a.Map, b.Map, again);
+        });
+    }
+
+    /// <summary>Under each map of the transit network: is its loot kept from raid to raid (on by default; author 2026-11-29).</summary>
+    private static async System.Threading.Tasks.Task KeepButtons(Dictionary<string, TileInfo> tiles, TMP_Text font)
+    {
+        try
+        {
+            async System.Threading.Tasks.Task<Newtonsoft.Json.Linq.JObject> Ask(string map, bool off) =>
+                Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/persistentloot/keep", Newtonsoft.Json.JsonConvert.SerializeObject(new { Map = map, Off = off })));
+
+            var reply = await Ask("", false);
+            if (!((bool?)reply["Ok"] ?? false) || !((bool?)reply["Enabled"] ?? false))
+            {
+                return; // the server keeps no loot at all
+            }
+
+            var switchedOff = new HashSet<string>((reply["Off"] as Newtonsoft.Json.Linq.JArray ?? new Newtonsoft.Json.Linq.JArray()).Select(x => (string)x), StringComparer.OrdinalIgnoreCase);
+            foreach (var tile in tiles.Values)
+            {
+                if (tile.Rect == null)
+                {
+                    continue;
+                }
+
+                var key = tile.Key;
+                var holder = NewRect("Keep", tile.Rect);
+                holder.anchorMin = holder.anchorMax = new Vector2(1f, 0f);
+                holder.pivot = new Vector2(1f, 0f);
+                holder.anchoredPosition = new Vector2(-4f, 4f);
+                holder.sizeDelta = new Vector2(150f, 22f);
+                var button = MakeButton(holder, font, "", 0f, 1f);
+                void Show() => button.Label.text = "PERSISTENCE " + (switchedOff.Contains(key) ? "OFF" : "ON");
+                Show();
+                button.Button.onClick.AddListener(async () =>
+                {
+                    var answer = await Ask(key, !switchedOff.Contains(key));
+                    if (!((bool?)answer["Ok"] ?? false))
+                    {
+                        NotificationGate.Warn("Persistence: " + answer["Error"]);
+                        return;
+                    }
+
+                    if (!switchedOff.Remove(key))
+                    {
+                        switchedOff.Add(key);
+                    }
+
+                    if (button.Label != null)
+                    {
+                        Show();
+                    }
+
+                    NotificationGate.Message(FastTravel.MapName(key) + ": persistence " + (switchedOff.Contains(key) ? "off, the map is generated anew every raid." : "on, its loot is kept."));
+                });
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("World map: the persistence buttons: " + e.Message);
+        }
+    }
+
+    /// <summary>True at the second right click on the same thing within 6 seconds, else the note asks for it.</summary>
+    private static bool Asked(string what, string note)
+    {
+        if (_rightAsked == what && Time.unscaledTime - _rightAt < 6f)
+        {
+            _rightAsked = null;
+            return true;
+        }
+
+        _rightAsked = what;
+        _rightAt = Time.unscaledTime;
+        NotificationGate.Message(note);
+        return false;
+    }
+
+    /// <summary>A right click on a transit point of the debug map: its transit is deleted and the point does not stay (twice).</summary>
+    private static void DeletePoint(string map, Vector3 position, InventoryScreen screen, TMP_Text font)
+    {
+        var transit = (TransitEdit.Cache ?? new List<TransitEdit.Transit>())
+            .Where(t => string.Equals(t.Map, map, StringComparison.OrdinalIgnoreCase) && Vector2.Distance(new Vector2(t.Position.x, t.Position.z), new Vector2(position.x, position.z)) < 12f)
+            .OrderBy(t => Vector3.Distance(t.Position, position))
+            .FirstOrDefault();
+        if (transit == null)
+        {
+            NotificationGate.Message("No transit of the mod at this point.");
+            return;
+        }
+
+        if (Asked("point:" + transit.Id, "Right-click again to delete the transit to " + FastTravel.MapName(transit.Dest) + " with its point."))
+        {
+            TransitEdit.LastResult = "DELETED with its point: " + FastTravel.MapName(map) + " > " + FastTravel.MapName(transit.Dest);
+            TransitEdit.Delete(transit.Id, () => _ = AfterEdit(screen, _lastFont ?? font), true);
+        }
+    }
 
     /// <summary>A right click on a way of the debug map: its transit is deleted, after a second right click (within 6 seconds). A way with a back transit has two lines, each is deleted alone.</summary>
     private static void DeleteWay(string from, string to, Vector3 position, InventoryScreen screen, TMP_Text font)
@@ -1493,6 +1665,7 @@ internal static class WorldMapMaps
         var outline = go.AddComponent<Outline>();
         outline.effectColor = new Color(0f, 0f, 0f, 0.9f);
         outline.effectDistance = new Vector2(1.5f, 1.5f) / Mathf.Max(map.Scale, 0.0001f);
+        go.AddComponent<DotKeepsSize>();
         dot = image;
         return rect.position;
     }

@@ -312,7 +312,7 @@ public static class MapCase
         }
     }
 
-    private static async Task<bool> TakeOut(string tpl)
+    internal static async Task<bool> TakeOut(string tpl)
     {
         try
         {

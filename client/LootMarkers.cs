@@ -165,6 +165,40 @@ internal static class LootMarkers
         return wishlist != null && wishlist.IsInWishlist(template, false, out _);
     }
 
+    /// <summary>A wished item anywhere in there, also a part on a weapon or something in a pack on a body (author 2026-11-29); looked at every two seconds.</summary>
+    private static bool WishedAnywhere(Player player, int key, Func<IEnumerable<Item>> items)
+    {
+        if (ContainerState.TryGetValue(key, out var state) && Time.unscaledTime - state.At <= 2f)
+        {
+            return state.Wish;
+        }
+
+        var wish = false;
+        try
+        {
+            wish = items().Any(i => i != null && Wished(player, i.TemplateId));
+        }
+        catch (Exception)
+        {
+            // set up just now
+        }
+
+        ContainerState[key] = (Time.unscaledTime, true, wish);
+        return wish;
+    }
+
+    /// <summary>The body carries something wished that can be taken: what is in the secure container and the knife stay with the dead, they do not count.</summary>
+    private static bool WishOn(Player player, Player body)
+    {
+        return WishedAnywhere(player, body.GetInstanceID(), () =>
+        {
+            var equipment = body.Profile.Inventory.Equipment;
+            return Enum.GetValues(typeof(EquipmentSlot)).Cast<EquipmentSlot>()
+                .Where(s => s != EquipmentSlot.SecuredContainer && s != EquipmentSlot.Scabbard)
+                .SelectMany(s => equipment.GetSlot(s)?.ContainedItem?.GetAllItems() ?? Enumerable.Empty<Item>());
+        });
+    }
+
     private static void Scan(Player player)
     {
         var here = player.Position;
@@ -200,7 +234,7 @@ internal static class LootMarkers
                 continue;
             }
 
-            marks.Add(new Mark { Id = p.GetInstanceID(), Point = position + Vector3.up * 0.6f, Color = SeenStore.Has("body:" + p.ProfileId) ? White : Yellow, Limit = BodyDistance });
+            marks.Add(new Mark { Id = p.GetInstanceID(), Point = position + Vector3.up * 0.6f, Color = WishOn(player, p) ? Red : SeenStore.Has("body:" + p.ProfileId) ? White : Yellow, Limit = BodyDistance });
         }
 
         // containers
@@ -290,7 +324,7 @@ internal static class LootMarkers
                     continue;
                 }
 
-                if (Wished(player, item.TemplateId))
+                if (WishedAnywhere(player, li.GetInstanceID(), () => item.GetAllItems())) // also a wished part on a weapon
                 {
                     color = Red;
                 }

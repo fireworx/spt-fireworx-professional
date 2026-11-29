@@ -391,7 +391,7 @@ internal class CustomExfilPlacementPatch : ModulePatch
         var existingTransitPoints = LocationScene.GetAllObjects<TransitPoint>().Where(x => x != null).ToList();
         if (existingTransitPoints.Count == 0)
         {
-            if (!RetryBudgetExhausted())
+            if (!force && !RetryBudgetExhausted())
             {
                 return;
             }
@@ -399,15 +399,9 @@ internal class CustomExfilPlacementPatch : ModulePatch
             if (!_transitTemplateMissingLogged)
             {
                 _transitTemplateMissingLogged = true;
-                ProCore.LogError(
-                    $"No TransitPoint template exists in the {raid} scene after {PlacementRetryFrameBudget} " +
-                    "frames; custom transit points will not be placed this raid.");
+                ProCore.Log($"No TransitPoint in the {raid} scene to copy: the transit points are made from nothing.");
             }
-
-            TransitsAppliedThisRaid = true;
-            return;
         }
-
         foreach (var definition in definitions)
         {
             if (NativeExitReport.QuestNeedsExit(definition.Identifier))
@@ -435,19 +429,17 @@ internal class CustomExfilPlacementPatch : ModulePatch
                                x.parameters.id == definition.TemplateTransitId.Value)
                            ?? existingTransitPoints.FirstOrDefault();
 
-            if (template == null)
-            {
-                ProCore.LogError($"No transit template found for '{definition.Identifier}' on {raid}.");
-                continue;
-            }
-
-            var cloneObject = UnityEngine.Object.Instantiate(template.gameObject);
+            // a map without any transit point (the Labyrinth): a trigger box with the component, as the game's points are
+            var cloneObject = template != null ? UnityEngine.Object.Instantiate(template.gameObject) : BareTransit();
             cloneObject.name = definition.Identifier;
             cloneObject.SetActive(true);
-            cloneObject.transform.SetParent(template.transform.parent, true);
+            if (template != null)
+            {
+                cloneObject.transform.SetParent(template.transform.parent, true);
+            }
+
             cloneObject.transform.position = new Vector3(definition.X, definition.Y, definition.Z);
             cloneObject.transform.rotation = Quaternion.Euler(0f, definition.RotationY, 0f);
-
             var clone = cloneObject.GetComponent<TransitPoint>();
             if (clone == null)
             {
@@ -456,7 +448,7 @@ internal class CustomExfilPlacementPatch : ModulePatch
                 continue;
             }
 
-            ConfigureTransitClone(clone, transitController, template, definition);
+            ConfigureTransitClone(clone, transitController, template != null ? template : clone, definition);
             lookup[definition.TransitPointId.Value] = clone;
             CustomTransitDefinitions[definition.TransitPointId.Value] = definition;
 
@@ -465,6 +457,70 @@ internal class CustomExfilPlacementPatch : ModulePatch
         }
 
         TransitsAppliedThisRaid = true;
+    }
+
+    /// <summary>
+    /// The transit editor's APPLY NOW (author 2026-11-29): the transits of the running raid follow the server's list. The points the mod made are moved, or switched off when their transit
+    /// is gone (and on again when it is back); new ones are made. Points of the game itself are not touched.
+    /// </summary>
+    internal static string ReapplyTransits(TransitController transitController, RaidLocation raid, List<CustomExfil> definitions)
+    {
+        if (transitController == null)
+        {
+            return null;
+        }
+
+        var lookup = transitController.pointsById;
+        var wanted = definitions.Where(d => d.TransitPointId.HasValue).GroupBy(d => d.TransitPointId.Value).ToDictionary(g => g.Key, g => g.First());
+        int moved = 0, off = 0, before = CustomTransitDefinitions.Count;
+        foreach (var pair in CustomTransitDefinitions.ToList())
+        {
+            if (!lookup.TryGetValue(pair.Key, out var point) || point == null || point.gameObject.name != pair.Value.Identifier)
+            {
+                continue; // a point of the game
+            }
+
+            if (!wanted.TryGetValue(pair.Key, out var now))
+            {
+                off += point.gameObject.activeSelf ? 1 : 0;
+                point.gameObject.SetActive(false);
+                continue;
+            }
+
+            var position = new Vector3(now.X, now.Y, now.Z);
+            if (!point.gameObject.activeSelf || Vector3.Distance(point.transform.position, position) > 0.05f)
+            {
+                moved++;
+            }
+
+            point.transform.position = position;
+            point.transform.rotation = Quaternion.Euler(0f, now.RotationY, 0f);
+            point.gameObject.SetActive(true);
+            SizeZone(point, now);
+            CustomTransitDefinitions[pair.Key] = now;
+        }
+
+        ApplyCustomTransits(transitController, raid, definitions, true);
+        var missing = definitions.Count(d => !d.TransitPointId.HasValue || !lookup.ContainsKey(d.TransitPointId.Value));
+        return (CustomTransitDefinitions.Count - before) + " new, " + moved + " moved, " + off + " switched off (" + definitions.Count + " in the list for this map" + (missing > 0 ? ", " + missing + " could not be set" : "") + ")";
+    }
+
+    private static GameObject BareTransit()
+    {
+        var made = new GameObject("ProTransit");
+        made.SetActive(false);
+        var layer = LayerMask.NameToLayer("Triggers");
+        if (layer >= 0)
+        {
+            made.layer = layer;
+        }
+
+        var box = made.AddComponent<BoxCollider>();
+        box.isTrigger = true;
+        box.size = new Vector3(5f, 3f, 5f);
+        box.center = new Vector3(0f, 1f, 0f);
+        made.AddComponent<TransitPoint>();
+        return made;
     }
 
     private static string ResolveTransitTargetId(CustomExfil definition)
@@ -527,6 +583,21 @@ internal class CustomExfilPlacementPatch : ModulePatch
             // Going for 5x5m, and 2m high
             box.size = new Vector3(5f, templateBox.size.y, 5f);
         }
+
+        SizeZone(clone, definition);
+    }
+
+    /// <summary>A zone with a size of its own (the editor), in metres around the point, whatever the scale of the copied object.</summary>
+    private static void SizeZone(TransitPoint point, CustomExfil definition)
+    {
+        if (definition.Size <= 0f || !(point.GetComponent<Collider>() is BoxCollider box))
+        {
+            return;
+        }
+
+        var scale = point.transform.lossyScale;
+        box.center = new Vector3(0f, box.center.y, 0f);
+        box.size = new Vector3(definition.Size / Mathf.Max(0.01f, Mathf.Abs(scale.x)), box.size.y, definition.Size / Mathf.Max(0.01f, Mathf.Abs(scale.z)));
     }
 
     private static void ConfigureHijackedClone(ExfiltrationPoint template, CustomExfil definition)

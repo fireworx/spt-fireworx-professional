@@ -40,6 +40,8 @@ public sealed class TransitChange
     /// <summary>The way back is expected (a transit on the destination map to here).</summary>
     public bool TwoWay { get; set; }
     public bool Deleted { get; set; }
+    /// <summary>The zone's width and depth in metres, 0 = the usual.</summary>
+    public float Size { get; set; }
     /// <summary>What the way needs (items to carry); null = as the shipped data (nothing), an empty list = nothing.</summary>
     public List<TransitNeed>? Needs { get; set; }
 }
@@ -59,8 +61,34 @@ public sealed class ArrivalChange
     public bool Random { get; set; }
 }
 
+/// <summary>A transit point without a way (author 2026-11-29): kept when its transit is deleted, so that it can be linked again.</summary>
+public sealed class TransitSpot
+{
+    public string Id { get; set; } = "";
+    /// <summary>The short name of the map (customs, woods ...).</summary>
+    public string Map { get; set; } = "";
+    public float X { get; set; }
+    public float Y { get; set; }
+    public float Z { get; set; }
+    public float R { get; set; }
+    public float Size { get; set; }
+}
+
+/// <summary>The editor's point request: no id = a new free point; the id of a free point or of a transit = its zone gets this size.</summary>
+public sealed class TransitPointRequest : SPTarkov.Server.Core.Models.Utils.IRequestData
+{
+    public string Id { get; set; } = "";
+    public string Map { get; set; } = "";
+    public float X { get; set; }
+    public float Y { get; set; }
+    public float Z { get; set; }
+    public float R { get; set; }
+    public float Size { get; set; }
+}
+
 public sealed class TransitFile
 {
+    public List<TransitSpot> Spots { get; set; } = [];
     public List<TransitChange> Transits { get; set; } = [];
     public List<ArrivalChange> Arrivals { get; set; } = [];
 }
@@ -74,6 +102,7 @@ public sealed class TransitInfo
     public float Y { get; set; }
     public float Z { get; set; }
     public float R { get; set; }
+    public float Size { get; set; }
     /// <summary>Changed or made by an admin (not only the shipped data).</summary>
     public bool Own { get; set; }
     public bool TwoWay { get; set; }
@@ -123,7 +152,10 @@ public sealed class TransitSetRequest : SPTarkov.Server.Core.Models.Utils.IReque
 
 public sealed class TransitDeleteRequest : SPTarkov.Server.Core.Models.Utils.IRequestData
 {
+    /// <summary>A transit (its point stays as a free one), or a free point (id starting with SPOT_).</summary>
     public string Id { get; set; } = "";
+    /// <summary>Remove the point as well: the transit is deleted and no free point stays.</summary>
+    public bool WithPoint { get; set; }
 }
 
 public sealed class TransitArrivalRequest : SPTarkov.Server.Core.Models.Utils.IRequestData
@@ -143,6 +175,7 @@ public sealed class TransitResponse
     public string? Error { get; set; }
     public string? Message { get; set; }
     public List<TransitInfo> Transits { get; set; } = [];
+    public List<TransitSpot> Spots { get; set; } = [];
 }
 
 /// <summary>After the exfils are in place: the changes of the admins are applied to the shipped transits.</summary>
@@ -228,6 +261,7 @@ public static class ProTransits
         try
         {
             var data = Read();
+            AddShipped(data);
             foreach (var change in data.Transits)
             {
                 ApplyTransit(change);
@@ -244,6 +278,37 @@ public static class ProTransits
         catch (Exception e)
         {
             ProLog.Error("transits apply", e);
+        }
+    }
+
+    /// <summary>
+    /// Transits that an update ships in the default network reach a server that has its own copy of it (author 2026-11-29): those whose id the copy does not have are added. What was changed
+    /// or deleted stays as it is (a deleted one is kept in the copy, marked as deleted, so it does not come back).
+    /// </summary>
+    private static void AddShipped(TransitFile data)
+    {
+        try
+        {
+            var shipped = ProDefaults.Path("network_default.json");
+            if (shipped == null)
+            {
+                return;
+            }
+
+            var have = new HashSet<string>(data.Transits.Select(t => t.Id), StringComparer.OrdinalIgnoreCase);
+            var added = (JsonSerializer.Deserialize<TransitFile>(File.ReadAllText(shipped))?.Transits ?? []).Where(t => !have.Contains(t.Id)).ToList();
+            if (added.Count == 0)
+            {
+                return;
+            }
+
+            data.Transits.AddRange(added);
+            Write(data);
+            ProLog.Info("TEST network update: " + added.Count + " transit(s) of the shipped network added (" + string.Join(", ", added.Select(t => t.Map + " > " + t.Dest)) + ") - ok.");
+        }
+        catch (Exception e)
+        {
+            ProLog.Error("network update", e);
         }
     }
 
@@ -299,6 +364,11 @@ public static class ProTransits
         exfil.Y = change.Y;
         exfil.Z = change.Z;
         exfil.RotationY = change.R;
+        if (change.Size > 0f)
+        {
+            exfil.Size = change.Size;
+        }
+
         entry.Transits.Add(exfil);
         ExfilService.AddCustomExfils(raid, [exfil], []);
     }
@@ -323,7 +393,7 @@ public static class ProTransits
                 Identifier = original.Identifier, DisplayName = original.DisplayName, IsTransit = true, TemplateTransitId = original.TemplateTransitId, TransitPointId = original.TransitPointId,
                 DestinationLocation = original.DestinationLocation, AccessKeysSourceLocation = original.AccessKeysSourceLocation, Description = original.Description, Side = original.Side,
                 ExfiltrationTime = original.ExfiltrationTime, ActivateAfterSeconds = original.ActivateAfterSeconds, IsActive = original.IsActive, Events = original.Events,
-                HideIfNoKey = original.HideIfNoKey, Requirements = original.Requirements,
+                HideIfNoKey = original.HideIfNoKey, Requirements = original.Requirements, Size = original.Size,
             }
             : null;
     }
@@ -388,6 +458,7 @@ public static class ProTransits
                     Y = transit.Y,
                     Z = transit.Z,
                     R = transit.RotationY,
+                    Size = transit.Size,
                     Own = change != null,
                     TwoWay = change?.TwoWay ?? false,
                     HasArrival = StaticTransitionsConfig.GetSpawn(pair.Key, dest) != null || StaticTransitionsConfig.IsRandom(pair.Key, dest),
@@ -489,7 +560,8 @@ public static class ProTransits
             return new TransitResponse { Error = "not allowed" };
         }
 
-        return new TransitResponse { Ok = true, Transits = Infos(Read()) };
+        var data = Read();
+        return new TransitResponse { Ok = true, Transits = Infos(data), Spots = data.Spots };
     }
 
     public static TransitResponse Set(MongoId sessionId, TransitSetRequest request, ProfileHelper profiles)
@@ -528,6 +600,13 @@ public static class ProTransits
             existing.R = request.R;
             existing.TwoWay = request.TwoWay;
             existing.Deleted = false;
+            if (existing.Size <= 0f)
+            {
+                // made from a free point: its zone keeps that point's size
+                var spot = data.Spots.FirstOrDefault(p => p.Map == KeyOf(from) && Math.Abs(p.X - request.X) < 3f && Math.Abs(p.Z - request.Z) < 3f);
+                existing.Size = spot?.Size ?? 0f;
+            }
+
             ApplyTransit(existing);
 
             // a pair places its points: the departure of the one is the arrival of the other (unless that arrival was set by hand or comes with the shipped data)
@@ -543,6 +622,71 @@ public static class ProTransits
         catch (Exception e)
         {
             ProLog.Error("transit set", e);
+            response.Error = (e.InnerException ?? e).Message;
+        }
+
+        return response;
+    }
+
+    public static TransitResponse Point(MongoId sessionId, TransitPointRequest request, ProfileHelper profiles)
+    {
+        var response = new TransitResponse();
+        try
+        {
+            if (!ProAdmin.Allowed(sessionId, profiles))
+            {
+                response.Error = "Only an admin may change transits (Admins in pro.json).";
+                return response;
+            }
+
+            var size = Math.Clamp(request.Size, 1f, 10f);
+            var data = Read();
+            if (string.IsNullOrEmpty(request.Id))
+            {
+                var raid = RaidOf(request.Map);
+                if (raid == RaidLocation.Nil)
+                {
+                    response.Error = "This map has no transits.";
+                    return response;
+                }
+
+                data.Spots.Add(new TransitSpot { Id = "SPOT_" + Guid.NewGuid().ToString("N")[..6].ToUpperInvariant(), Map = KeyOf(raid), X = request.X, Y = request.Y, Z = request.Z, R = request.R, Size = size });
+            }
+            else if (data.Spots.FirstOrDefault(p => p.Id == request.Id) is { } spot)
+            {
+                spot.Size = size;
+            }
+            else
+            {
+                var raid = ExfilsConfig.Maps.FirstOrDefault(p => p.Value.Transits.Any(t => string.Equals(t.Identifier, request.Id, StringComparison.OrdinalIgnoreCase))).Key;
+                if (raid == RaidLocation.Nil)
+                {
+                    response.Error = "No such transit.";
+                    return response;
+                }
+
+                var change = data.Transits.FirstOrDefault(c => string.Equals(c.Id, request.Id, StringComparison.OrdinalIgnoreCase));
+                if (change == null)
+                {
+                    // a shipped one that was never changed: the change says where it is, else it would be put to the middle of the map
+                    var now = ExfilsConfig.Maps[raid].Transits.First(t => string.Equals(t.Identifier, request.Id, StringComparison.OrdinalIgnoreCase));
+                    change = new TransitChange { Id = request.Id, Map = raid.ToString(), Dest = ProLocations.NormaliseMapName(now.DestinationLocation).ToString(), X = now.X, Y = now.Y, Z = now.Z, R = now.RotationY };
+                    data.Transits.Add(change);
+                }
+
+                change.Size = size;
+                ApplyTransit(change);
+            }
+
+            Write(data);
+            ProLog.Info("TEST transit: " + (string.IsNullOrEmpty(request.Id) ? "free point added" : "size of " + request.Id) + " " + size + " m - ok.");
+            response.Ok = true;
+            response.Transits = Infos(data);
+            response.Spots = data.Spots;
+        }
+        catch (Exception e)
+        {
+            ProLog.Error("transit point", e);
             response.Error = (e.InnerException ?? e).Message;
         }
 
@@ -674,6 +818,18 @@ public static class ProTransits
                 return response;
             }
 
+            if (request.Id.StartsWith("SPOT_", StringComparison.Ordinal))
+            {
+                var kept = Read();
+                kept.Spots.RemoveAll(p => p.Id == request.Id);
+                Write(kept);
+                ProLog.Info("TEST transit: free point " + request.Id + " removed - ok.");
+                response.Ok = true;
+                response.Transits = Infos(kept);
+                response.Spots = kept.Spots;
+                return response;
+            }
+
             var raid = ExfilsConfig.Maps.FirstOrDefault(p => p.Value.Transits.Any(t => string.Equals(t.Identifier, request.Id, StringComparison.OrdinalIgnoreCase))).Key;
             if (raid == RaidLocation.Nil)
             {
@@ -693,8 +849,21 @@ public static class ProTransits
             }
 
             ApplyTransit(change);
+            // the place of the transit: kept as a free point, or taken away with it
+            var map = KeyOf(raid);
+            bool Here(TransitSpot p) => p.Map == map && Math.Abs(p.X - removed.X) < 3f && Math.Abs(p.Z - removed.Z) < 3f;
+            if (request.WithPoint)
+            {
+                data.Spots.RemoveAll(Here);
+            }
+            else if ((removed.X != 0f || removed.Z != 0f) && !data.Spots.Any(Here))
+            {
+                data.Spots.Add(new TransitSpot { Id = "SPOT_" + Guid.NewGuid().ToString("N")[..6].ToUpperInvariant(), Map = map, X = removed.X, Y = removed.Y, Z = removed.Z, R = removed.RotationY, Size = removed.Size });
+            }
+
             Write(data);
-            ProLog.Info("TEST transit: deleted " + request.Id + " on " + raid + (shippedOnly ? " (a shipped one)" : "") + " by " + sessionId + " - ok.");
+            response.Spots = data.Spots;
+            ProLog.Info("TEST transit: " + (request.WithPoint ? "point and way " : "way (the point stays) ") + "deleted " + request.Id + " on " + raid + (shippedOnly ? " (a shipped one)" : "") + " by " + sessionId + " - ok.");
             response.Ok = true;
             response.Transits = Infos(data);
         }

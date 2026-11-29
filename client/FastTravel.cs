@@ -655,6 +655,7 @@ internal static class FastTravel
                 SetMember(made, "id", 9999);
                 SetMember(made, "active", true);
                 SetMember(made, "name", "Fast travel");
+                SetMember(made, "target", ""); // no location: the access check finds none and asks for no key
             }
 
             var parameters = parametersField.GetValue(point);
@@ -688,6 +689,12 @@ internal static class FastTravel
                     Plugin.Log("Fast travel: exit name " + exitName + " (point was called " + oldName + ").");
                 }
 
+                // the game looks the point up by its id in the controller's list: a bare point (a map without any transit point, the Labyrinth) has to be in it
+                if (fakeObject != null && controller is TransitController known)
+                {
+                    known.pointsById[9999] = point;
+                }
+
                 method.Invoke(controller, new object[] { point, 1, Guid.NewGuid().ToString("N"), keys, player });
             }
             finally
@@ -697,6 +704,11 @@ internal static class FastTravel
                 if (exitName != null && nameField != null)
                 {
                     nameField.SetValue(parameters, oldName);
+                }
+
+                if (fakeObject != null && controller is TransitController used)
+                {
+                    used.pointsById.Remove(9999);
                 }
 
                 if (fakeObject != null) UnityEngine.Object.Destroy(fakeObject);

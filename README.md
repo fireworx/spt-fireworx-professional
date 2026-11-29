@@ -75,6 +75,12 @@ Taking and sending items gives no Looting/Searching XP either.
 * **Auto Bot Cap** (section Bots, off by default, needs ABPS and ORBIT): the bot limit of a map follows the frame rate, half of it scavs, half PMCs.
 * **Stacks:** food and medicine that are used up in one go can stack (settings Food / Medical Stack Multiplier).
 
+## Transit network, bots, Labyrinth
+
+* **Transit network** (debug mode, admin): link points and exits, free points, zone size per point, items a way needs, persistence on/off per map. Every window has a `?` with the details.
+* **Everyone Fights Everyone** (section Bots, on by default): bots only spare the members of their own group.
+* **Labyrinth:** the boss carries the keys that have no other source.
+
 ## Quests by map
 
 `Quests by map` (in the hideout menu and at every trader) lists the quests you can accept now and the ones in progress, sorted by the

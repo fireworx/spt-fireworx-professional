@@ -22,12 +22,16 @@ internal static class TransitEdit
         public string Id, Map, Dest;
         public bool Own, TwoWay, HasArrival, HasReturn;
         public Vector3 Position, Arrival;
+        public float Size;
         /// <summary>The templates of the items the way needs (the player must carry them).</summary>
         public List<string> Needs = new List<string>();
     }
 
     /// <summary>The last list from the server (admins only), for the markers of the map.</summary>
     internal static List<Transit> Cache = new List<Transit>();
+
+    /// <summary>Transit points without a way: their way was deleted, they can be linked again.</summary>
+    internal static List<(string Id, string Map, Vector3 Position, float Rot, float Size)> Spots = new List<(string, string, Vector3, float, float)>();
 
     private static string _deleteAsked;
     private static float _deleteAskedAt;
@@ -60,12 +64,14 @@ internal static class TransitEdit
             return null;
         }
 
+        Spots = (reply["Spots"] as JArray ?? new JArray()).Select(p => ((string)p["Id"], (string)p["Map"], new Vector3((float?)p["X"] ?? 0f, (float?)p["Y"] ?? 0f, (float?)p["Z"] ?? 0f), (float?)p["R"] ?? 0f, (float?)p["Size"] ?? 0f)).ToList();
         return (reply["Transits"] as JArray ?? new JArray()).Select(t => new Transit
         {
             Id = (string)t["Id"], Map = (string)t["Map"], Dest = (string)t["Dest"], Own = (bool?)t["Own"] ?? false, TwoWay = (bool?)t["TwoWay"] ?? false,
             HasArrival = (bool?)t["HasArrival"] ?? false, HasReturn = (bool?)t["HasReturn"] ?? false,
             Position = new Vector3((float?)t["X"] ?? 0f, (float?)t["Y"] ?? 0f, (float?)t["Z"] ?? 0f),
             Arrival = new Vector3((float?)t["AX"] ?? 0f, (float?)t["AY"] ?? 0f, (float?)t["AZ"] ?? 0f),
+            Size = (float?)t["Size"] ?? 0f,
             Needs = (t["Needs"] as JArray ?? new JArray()).Select(n => (string)n["Tpl"]).Where(n => !string.IsNullOrEmpty(n)).ToList(),
         }).ToList();
     }
@@ -121,10 +127,61 @@ internal static class TransitEdit
         return parts.Count == 0 ? (t.TwoWay ? "ok (two ways)" : "ok (one way)") + (t.Own ? ", changed by an admin" : "") : string.Join("; ", parts);
     }
 
+    private static MessagesPanel.Row SizeRow(Player player, string id, string map, float size, string label, Action done)
+    {
+        var now = size > 0f ? size : 5f;
+        var next = now < 3f ? 3f : now < 5f ? 5f : 2f;
+        return new MessagesPanel.Row
+        {
+            Label = label + ": " + now + " x " + now + " m",
+            Verb = next + " x " + next,
+            NoBulk = true,
+            Act = () =>
+            {
+                Point(player, id, map, next, done);
+                return Task.FromResult(false);
+            },
+        };
+    }
+
+    private static async void Point(Player player, string id, string map, float size, Action done)
+    {
+        try
+        {
+            var p = player.Position;
+            var body = new { Id = id, Map = map, X = p.x, Y = p.y, Z = p.z, R = player.Transform.eulerAngles.y, Size = size };
+            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/transit/point", JsonConvert.SerializeObject(body)));
+            Finish(reply, string.IsNullOrEmpty(id) ? "Free point added (" + size + " x " + size + " m)." : "Zone now " + size + " x " + size + " m.");
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Transits: " + e);
+            NotificationGate.Warn("The point could not be saved (see the log).");
+        }
+
+        done();
+    }
+
     internal static MessagesPanel.Group Group(Player player, string map, List<Transit> all, Action done)
     {
         var group = new MessagesPanel.Group { Key = "transits", Name = "Transits on " + FastTravel.MapName(map) };
-        foreach (var transit in all.Where(t => t.Map == map).OrderBy(t => t.Dest))
+        group.Rows.Add(new MessagesPanel.Row
+        {
+            Label = "New free point where you stand (zone 2 x 2 m), link it on the world map",
+            Verb = "ADD",
+            NoBulk = true,
+            Act = () =>
+            {
+                Point(player, "", map, 2f, done);
+                return Task.FromResult(false);
+            },
+        });
+        foreach (var spot in Spots.Where(p => string.Equals(p.Map, map, StringComparison.OrdinalIgnoreCase)).OrderBy(p => Vector3.Distance(p.Position, player.Position)))
+        {
+            group.Rows.Add(SizeRow(player, spot.Id, map, spot.Size, "Free point, " + Vector3.Distance(spot.Position, player.Position).ToString("0") + " m away", done));
+        }
+
+        foreach (var transit in all.Where(t => string.Equals(t.Map, map, StringComparison.OrdinalIgnoreCase)).OrderBy(t => t.Dest))
         {
             var t = transit;
             var ok = t.HasArrival && (!t.TwoWay || t.HasReturn);
@@ -140,6 +197,7 @@ internal static class TransitEdit
                     return Task.FromResult(false);
                 },
             });
+            group.Rows.Add(SizeRow(player, t.Id, map, t.Size, "    its zone", done));
             group.Rows.Add(new MessagesPanel.Row
             {
                 Label = "    delete it" + (_deleteAsked == t.Id && Time.unscaledTime - _deleteAskedAt < 10f ? "   (press again to delete)" : ""),
@@ -164,7 +222,7 @@ internal static class TransitEdit
             });
         }
 
-        foreach (var transit in all.Where(t => t.Dest == map).OrderBy(t => t.Map))
+        foreach (var transit in all.Where(t => string.Equals(t.Dest, map, StringComparison.OrdinalIgnoreCase)).OrderBy(t => t.Map))
         {
             var t = transit;
             group.Rows.Add(new MessagesPanel.Row
@@ -182,10 +240,10 @@ internal static class TransitEdit
             });
         }
 
-        foreach (var key in FastTravel.MapKeys().Where(k => k != map).OrderBy(k => FastTravel.MapName(k)))
+        foreach (var key in FastTravel.MapKeys().Where(k => !string.Equals(k, map, StringComparison.OrdinalIgnoreCase)).OrderBy(k => FastTravel.MapName(k)))
         {
             var dest = key;
-            var row = new MessagesPanel.Row { Label = "New transit to " + FastTravel.MapName(dest), Note = all.Any(t => t.Map == map && t.Dest == dest) ? "there is one already" : "", NoBulk = true };
+            var row = new MessagesPanel.Row { Label = "New transit to " + FastTravel.MapName(dest), Note = all.Any(t => string.Equals(t.Map, map, StringComparison.OrdinalIgnoreCase) && string.Equals(t.Dest, dest, StringComparison.OrdinalIgnoreCase)) ? "there is one already" : "", NoBulk = true };
             row.Buttons = new List<(string, Func<Task<bool>>)>();
             if (dest != "labyrinth")
             {
@@ -381,12 +439,13 @@ internal static class TransitEdit
         done();
     }
 
-    internal static async void Delete(string id, Action done)
+    /// <summary>Deletes the way of a transit (its point stays free), or with withPoint the point too; the id of a free point removes that.</summary>
+    internal static async void Delete(string id, Action done, bool withPoint = false)
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/transit/delete", JsonConvert.SerializeObject(new { Id = id })));
-            Finish(reply, "Transit deleted.");
+            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/transit/delete", JsonConvert.SerializeObject(new { Id = id, WithPoint = withPoint })));
+            Finish(reply, id.StartsWith("SPOT_", StringComparison.Ordinal) ? "Point removed." : withPoint ? "Transit and point deleted." : "Transit deleted, its point stays.");
         }
         catch (Exception e)
         {
@@ -419,7 +478,7 @@ internal static class TransitEdit
     {
         if ((bool?)reply["Ok"] ?? false)
         {
-            NotificationGate.Message(message + " It counts from the next raid start.");
+            NotificationGate.Message(message + " It counts from the next raid start, or press APPLY NOW on the world map.");
             Plugin.Log("TEST transit edit: " + message + " - ok.");
             _ = Refresh(); // the markers of the map and the fast travel
         }

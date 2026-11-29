@@ -226,6 +226,9 @@ internal static class StartScreen
         }
     }
 
+    /// <summary>The screen is not drawn (any more): the game gets its clicks back. Switched off in the settings while it was shown, the game's menu stayed dead (2026-11-29).</summary>
+    internal static void Release() => Restore();
+
     private static void Restore()
     {
         if (_switchedOff != null)
@@ -782,6 +785,7 @@ internal static class StartScreenGui
     {
         if (!StartScreen.Visible)
         {
+            StartScreen.Release();
             return;
         }
 

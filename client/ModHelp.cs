@@ -32,6 +32,7 @@ internal static class ModHelp
         {
             "What your quests and the hideout still need: the items, how many you carry and how many lie in the stash.",
             "A line with '(any of N kinds)' accepts several variants together, for example USEC and BEAR dog tags.",
+            "Quests show what you handed in already. An item that lies in the key ring or the map case has a TAKE OUT button.",
         },
         ["HIDEOUT NEEDS"] = new[]
         {
@@ -59,7 +60,7 @@ internal static class ModHelp
         ["HANDBOOK"] = new[]
         {
             "Every item of the game with picture and handbook price (also per cell of the stash), the places with their traders, ways and bosses, and the bosses with the maps they spawn on and their chance.",
-            "WISHLIST puts an item on your wishlist: the loot markers mark it and it is more likely in the loot of a map. The group WISHLISTED shows them, and the filter 'wishlisted' finds them too.",
+            "WISHLIST puts an item on your wishlist: the loot markers show it red, also a container, a body or a dropped weapon that holds it (a part on a weapon too), and it is more likely in the loot of a map. The group WISHLISTED shows them, and the filter 'wishlisted' finds them too.",
             "The filter looks through names and prices; several terms are separated by commas.",
             "With the setting 'Handbook Shows Only Known' (immersion) you see only the items you have examined and the maps you have been on.",
         },
@@ -69,7 +70,7 @@ internal static class ModHelp
         },
         ["KEY RING"] = new[]
         {
-            "Keys kept with your profile (up to three of each) that open doors like keys you carry. A key that is used up leaves the ring. Filled and emptied from the hideout menu.",
+            "Keys kept with your profile (up to three of each) that open doors like keys you carry, sorted by map. A key that is used up leaves the ring. Filled and emptied from the hideout menu.",
         },
         ["STASH SEARCH"] = new[]
         {
@@ -131,17 +132,19 @@ internal static class ModHelp
         ["TRANSIT NETWORK"] = new[]
         {
             "The debug view of the ways between the maps (the button DEBUG TRANSITS of the world map; it exists only with the setting Debug Menu on and an admin profile). BACK TO MAP returns to the normal map.",
-            "The dots on the maps: WHITE = a transit point of the map, GREEN = an exit of the map (a way made from it keeps the exit), ORANGE = the hideout of the map, RED under the name of a map = a random spawn point of that map.",
+            "The dots on the maps: WHITE = a transit point of the map, GREY = a free point (its way was deleted or it was made in the debug menu, link it like any other), GREEN = an exit of the map (a way made from it keeps the exit), ORANGE = the hideout of the map, RED under the name of a map = a random spawn point of that map.",
             "Make a way: press a white or green dot, then a dot of ANOTHER map (the hideout or the red dot only as the second one). The dots turn gold. Then choose: A > B, B > A, BOTH, or ONE WAY TO A RANDOM SPAWN (red dot) or one way into the hideout. A way to the hideout or to a random spawn is one-way and not drawn on the normal map.",
             "NEEDS sets what the way costs (items it asks for). CLEAR drops your picks. RESET TO DEFAULT (two presses) puts the shipped network back, your changes are lost.",
-            "Right-click a way, right-click again within 6 seconds: the way is deleted. Wheel = zoom, middle mouse button = move.",
-            "On the normal world map a red dot or line means the map behind the way is not visited yet, green means both maps are. Changes are saved on the server (transits.json) and count from the next raid.",
+            "Right-click twice (within 6 seconds). A WAY: it is deleted and its point stays as a grey one. A POINT (white or grey): it is removed together with its transit. Wheel = zoom, middle mouse button = move.",
+            "APPLY NOW (in a raid, with no point picked): the transits of the running raid follow your changes at once; without it they count from the next raid start.",
+            "PERSISTENCE ON / OFF under each map (on by default): OFF = the map is generated anew every raid and nothing of its loot, doors and cars is kept; your own map markers stay.",
+            "On the normal world map a red dot or line means the map behind the way is not visited yet, green means both maps are. Changes are saved on the server (transits.json).",
         },
         ["DEBUG MENU"] = new[]
         {
             "Opens in a raid with the key F2 (setting Debug Menu on, and your profile is an admin: Admins in pro.json, '*' means everyone). While it is open you are invisible to the bots and immortal.",
             "Door: what is in front of you (a door, gate or hatch within 6 m). BIND puts the hideout or a trader at this door (two steps: CONFIRM). UNBIND takes it off. Bindings are saved on the server for everyone.",
-            "Transits: the ways of the map you stand on, to change their direction or switch them.",
+            "Transits: New free point where you stand (a zone of 2 x 2 m, link it on the transit network). For each transit of this map: MOVE it to where you stand, change the size of its zone (2, 3 or 5 m, for example for a small room), DELETE it (twice; the point stays). SET places where an incoming way ends.",
             "Player: the state of the ghost mode.",
         },
         ["DEBUG TRAVEL"] = new[]
@@ -156,7 +159,7 @@ internal static class ModHelp
         ["MOD SETTINGS"] = new[]
         {
             "All settings of the mod in sections. The ones in Immersion decide how much the game helps you, the Safety Switches turn single fixes off.",
-            "PERSISTENT LOOT shows how long the loot of each map is kept and can wipe it (two presses).",
+            "PERSISTENT LOOT shows how long the loot of each map is kept and can wipe it (two presses). Keeping can be switched off for single maps on the transit network (debug).",
             "PROFILES saves all settings under a name of your own on the server. SAVE, LOAD, UPDATE (two presses) and DELETE (two presses). PRESET profiles come with the mod.",
             "EMERGENCY leaves the raid and saves (two presses), for when the Exit and save entry of the menus is missing.",
             "DEBUG (admin): STASH BACKUPS lists the copies of your stash made at every start of the server; RESTORE (two presses) brings one back at the next start.",

@@ -154,6 +154,69 @@ public static class ProPersistentLoot
         ProSeasons.Apply(total); // the season follows the raid time
     }
 
+    // maps whose loot is not kept (author 2026-11-29: a button under each map of the transit network, on by default), by the map's short name, per profile
+    private static string OffFile(string profile) => System.IO.Path.Combine(Dir(profile), "off.json");
+
+    private static string TileOf(string map) => Safe(map) switch
+    {
+        "bigmap" => "customs",
+        "factory4" or "factory4day" or "factory4night" => "factory",
+        "sandbox" or "sandboxhigh" => "groundzero",
+        "rezervbase" => "reserve",
+        "tarkovstreets" => "streets",
+        var other => other,
+    };
+
+    private static HashSet<string> OffMaps(string profile)
+    {
+        try
+        {
+            return File.Exists(OffFile(profile)) ? System.Text.Json.JsonSerializer.Deserialize<HashSet<string>>(File.ReadAllText(OffFile(profile))) ?? [] : [];
+        }
+        catch (Exception e)
+        {
+            ProLog.Error("persistent loot (off list)", e);
+            return [];
+        }
+    }
+
+    private static bool IsOff(string profile, string map) => OffMaps(profile).Contains(TileOf(map));
+
+    public static LootKeepResponse Keep(MongoId sessionId, LootKeepRequest request, SPTarkov.Server.Core.Helpers.Profile.ProfileHelper profiles)
+    {
+        var response = new LootKeepResponse { Ok = true, Enabled = ProRules.Config.PersistentLoot };
+        try
+        {
+            var profile = sessionId.ToString();
+            var off = OffMaps(profile);
+            if (!string.IsNullOrEmpty(request.Map))
+            {
+                if (!ProAdmin.Allowed(sessionId, profiles))
+                {
+                    return new LootKeepResponse { Error = "Only an admin may change that (Admins in pro.json)." };
+                }
+
+                var tile = TileOf(request.Map);
+                if (request.Off ? off.Add(tile) : off.Remove(tile))
+                {
+                    Directory.CreateDirectory(Dir(profile));
+                    File.WriteAllText(OffFile(profile), System.Text.Json.JsonSerializer.Serialize(off));
+                    ProLog.Info("TEST persistent loot: " + tile + " " + (request.Off ? "off" : "on") + " - ok.");
+                }
+            }
+
+            response.Off = off.ToList();
+        }
+        catch (Exception e)
+        {
+            ProLog.Error("persistent loot keep", e);
+            response.Ok = false;
+            response.Error = e.Message;
+        }
+
+        return response;
+    }
+
     /// <summary>The start of a raid on a map: loads the kept loot, or notes that the map is generated now.</summary>
     public static void BeginRaid(MongoId sessionId, string map)
     {
@@ -161,7 +224,7 @@ public static class ProPersistentLoot
         ProSeasons.Apply(Hours(sessionId.ToString())); // the season of this raid follows the raid time
         try
         {
-            if (!ProRules.Config.PersistentLoot || Json == null || string.Equals(map, "hideout", StringComparison.OrdinalIgnoreCase))
+            if (!ProRules.Config.PersistentLoot || Json == null || string.Equals(map, "hideout", StringComparison.OrdinalIgnoreCase) || IsOff(sessionId.ToString(), map))
             {
                 ProSeen.Clear(sessionId.ToString(), map); // the map is generated anew every raid
                 return;
@@ -390,6 +453,17 @@ public static class ProPersistentLoot
             var profile = sessionId.ToString();
             var meta = System.IO.Path.Combine(Dir(profile), Safe(request.Map) + ".meta");
             var file = System.IO.Path.Combine(Dir(profile), Safe(request.Map) + ".doors.json");
+            if (IsOff(profile, request.Map))
+            {
+                // nothing of the map is kept, only the player's own markers
+                var own = System.IO.Path.Combine(Dir(profile), Safe(request.Map) + ".markers.json");
+                if (File.Exists(own))
+                {
+                    response.Markers = Json.Deserialize<List<LootMarker>>(File.ReadAllText(own)) ?? [];
+                }
+
+                return response;
+            }
             if (File.Exists(meta) && File.Exists(file) && double.TryParse(File.ReadAllText(meta).Trim(), System.Globalization.CultureInfo.InvariantCulture, out var created)
                 && Hours(profile) - created < ProRules.Config.PersistentLootHours)
             {
@@ -448,6 +522,15 @@ public static class ProPersistentLoot
             Directory.CreateDirectory(dir);
             var started = Hours(profile);
             AddHours(profile, Math.Clamp(request.ElapsedHours, 0, 24));
+            if (IsOff(profile, request.Map))
+            {
+                File.WriteAllText(System.IO.Path.Combine(dir, Safe(request.Map) + ".markers.json"), Json.Serialize(request.Markers) ?? "[]");
+                response.WorldHours = Hours(profile);
+                response.Ok = true;
+                ProLog.Info("Persistent loot: " + request.Map + " is switched off, nothing of its loot is kept.");
+                return response;
+            }
+
             var meta = System.IO.Path.Combine(dir, Safe(request.Map) + ".meta");
             var key = profile + "|" + Safe(request.Map);
             string created;
@@ -477,6 +560,21 @@ public static class ProPersistentLoot
 
         return response;
     }
+}
+
+public sealed class LootKeepRequest : SPTarkov.Server.Core.Models.Utils.IRequestData
+{
+    /// <summary>Empty: only read the list; else switch this map (short name).</summary>
+    public string Map { get; set; } = "";
+    public bool Off { get; set; }
+}
+
+public sealed class LootKeepResponse
+{
+    public bool Ok { get; set; }
+    public bool Enabled { get; set; }
+    public List<string> Off { get; set; } = [];
+    public string? Error { get; set; }
 }
 
 public sealed class PersistentLootBeginPatch : AbstractPatch

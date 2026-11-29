@@ -347,8 +347,10 @@ public static class PocketMenu
             return c;
         }
 
-        MessagesPanel.Group Make(string key, string name, IEnumerable<(string Tpl, int Need, int Stash)> items, bool pack = false, bool sum = true, bool packOnlyWhenComplete = false)
+        MessagesPanel.Group Make(string key, string name, IEnumerable<(string Tpl, int Need, int Stash)> items, bool pack = false, bool sum = true, bool packOnlyWhenComplete = false, JArray entries = null)
         {
+            // quests: what was handed in already, and what lies in the key ring or the map case
+            var extra = (entries ?? new JArray()).GroupBy(e => (string)e["Tpl"]).ToDictionary(g => g.Key, g => g.First());
             var group = new MessagesPanel.Group { Key = key, Name = name };
             var allMet = true;
             items = items.ToList();
@@ -403,6 +405,25 @@ public static class PocketMenu
                     var pname = item != null ? item.ShortName.Localized() : tpl;
                     row.Label += "   (in the stash: pack it)";
                     row.Buttons = new List<(string, Func<Task<bool>>)> { ("PACK", () => StashWindow.Pack(ptpl, missing, pname)) };
+                }
+
+                if (extra.TryGetValue(tpl, out var info))
+                {
+                    var handed = (int?)info["Handed"] ?? 0;
+                    if (handed > 0)
+                    {
+                        row.Label += "   (" + handed + " handed in already)";
+                    }
+
+                    var inRing = (int?)info["Ring"] ?? 0;
+                    var inCase = (int?)info["MapCase"] ?? 0;
+                    if (!good && inRing + inCase > 0)
+                    {
+                        var ctpl = tpl;
+                        var fromRing = inRing > 0;
+                        row.Label += "   (" + (fromRing ? inRing + " in the key ring" : "in the map case") + ": take it out)";
+                        row.Buttons = new List<(string, Func<Task<bool>>)> { ("TAKE OUT", () => fromRing ? Keyring.TakeOutKind(ctpl) : MapCase.TakeOut(ctpl)) };
+                    }
                 }
 
                 group.Rows.Add(row);
@@ -481,7 +502,14 @@ public static class PocketMenu
             }
 
             var group = Make("quest" + id + (place ? "|place" : find ? "|find" : ""), "Quest: " + name + (place ? " (leave at place)" : find ? " (find)" : ""),
-                (quest["Items"] as JArray ?? new JArray()).Select(c => ((string)c["Tpl"], (int)c["Count"], (int?)c["Stash"] ?? 0)), pack: !find && !place, sum: !find, packOnlyWhenComplete: true);
+                (quest["Items"] as JArray ?? new JArray()).Select(c => ((string)c["Tpl"], (int)c["Count"], (int?)c["Stash"] ?? 0)), pack: !find && !place, sum: !find, packOnlyWhenComplete: true, entries: quest["Items"] as JArray);
+            foreach (var finished in quest["Done"] as JArray ?? new JArray())
+            {
+                var count = (int)finished["Count"];
+                var label = Line(factory, (string)finished["Tpl"], count, count, 0, 0, out var item);
+                group.Rows.Add(new MessagesPanel.Row { Item = item, Label = label + "   handed in", Good = true });
+            }
+
             var maps = (quest["Maps"] as JArray ?? new JArray()).Select(m => QuestOverview.MapName((string)m)).ToList();
             if (find)
             {

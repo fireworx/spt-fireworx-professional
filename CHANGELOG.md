@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.2.0
+
+**Note when updating:** `Everyone Fights Everyone` is on by default. Your transit network keeps your own
+changes and gets the new transits; for the complete new default network use RESET TO DEFAULT (debug mode,
+your own changes are lost). `pro.json` is overwritten by the update, back up your changes first.
+
+### New
+- Everyone Fights Everyone (section Bots, on by default): every bot is the enemy of every other bot, only
+  the members of one group are not. The BTR gunner, Santa and event priests stay peaceful.
+- Default network with ways to and from Labs and the Labyrinth, and between Factory and Customs.
+- The Labyrinth boss carries the Labyrinth, observation room and torture room keys (the game data has no
+  other source for them).
+- Transit editor: free points that stay when a way is deleted, a new point where you stand, zone size per
+  point (2, 3 or 5 m), right-click to remove a point, NEEDS for one-way ways, APPLY NOW for the running raid.
+- Persistence on/off per map on the transit network.
+- Needs overview: quests show what you handed in already; an item in the key ring or map case has a TAKE
+  OUT button.
+- The key ring is sorted by map.
+
+### Changed
+- Your own kills are gold on the map until you have looted them.
+- Loot markers are red for bodies and dropped weapons that hold something wishlisted, not only containers.
+- After the game was closed on a way, the next start is at your hideout.
+- Transit points keep their size when the world map is zoomed.
+
+### Fixed
+- Leaving the Labyrinth by fast travel failed; own transits there were not created.
+- Exit and save did not end the raid on a map whose only exit is hidden.
+- After closing the game in the Labyrinth no map could be selected.
+- The game menu was dead after switching the start screen off from the start screen.
+- TURN IN stayed after a partial hand-in although nothing was left.
+- Money taken from messages could still be in the message after closing.
+- A server error in the stock list when the inventory changed at the same time.
+
+### Compatibility
+- Checked with DynamicMaps 1.3.1.
+
 ## 1.1.0
 
 ### New

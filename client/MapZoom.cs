@@ -13,6 +13,13 @@ internal sealed class MapZoom : MonoBehaviour
 
     private Vector3 _last;
 
+    /// <summary>How far the world map is zoomed (1 = not): the dots keep their size on the screen by it.</summary>
+    internal static float Factor = 1f;
+
+    private void Awake() => Factor = 1f;
+
+    private void OnDestroy() => Factor = 1f;
+
     private void Update()
     {
         if (Grid == null || View == null)
@@ -35,6 +42,7 @@ internal sealed class MapZoom : MonoBehaviour
             }
 
             Grid.localScale = new Vector3(next, next, 1f);
+            Factor = next;
             Clamp();
         }
 
@@ -59,5 +67,38 @@ internal sealed class MapZoom : MonoBehaviour
         var limit = new Vector2(size.x * (s - 1f) / 2f, size.y * (s - 1f) / 2f);
         var pos = Grid.anchoredPosition;
         Grid.anchoredPosition = new Vector2(Mathf.Clamp(pos.x, -limit.x, limit.x), Mathf.Clamp(pos.y, -limit.y, limit.y));
+    }
+}
+
+/// <summary>
+/// A dot of the world map keeps its size on the screen when the map is zoomed (author 2026-11-29: dots close together stayed on top of each other and the right one could hardly be hit).
+/// </summary>
+internal sealed class DotKeepsSize : MonoBehaviour
+{
+    private Vector2 _size, _outline;
+    private float _for = 1f;
+
+    private void LateUpdate()
+    {
+        var factor = MapZoom.Factor;
+        if (Mathf.Approximately(factor, _for))
+        {
+            return;
+        }
+
+        var rect = (RectTransform)transform;
+        var outline = GetComponent<UnityEngine.UI.Outline>();
+        if (_size == Vector2.zero)
+        {
+            _size = rect.sizeDelta * _for;
+            _outline = outline != null ? outline.effectDistance * _for : Vector2.zero;
+        }
+
+        _for = factor;
+        rect.sizeDelta = _size / factor;
+        if (outline != null)
+        {
+            outline.effectDistance = _outline / factor;
+        }
     }
 }

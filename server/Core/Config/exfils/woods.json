@@ -1,0 +1,34 @@
+{
+  "extracts": [
+    {
+      // this must be unique across all extracts and transits.
+      "identifier": "PRO_EXT_JAEGER",
+      "displayName": "Jaegers Hideout",
+      // how long it takes to extract
+      "exfiltrationTime": 20,
+      // where in the raid the extract is located
+      "x": -155.956,
+      "y": 51.164,
+      "z": -273.296,
+      "rotationY": 169.732
+    }
+  ],
+  "transits": [
+    {
+      // this must be unique across all extracts and transits.
+      "identifier": "PRO_WD_ST",
+      // the raid this transit will lead to
+      "destinationLocation": "TarkovStreets",
+      "description": "Transit To Streets (Under Bridge)",
+      // how long it takes to extract
+      "exfiltrationTime": 20,
+      // where in the raid the extract is located
+      "x": -467.818,
+      "y": 8.167,
+      "z": -524.334,
+      "rotationY": 331.695,
+      // this extract/transit identifier's position will be used as infil location on the destination raid
+      "connectedIdentifier": "PRO_ST_WD"
+    }
+  ]
+}

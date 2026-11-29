@@ -1,0 +1,35 @@
+﻿{
+  "extracts": [
+    {
+      // this must be unique across all extracts and transits.
+      "identifier": "PRO_EXT_MECHANIC",
+      "displayName": "Mechanic's Workshop",
+      // how long it takes to extract
+      "exfiltrationTime": 20,
+      // where in the raid the extract is located
+      "x": -0.048,
+      "y": -2.633,
+      "z": 56.923,
+      "rotationY": 179.542
+    }
+  ],
+  "transits": [
+    {
+      // adopted from the transits of the game (point 14 of the original data): the point that is in the scene is ours now, the place is that of its marker on the map
+      "identifier": "PRO_FC_LA",
+      "destinationLocation": "laboratory",
+      "description": "Transit to Labs",
+      "transitPointId": 14,
+      "exfiltrationTime": 20,
+      "x": -26.539,
+      "y": -4.085,
+      "z": -42.013,
+      "rotationY": 0,
+      "connectedIdentifier": "PRO_LA_ST",
+      // the keycard of the labs: the way needs it (the transit editor can change this)
+      "requirements": [
+        { "type": "HasItem", "id": "5c94bbff86f7747ee735c08f", "count": 1, "requirementTip": "Requires the TerraGroup Labs access keycard" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,920 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using BepInEx.Configuration;
+using EFT;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace Professional;
+
+/// <summary>
+/// The settings of the add-on in the game (author 2026-11-26, IDEAS 7): every BepInEx setting of the plugin, grouped by section, with mouse clicks, switches and sliders instead of the cfg files.
+/// It is built from the settings themselves (type, range, description, default), so a new setting shows up here without any extra code. Opened from the start screen (MOD SETTINGS)
+/// and from the PROFESSIONAL tab ("Mod settings"). The file is written once, when the window closes.
+/// </summary>
+internal static class ModSettings
+{
+    private const string CanvasName = "FireWorxModSettings";
+
+    private static GameObject _canvas;
+    private static RectTransform _sections, _list;
+    private static string _section;
+    private static List<ConfigEntryBase> _entries;
+    private static readonly Dictionary<BepInEx.Configuration.ConfigFile, bool> SaveOnSet = new Dictionary<BepInEx.Configuration.ConfigFile, bool>();
+    private static readonly Dictionary<ConfigEntryBase, string> Prefixes = new Dictionary<ConfigEntryBase, string>();
+
+    /// <summary>Other plugins whose settings are shown here too (their own cfg files stay as they are): guid and the prefix of their sections.</summary>
+    private static readonly (string Guid, string Prefix)[] Others = new (string Guid, string Prefix)[0]; // the outlines were taken out (2026-11-28)
+
+    private static string SectionOf(ConfigEntryBase e) => (Prefixes.TryGetValue(e, out var prefix) ? prefix : "") + e.Definition.Section;
+    private static ConfigEntryBase _capture;
+    private static Action _captureDone;
+    private static bool _inRaid;
+
+    internal static bool Visible => _canvas != null;
+
+    internal static void Open()
+    {
+        if (_canvas != null || Plugin.Instance == null)
+        {
+            return;
+        }
+
+        var config = Plugin.Instance.Config;
+        _entries = config.Keys.Select(k => config[k]).Where(e => e.Description?.Tags == null || !e.Description.Tags.Contains("Hidden")).ToList();
+        SaveOnSet.Clear();
+        Prefixes.Clear();
+        SaveOnSet[config] = config.SaveOnConfigSet;
+        config.SaveOnConfigSet = false; // one write when the window closes, not one for every step of a slider
+        foreach (var (guid, prefix) in Others)
+        {
+            if (BepInEx.Bootstrap.Chainloader.PluginInfos.TryGetValue(guid, out var info) && info.Instance != null)
+            {
+                var other = info.Instance.Config;
+                SaveOnSet[other] = other.SaveOnConfigSet;
+                other.SaveOnConfigSet = false;
+                foreach (var key in other.Keys.ToList())
+                {
+                    var entry = other[key];
+                    Prefixes[entry] = prefix;
+                    _entries.Add(entry);
+                }
+            }
+        }
+        _inRaid = GamePlayerOwner.MyPlayer != null;
+        _section ??= Sections().FirstOrDefault();
+        if (_section == null || !Sections().Contains(_section))
+        {
+            _section = Sections().FirstOrDefault();
+        }
+
+        Build();
+        MenuStack.Push("mod settings", null);
+        try
+        {
+            MessagesPanel.LockInput(true);
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Mod settings: could not switch the game's input: " + e.Message);
+        }
+
+        Plugin.Log("TEST mod settings: window opened with " + _entries.Count + " settings in " + Sections().Count + " sections - ok.");
+    }
+
+    internal static void Close()
+    {
+        if (_canvas == null)
+        {
+            return;
+        }
+
+        _capture = null;
+        MenuStack.Pop("mod settings");
+        UnityEngine.Object.Destroy(_canvas);
+        _canvas = null;
+        try
+        {
+            foreach (var pair in SaveOnSet)
+            {
+                pair.Key.SaveOnConfigSet = pair.Value;
+                pair.Key.Save();
+            }
+
+            MessagesPanel.LockInput(false);
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Mod settings: closing: " + e.Message);
+        }
+
+        Plugin.Log("TEST mod settings: window closed, the settings were saved - ok.");
+    }
+
+    internal static void Tick()
+    {
+        if (_canvas == null || ModHelp.IsOpen)
+        {
+            return; // the help over the window takes Escape
+        }
+
+        if (_capture != null)
+        {
+            Capture();
+            return;
+        }
+
+        if (Input.GetKeyDown(KeyCode.Escape))
+        {
+            MessagesPanel.EscapeFrame = Time.frameCount; // the inventory behind must not close with it
+            Close();
+        }
+    }
+
+    internal static void LateTick()
+    {
+        if (_canvas != null && _inRaid)
+        {
+            Cursor.visible = true;
+            Cursor.lockState = CursorLockMode.None;
+        }
+    }
+
+    // a section that shows no setting but information: when the kept loot of each map is wiped (author 2026-11-28)
+    private const string PersistSection = "Z Persistent loot";
+    private const string EmergencySection = "Z Emergency";
+    private const string ProfilesSection = "Z Profiles";
+
+    private static List<string> Sections() => _entries.Select(SectionOf).Distinct().Concat(new[] { PersistSection, EmergencySection, ProfilesSection }).OrderBy(s => s.StartsWith("Z ", StringComparison.Ordinal) ? 1 : 0).ToList();
+
+    private static readonly Dictionary<string, string> MapTitles = new Dictionary<string, string>
+    {
+        ["bigmap"] = "Customs", ["factory4"] = "Factory", ["interchange"] = "Interchange", ["laboratory"] = "The Lab", ["labyrinth"] = "Labyrinth", ["lighthouse"] = "Lighthouse",
+        ["rezervbase"] = "Reserve", ["sandbox"] = "Ground Zero", ["sandboxhigh"] = "Ground Zero (high level)", ["shoreline"] = "Shoreline", ["tarkovstreets"] = "Streets of Tarkov", ["woods"] = "Woods",
+    };
+
+    private static string Span(double hours)
+    {
+        var minutes = (int)Math.Round(Math.Abs(hours) * 60.0);
+        return (minutes / 60) + " h " + (minutes % 60).ToString("00") + " min";
+    }
+
+    // ---- profiles of the settings (author 2026-11-28): all settings of this window under a name of one's own, kept on the server ----
+    private static string _profileName = "";
+    private static string _armedDelete;
+    private static string _armedUpdate;
+
+    private static string KeyOf(ConfigEntryBase entry) => SectionOf(entry) + "|" + entry.Definition.Key;
+
+    private static void ProfileNameBox(RectTransform line)
+    {
+        var holder = MessagesPanel.Node(line, "profile name");
+        var back = holder.gameObject.AddComponent<Image>();
+        back.color = new Color32(231, 229, 212, 28);
+        var element = holder.gameObject.AddComponent<LayoutElement>();
+        element.preferredWidth = element.minWidth = 420f;
+        element.preferredHeight = element.minHeight = 42f;
+        element.flexibleWidth = 0f;
+        var viewport = MessagesPanel.Node(holder, "viewport");
+        MessagesPanel.Stretch(viewport);
+        viewport.offsetMin = new Vector2(12f, 4f);
+        viewport.offsetMax = new Vector2(-12f, -4f);
+        viewport.gameObject.AddComponent<RectMask2D>();
+        var text = MessagesPanel.Text(viewport, "", 18f, MessagesPanel.Ink, false);
+        MessagesPanel.Stretch(text.rectTransform);
+        text.enableWordWrapping = false;
+        var input = holder.gameObject.AddComponent<TMP_InputField>();
+        input.textViewport = viewport;
+        input.textComponent = text;
+        input.targetGraphic = back;
+        input.lineType = TMP_InputField.LineType.SingleLine;
+        input.onFocusSelectAll = false;
+        input.characterLimit = 40;
+        input.text = _profileName;
+        input.onValueChanged.AddListener(value => _profileName = value ?? "");
+    }
+
+    private static async void FillProfiles()
+    {
+        var list = _list;
+        MessagesPanel.Text(list, "Profiles of your settings, kept on the server under a name of your own. SAVE takes all settings of this window as they are now, LOAD sets them again (profiles marked PRESET come with the mod).", 17f, MessagesPanel.Dim, false);
+        var nameLine = MessagesPanel.Node(list, "profile save");
+        MessagesPanel.Horizontal(nameLine, 14f);
+        ProfileNameBox(nameLine);
+        MessagesPanel.Button(nameLine, "SAVE", () => SaveProfile(), true, 160f, false);
+        var reading = MessagesPanel.Text(list, "Reading the profiles ...", 18f, MessagesPanel.Dim, false);
+        try
+        {
+            var reply = Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/settings/list", "{}"));
+            if (_list != list || _section != ProfilesSection)
+            {
+                return;
+            }
+
+            reading.text = "";
+            var names = reply["Names"] as Newtonsoft.Json.Linq.JArray ?? new Newtonsoft.Json.Linq.JArray();
+            if (names.Count == 0)
+            {
+                reading.text = "No profile yet.";
+            }
+
+            foreach (var entry in names)
+            {
+                var name = (string)entry["Name"];
+                var shipped = (bool?)entry["Shipped"] ?? false;
+                var line = MessagesPanel.Node(list, "profile " + name);
+                MessagesPanel.Horizontal(line, 14f);
+                var label = MessagesPanel.Text(line, name + (shipped ? "   (PRESET)" : ""), 20f, MessagesPanel.Ink, true);
+                label.enableWordWrapping = false;
+                MessagesPanel.Fixed(label.gameObject, 520f);
+                MessagesPanel.Button(line, "LOAD", () => LoadProfile(name), true, 160f, false);
+                if (!shipped)
+                {
+                    // UPDATE: the profile takes the settings as they are now (two presses, author 2026-11-29)
+                    var armedUpdate = _armedUpdate == name;
+                    MessagesPanel.Button(line, armedUpdate ? "SURE?" : "UPDATE", () =>
+                    {
+                        if (_armedUpdate != name)
+                        {
+                            _armedUpdate = name;
+                            _armedDelete = null;
+                            FillList();
+                            return;
+                        }
+
+                        _armedUpdate = null;
+                        SaveProfile(name);
+                    }, true, 160f, armedUpdate);
+                    var armed = _armedDelete == name;
+                    MessagesPanel.Button(line, armed ? "SURE?" : "DELETE", () =>
+                    {
+                        if (_armedDelete != name)
+                        {
+                            _armedDelete = name;
+                            FillList();
+                            return;
+                        }
+
+                        _armedDelete = null;
+                        DeleteProfile(name);
+                    }, true, 160f, armed);
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            if (reading != null && _list == list)
+            {
+                reading.text = "Could not read the profiles: " + e.Message;
+            }
+        }
+    }
+
+    private static void SaveProfile() => SaveProfile(_profileName);
+
+    private static async void SaveProfile(string profileName)
+    {
+        try
+        {
+            var values = new Dictionary<string, string>();
+            foreach (var entry in _entries)
+            {
+                values[KeyOf(entry)] = entry.GetSerializedValue();
+            }
+
+            var reply = Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/settings/save", Newtonsoft.Json.JsonConvert.SerializeObject(new { Name = profileName, Values = values })));
+            if (!((bool?)reply["Ok"] ?? false))
+            {
+                NotificationGate.Warn((string)reply["Error"] ?? "The profile could not be saved.");
+                return;
+            }
+
+            NotificationGate.Message("Profile '" + (profileName ?? "").Trim() + "' saved (" + values.Count + " settings).");
+            Plugin.Log("TEST mod settings: profile '" + (profileName ?? "").Trim() + "' saved with " + values.Count + " settings - ok.");
+            if (_section == ProfilesSection)
+            {
+                FillList();
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Mod settings: profile save failed: " + e.Message);
+            NotificationGate.Warn("The profile could not be saved, see the log.");
+        }
+    }
+
+    private static async void LoadProfile(string name)
+    {
+        try
+        {
+            var reply = Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/settings/load", Newtonsoft.Json.JsonConvert.SerializeObject(new { Name = name })));
+            if (!((bool?)reply["Ok"] ?? false))
+            {
+                NotificationGate.Warn((string)reply["Error"] ?? "The profile could not be loaded.");
+                return;
+            }
+
+            var values = reply["Values"] as Newtonsoft.Json.Linq.JObject ?? new Newtonsoft.Json.Linq.JObject();
+            var set = 0;
+            foreach (var entry in _entries)
+            {
+                if (values.TryGetValue(KeyOf(entry), out var token))
+                {
+                    try
+                    {
+                        entry.SetSerializedValue((string)token);
+                        set++;
+                    }
+                    catch (Exception e)
+                    {
+                        Plugin.Trace("Mod settings: " + KeyOf(entry) + " could not be set: " + e.Message);
+                    }
+                }
+            }
+
+            NotificationGate.Message("Profile '" + name + "' loaded (" + set + " settings).");
+            Plugin.Log("TEST mod settings: profile '" + name + "' loaded, " + set + " of " + values.Count + " settings set - ok.");
+            FillList();
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Mod settings: profile load failed: " + e.Message);
+            NotificationGate.Warn("The profile could not be loaded, see the log.");
+        }
+    }
+
+    private static async void DeleteProfile(string name)
+    {
+        try
+        {
+            var reply = Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/settings/delete", Newtonsoft.Json.JsonConvert.SerializeObject(new { Name = name })));
+            if (!((bool?)reply["Ok"] ?? false))
+            {
+                NotificationGate.Warn((string)reply["Error"] ?? "The profile could not be deleted.");
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Mod settings: profile delete failed: " + e.Message);
+        }
+
+        if (_section == ProfilesSection)
+        {
+            FillList();
+        }
+    }
+    private static string _armedWipe;
+    private static bool _armedExit;
+
+    // an emergency way out (author 2026-11-28: the Exit and save button was missing in the hideout menu): the raid is left and saved from here, at the nearest exit point of the map; the next raid starts at the hideout
+    private static void FillEmergency()
+    {
+        MessagesPanel.Text(_list, "If the Exit and save entry is missing in the hideout menu: leaves the raid and saves it from here (the nearest exit point of the map is used). The next raid starts at your hideout.", 17f, MessagesPanel.Dim, false);
+        var line = MessagesPanel.Node(_list, "emergency exit");
+        MessagesPanel.Horizontal(line, 14f);
+        var label = MessagesPanel.Text(line, "Exit and save (emergency)", 20f, MessagesPanel.Ink, true);
+        label.enableWordWrapping = false;
+        MessagesPanel.Fixed(label.gameObject, 760f);
+        MessagesPanel.Button(line, _armedExit ? "SURE?" : "EXIT AND SAVE", () =>
+        {
+            if (!_armedExit)
+            {
+                _armedExit = true;
+                FillList();
+                return;
+            }
+
+            _armedExit = false;
+            Close();
+            ZoneService.EmergencyExit();
+        }, true, 200f, _armedExit);
+    }
+
+    // one line of the kept loot: the text and a button WIPE (the first press arms it, the second one wipes: the kept loot of that map is gone and the next raid there generates it anew)
+    private static void WipeRow(RectTransform list, string text, string key, bool kept)
+    {
+        var line = MessagesPanel.Node(list, "wipe " + key);
+        MessagesPanel.Horizontal(line, 14f);
+        var label = MessagesPanel.Text(line, text, 20f, kept ? MessagesPanel.Ink : MessagesPanel.Dim, kept);
+        label.enableWordWrapping = false;
+        MessagesPanel.Fixed(label.gameObject, 760f);
+        var armed = _armedWipe == key;
+        MessagesPanel.Button(line, armed ? "SURE?" : key == "all" ? "WIPE ALL" : "WIPE", () =>
+        {
+            if (_armedWipe != key)
+            {
+                _armedWipe = key;
+                FillList();
+                return;
+            }
+
+            _armedWipe = null;
+            WipeNow(key);
+        }, kept, 160f, armed);
+    }
+
+    private static async void WipeNow(string key)
+    {
+        try
+        {
+            var reply = Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/loot/wipe", Newtonsoft.Json.JsonConvert.SerializeObject(new { Map = key })));
+            Plugin.Log("TEST mod settings: the kept loot of " + key + " was wiped on request - ok.");
+            NotificationGate.Message(key == "all" ? "The kept loot of all maps is wiped." : "The kept loot of the map is wiped.");
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Mod settings: wipe of the kept loot failed: " + e.Message);
+            NotificationGate.Warn("Could not wipe the kept loot, see the log.");
+        }
+
+        if (_section == PersistSection)
+        {
+            FillList();
+        }
+    }
+
+    // the kept loot per map: wiped when it is older than the setting Loot Stays Hours (raid hours of the profile, sleeping counts); the next raid on that map then generates it anew
+    private static async void FillPersistence()
+    {
+        var list = _list;
+        var line = MessagesPanel.Text(list, "Reading the kept loot ...", 18f, MessagesPanel.Dim, false);
+        try
+        {
+            var reply = Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/loot/wipes", "{}"));
+            if (_list != list || _section != PersistSection)
+            {
+                return;
+            }
+
+            Clear(list);
+            if (!((bool?)reply["Ok"] ?? false))
+            {
+                MessagesPanel.Text(list, "Could not read the kept loot: " + (string)reply["Error"], 18f, MessagesPanel.Dim, false);
+                return;
+            }
+
+            var limit = (double?)reply["Limit"] ?? 0;
+            var enabled = (bool?)reply["Enabled"] ?? false;
+            MessagesPanel.Text(list, enabled ? "The loot of a map is kept for " + Span(limit) + " of raid time (the setting Loot Stays Hours); raid time of this profile now: " + Span((double?)reply["Now"] ?? 0) + "." : "Persistent loot is switched off: every raid generates the map anew.", 17f, MessagesPanel.Dim, false);
+            if (enabled && (reply["Maps"] as Newtonsoft.Json.Linq.JArray ?? new Newtonsoft.Json.Linq.JArray()).Any(m => (bool?)m["Kept"] ?? false))
+            {
+                WipeRow(list, "All maps", "all", true);
+            }
+
+            foreach (var entry in reply["Maps"] as Newtonsoft.Json.Linq.JArray ?? new Newtonsoft.Json.Linq.JArray())
+            {
+                var key = (string)entry["Map"];
+                var kept = (bool?)entry["Kept"] ?? false;
+                var text = (MapTitles.TryGetValue(key, out var title) ? title : key) + ":   "
+                    + (!enabled ? "not kept" : kept ? "wiped in " + Span((double?)entry["Left"] ?? 0) + "   (kept " + Span((double?)entry["Age"] ?? 0) + " ago)" : "no kept loot, the next raid generates the map");
+                WipeRow(list, text, key, kept);
+            }
+
+            Plugin.Log("TEST mod settings: the kept loot of " + ((reply["Maps"] as Newtonsoft.Json.Linq.JArray)?.Count(m => (bool?)m["Kept"] ?? false) ?? 0) + " map(s) is shown - ok.");
+        }
+        catch (Exception e)
+        {
+            if (line != null && _list == list)
+            {
+                line.text = "Could not read the kept loot: " + e.Message;
+            }
+        }
+    }
+
+    private static string SectionName(string section) => (section.StartsWith("Z ", StringComparison.Ordinal) ? section.Substring(2) : section).ToUpperInvariant();
+
+    private static void Build()
+    {
+        var stale = GameObject.Find(CanvasName);
+        if (stale != null)
+        {
+            UnityEngine.Object.Destroy(stale);
+        }
+
+        _canvas = new GameObject(CanvasName, typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+        var canvas = _canvas.GetComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder = 70;
+        var scaler = _canvas.GetComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(1920f, 1080f);
+        scaler.matchWidthOrHeight = 1f;
+
+        var veil = MessagesPanel.Node(_canvas.transform, "veil");
+        MessagesPanel.Stretch(veil);
+        veil.gameObject.AddComponent<Image>().color = new Color(0f, 0f, 0f, 1f); // fully black: the menu of the game behind must not be seen (author 2026-11-28)
+
+        var window = MessagesPanel.Node(_canvas.transform, "window");
+        window.anchorMin = window.anchorMax = window.pivot = new Vector2(0.5f, 0.5f);
+        window.sizeDelta = new Vector2(1700f, 980f);
+        window.gameObject.AddComponent<Image>().color = new Color32(14, 14, 13, 255);
+        var edge = MessagesPanel.Node(window, "edge");
+        edge.anchorMin = new Vector2(0f, 1f);
+        edge.anchorMax = new Vector2(1f, 1f);
+        edge.pivot = new Vector2(0.5f, 1f);
+        edge.sizeDelta = new Vector2(0f, 3f);
+        edge.gameObject.AddComponent<Image>().color = MessagesPanel.Gold;
+
+        var column = MessagesPanel.Node(window, "column");
+        MessagesPanel.Stretch(column);
+        MessagesPanel.Vertical(column, 14f, new RectOffset(30, 30, 24, 22));
+
+        var head = MessagesPanel.Node(column, "head");
+        MessagesPanel.Horizontal(head, 16f);
+        var title = MessagesPanel.Text(head, "MOD SETTINGS", 40f, MessagesPanel.Ink, true);
+        title.characterSpacing = 4f;
+        title.enableWordWrapping = false;
+        MessagesPanel.Flexible(title.gameObject, 0f, 0f);
+        MessagesPanel.Button(head, "?", () => ModHelp.Show("MOD SETTINGS"), true, 56f, false);
+        var helpSpace = MessagesPanel.Node(head, "help space");
+        MessagesPanel.Flexible(helpSpace.gameObject, 1f, 0f);
+        // the wishlist updates itself (at a quest, a craft, a build, ...); this is only the fallback (author 2026-11-27)
+        MessagesPanel.Button(head, "UPDATE WISHLIST", () => { _ = WishlistSync.Run(true); }, true, 260f, false);
+        MessagesPanel.Button(head, "BUG REPORT", () => { BugReport.Create(); }, true, 220f, false); // the logs of this run in one zip, to attach to an issue on GitHub (author 2026-11-27)
+        MessagesPanel.Button(head, "CLOSE  [ESC]", Close, true, 190f, false);
+
+        var body = MessagesPanel.Node(column, "body");
+        MessagesPanel.Horizontal(body, 28f).childAlignment = TextAnchor.UpperLeft;
+        MessagesPanel.Flexible(body.gameObject, 1f, 1f);
+
+        var left = MessagesPanel.Node(body, "left");
+        MessagesPanel.Vertical(left, 8f, new RectOffset(0, 0, 0, 0));
+        MessagesPanel.Fixed(left.gameObject, 300f);
+        MessagesPanel.Heading(left, "SECTION");
+        _sections = MessagesPanel.Scroll(left);
+
+        var right = MessagesPanel.Node(body, "right");
+        MessagesPanel.Vertical(right, 8f, new RectOffset(0, 0, 0, 0));
+        MessagesPanel.Flexible(right.gameObject, 1f, 1f);
+        MessagesPanel.Heading(right, "SETTINGS");
+        _list = MessagesPanel.Scroll(right);
+
+        FillSections();
+        FillList();
+    }
+
+    private static void Clear(RectTransform rect)
+    {
+        for (var i = rect.childCount - 1; i >= 0; i--)
+        {
+            var child = rect.GetChild(i).gameObject;
+            child.SetActive(false);
+            UnityEngine.Object.Destroy(child);
+        }
+    }
+
+    private static void FillSections()
+    {
+        Clear(_sections);
+        foreach (var section in Sections())
+        {
+            var name = section;
+            MessagesPanel.Button(_sections, SectionName(section), () =>
+            {
+                _section = name;
+                FillSections();
+                FillList();
+            }, true, 270f, section == _section);
+        }
+    }
+
+    private static void FillList()
+    {
+        Clear(_list);
+        if (_section == PersistSection)
+        {
+            FillPersistence();
+            return;
+        }
+
+        if (_section == EmergencySection)
+        {
+            FillEmergency();
+            return;
+        }
+
+        if (_section == ProfilesSection)
+        {
+            FillProfiles();
+            return;
+        }
+
+        foreach (var entry in _entries.Where(e => SectionOf(e) == _section))
+        {
+            Row(entry);
+        }
+    }
+
+    // one setting: its name, the control, a reset to the default; below it the description
+    private static void Row(ConfigEntryBase entry)
+    {
+        var box = MessagesPanel.Node(_list, "setting " + entry.Definition.Key);
+        MessagesPanel.Vertical(box, 2f, new RectOffset(0, 0, 4, 10));
+        var line = MessagesPanel.Node(box, "line");
+        MessagesPanel.Horizontal(line, 14f);
+        var name = MessagesPanel.Text(line, entry.Definition.Key, 20f, MessagesPanel.Ink, true);
+        name.enableWordWrapping = false;
+        MessagesPanel.Fixed(name.gameObject, 430f);
+
+        try
+        {
+            Control(line, entry);
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Mod settings: " + entry.Definition.Key + ": " + e.Message);
+        }
+
+        var changed = !Equals(entry.BoxedValue, entry.DefaultValue);
+        MessagesPanel.Button(line, "RESET", () =>
+        {
+            entry.BoxedValue = entry.DefaultValue;
+            FillList();
+        }, changed, 110f, false);
+
+        var description = entry.Description?.Description;
+        if (!string.IsNullOrEmpty(description))
+        {
+            var text = MessagesPanel.Text(box, description, 15f, MessagesPanel.Dim, false);
+            text.alignment = TextAlignmentOptions.TopLeft;
+        }
+
+        var rule = MessagesPanel.Node(box, "rule");
+        rule.gameObject.AddComponent<Image>().color = new Color32(231, 229, 212, 18);
+        var element = rule.gameObject.AddComponent<LayoutElement>();
+        element.preferredHeight = element.minHeight = 1f;
+    }
+
+    private static void Control(RectTransform line, ConfigEntryBase entry)
+    {
+        var type = entry.SettingType;
+        if (type == typeof(bool))
+        {
+            var on = (bool)entry.BoxedValue;
+            MessagesPanel.Button(line, on ? "ON" : "OFF", () =>
+            {
+                entry.BoxedValue = !(bool)entry.BoxedValue;
+                FillList();
+            }, true, 150f, on);
+        }
+        else if (type == typeof(int) || type == typeof(float) || type == typeof(double))
+        {
+            Number(line, entry);
+        }
+        else if (type == typeof(KeyCode) || type == typeof(KeyboardShortcut))
+        {
+            var label = type == typeof(KeyCode) ? entry.BoxedValue.ToString() : ((KeyboardShortcut)entry.BoxedValue).ToString();
+            MessagesPanel.Button(line, label, () =>
+            {
+                _capture = entry;
+                FillList();
+            }, true, 300f, false, null, entry == _capture ? (Color?)MessagesPanel.Gold : null);
+            if (_capture == entry)
+            {
+                var hint = MessagesPanel.Text(line, "PRESS A KEY  (DELETE = NONE, ESC = CANCEL)", 16f, MessagesPanel.Gold, true);
+                hint.enableWordWrapping = false;
+            }
+        }
+        else if (type.IsEnum)
+        {
+            Cycle(line, entry, Enum.GetValues(type).Cast<object>().ToArray());
+        }
+        else if (type == typeof(string))
+        {
+            var values = AcceptedList(entry);
+            if (values != null)
+            {
+                Cycle(line, entry, values);
+            }
+            else
+            {
+                TextBox(line, entry);
+            }
+        }
+        else
+        {
+            MessagesPanel.Text(line, entry.GetSerializedValue(), 18f, MessagesPanel.Dim, false);
+        }
+    }
+
+    private static object[] AcceptedList(ConfigEntryBase entry)
+    {
+        var accepted = entry.Description?.AcceptableValues;
+        var property = accepted?.GetType().GetProperty("AcceptableValues");
+        return (property?.GetValue(accepted) as Array)?.Cast<object>().ToArray();
+    }
+
+    private static void Cycle(RectTransform line, ConfigEntryBase entry, object[] values)
+    {
+        var index = Array.IndexOf(values, entry.BoxedValue);
+        MessagesPanel.Button(line, entry.BoxedValue?.ToString() ?? "", () =>
+        {
+            entry.BoxedValue = values[(Math.Max(index, -1) + 1) % values.Length];
+            FillList();
+        }, values.Length > 1, 300f, false);
+    }
+
+    private static void TextBox(RectTransform line, ConfigEntryBase entry)
+    {
+        var holder = MessagesPanel.Node(line, "text box");
+        var back = holder.gameObject.AddComponent<Image>();
+        back.color = new Color32(231, 229, 212, 28);
+        var element = holder.gameObject.AddComponent<LayoutElement>();
+        element.preferredWidth = element.minWidth = 420f;
+        element.preferredHeight = element.minHeight = 42f;
+        element.flexibleWidth = 0f;
+        var viewport = MessagesPanel.Node(holder, "viewport");
+        MessagesPanel.Stretch(viewport);
+        viewport.offsetMin = new Vector2(12f, 4f);
+        viewport.offsetMax = new Vector2(-12f, -4f);
+        viewport.gameObject.AddComponent<RectMask2D>();
+        var text = MessagesPanel.Text(viewport, "", 18f, MessagesPanel.Ink, false);
+        MessagesPanel.Stretch(text.rectTransform);
+        text.enableWordWrapping = false;
+        var input = holder.gameObject.AddComponent<TMP_InputField>();
+        input.textViewport = viewport;
+        input.textComponent = text;
+        input.targetGraphic = back;
+        input.lineType = TMP_InputField.LineType.SingleLine;
+        input.onFocusSelectAll = false;
+        input.text = (string)entry.BoxedValue ?? "";
+        input.onEndEdit.AddListener(value =>
+        {
+            entry.BoxedValue = value ?? "";
+            FillList();
+        });
+    }
+
+    private static bool Range(ConfigEntryBase entry, out double min, out double max)
+    {
+        min = max = 0d;
+        var accepted = entry.Description?.AcceptableValues;
+        if (accepted == null)
+        {
+            return false;
+        }
+
+        var low = accepted.GetType().GetProperty("MinValue")?.GetValue(accepted);
+        var high = accepted.GetType().GetProperty("MaxValue")?.GetValue(accepted);
+        if (low == null || high == null)
+        {
+            return false;
+        }
+
+        min = Convert.ToDouble(low);
+        max = Convert.ToDouble(high);
+        return max > min;
+    }
+
+    private static string Show(object value)
+    {
+        return value is float f ? f.ToString("0.###") : value is double d ? d.ToString("0.###") : value.ToString();
+    }
+
+    private static void SetNumber(ConfigEntryBase entry, double value)
+    {
+        if (entry.SettingType == typeof(int))
+        {
+            entry.BoxedValue = (int)Math.Round(value);
+        }
+        else if (entry.SettingType == typeof(float))
+        {
+            entry.BoxedValue = (float)Math.Round(value, 3);
+        }
+        else
+        {
+            entry.BoxedValue = Math.Round(value, 3);
+        }
+    }
+
+    private static void Number(RectTransform line, ConfigEntryBase entry)
+    {
+        var whole = entry.SettingType == typeof(int);
+        var current = Convert.ToDouble(entry.BoxedValue);
+        if (Range(entry, out var min, out var max))
+        {
+            // a decimal setting with a wide range moves in whole steps (author 2026-11-27); a narrow one (a factor 0 to 5) keeps its fine steps
+            whole = whole || max - min > 10d;
+            var shown = MessagesPanel.Text(line, Show(entry.BoxedValue), 20f, MessagesPanel.Gold, true);
+            shown.enableWordWrapping = false;
+            shown.alignment = TextAlignmentOptions.MidlineRight;
+            MessagesPanel.Fixed(shown.gameObject, 110f);
+            Slider(line, min, max, whole, current, value =>
+            {
+                SetNumber(entry, value);
+                shown.text = Show(entry.BoxedValue);
+            });
+            return;
+        }
+
+        // no range given: steps by the size of the number (a price of 100000 moves by 10000 and 1000)
+        var magnitude = current == 0d ? 10d : Math.Pow(10d, Math.Floor(Math.Log10(Math.Abs(current))));
+        var big = Math.Max(magnitude, whole ? 10d : 1d);
+        var small = Math.Max(big / 10d, whole ? 1d : 0.1d);
+        Action<double> step = delta =>
+        {
+            SetNumber(entry, current + delta);
+            FillList();
+        };
+        MessagesPanel.Button(line, "-" + Show(big), () => step(-big), true, 90f, false);
+        MessagesPanel.Button(line, "-" + Show(small), () => step(-small), true, 80f, false);
+        var value2 = MessagesPanel.Text(line, Show(entry.BoxedValue), 20f, MessagesPanel.Gold, true);
+        value2.enableWordWrapping = false;
+        value2.alignment = TextAlignmentOptions.Center;
+        MessagesPanel.Fixed(value2.gameObject, 120f);
+        MessagesPanel.Button(line, "+" + Show(small), () => step(small), true, 80f, false);
+        MessagesPanel.Button(line, "+" + Show(big), () => step(big), true, 90f, false);
+    }
+
+    private static void Slider(RectTransform line, double min, double max, bool whole, double value, Action<double> changed)
+    {
+        var holder = MessagesPanel.Node(line, "slider");
+        var element = holder.gameObject.AddComponent<LayoutElement>();
+        element.preferredWidth = element.minWidth = 420f;
+        element.preferredHeight = element.minHeight = 34f;
+        element.flexibleWidth = 0f;
+        holder.gameObject.AddComponent<Image>().color = new Color(0f, 0f, 0f, 0.01f); // the whole height takes the click
+        var track = MessagesPanel.Node(holder, "track");
+        track.anchorMin = new Vector2(0f, 0.5f);
+        track.anchorMax = new Vector2(1f, 0.5f);
+        track.offsetMin = new Vector2(0f, -4f);
+        track.offsetMax = new Vector2(0f, 4f);
+        var trackImage = track.gameObject.AddComponent<Image>();
+        trackImage.color = new Color32(231, 229, 212, 40);
+        var fillArea = MessagesPanel.Node(holder, "fill area");
+        fillArea.anchorMin = new Vector2(0f, 0.5f);
+        fillArea.anchorMax = new Vector2(1f, 0.5f);
+        fillArea.offsetMin = new Vector2(0f, -4f);
+        fillArea.offsetMax = new Vector2(0f, 4f);
+        var fill = MessagesPanel.Node(fillArea, "fill");
+        fill.anchorMin = Vector2.zero;
+        fill.anchorMax = Vector2.one;
+        fill.offsetMin = fill.offsetMax = Vector2.zero;
+        var fillImage = fill.gameObject.AddComponent<Image>();
+        fillImage.color = new Color32(197, 160, 72, 200);
+        fillImage.raycastTarget = false;
+        var handleArea = MessagesPanel.Node(holder, "handle area");
+        MessagesPanel.Stretch(handleArea);
+        handleArea.offsetMin = new Vector2(10f, 0f);
+        handleArea.offsetMax = new Vector2(-10f, 0f);
+        var handle = MessagesPanel.Node(handleArea, "handle");
+        handle.anchorMin = new Vector2(0f, 0f);
+        handle.anchorMax = new Vector2(0f, 1f);
+        handle.sizeDelta = new Vector2(20f, 0f);
+        var handleImage = handle.gameObject.AddComponent<Image>();
+        handleImage.color = MessagesPanel.Ink;
+        var slider = holder.gameObject.AddComponent<UnityEngine.UI.Slider>();
+        slider.fillRect = fill;
+        slider.handleRect = handle;
+        slider.targetGraphic = handleImage;
+        slider.direction = UnityEngine.UI.Slider.Direction.LeftToRight;
+        slider.minValue = (float)min;
+        slider.maxValue = (float)max;
+        slider.wholeNumbers = whole;
+        slider.SetValueWithoutNotify((float)Math.Min(max, Math.Max(min, value)));
+        slider.onValueChanged.AddListener(v => changed(v));
+    }
+
+    // a key for a setting: the next key pressed (a shortcut: the keys held with it)
+    private static readonly KeyCode[] Modifiers = { KeyCode.LeftControl, KeyCode.RightControl, KeyCode.LeftShift, KeyCode.RightShift, KeyCode.LeftAlt, KeyCode.RightAlt };
+
+    private static void Capture()
+    {
+        var entry = _capture;
+        if (Input.GetKeyDown(KeyCode.Escape))
+        {
+            _capture = null;
+            MessagesPanel.EscapeFrame = Time.frameCount;
+            FillList();
+            return;
+        }
+
+        foreach (KeyCode key in Enum.GetValues(typeof(KeyCode)))
+        {
+            if (key >= KeyCode.Mouse0 && key <= KeyCode.Mouse6 || key == KeyCode.None || !Input.GetKeyDown(key))
+            {
+                continue;
+            }
+
+            if (entry.SettingType == typeof(KeyCode))
+            {
+                entry.BoxedValue = key == KeyCode.Delete ? KeyCode.None : key;
+            }
+            else
+            {
+                if (Modifiers.Contains(key))
+                {
+                    continue; // wait for the key itself
+                }
+
+                entry.BoxedValue = key == KeyCode.Delete ? KeyboardShortcut.Empty : new KeyboardShortcut(key, Modifiers.Where(Input.GetKey).ToArray());
+            }
+
+            _capture = null;
+            FillList();
+            return;
+        }
+    }
+}

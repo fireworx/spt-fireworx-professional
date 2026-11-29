@@ -1,0 +1,17 @@
+{
+  "extracts": [
+    {
+      // this must be unique across all extracts and transits.
+      "identifier": "PRO_EXT_SKIER",
+      "displayName": "Skier's Depot",
+      // how long it takes to extract
+      "exfiltrationTime": 20,
+      // where in the raid the extract is located
+      "x": 65.594,
+      "y": 1.162,
+      "z": -174.755,
+      "rotationY": 356.056
+    }
+  ],
+  "transits": []
+}

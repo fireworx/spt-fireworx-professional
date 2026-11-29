@@ -1,0 +1,10 @@
+bin/
+obj/
+*.user
+.vs/
+*.dll
+*.pdb
+notes/
+screenshots/
+WORKFLOW.md
+spmod/

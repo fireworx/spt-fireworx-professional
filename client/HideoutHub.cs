@@ -1,0 +1,1109 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Comfort.Common;
+using EFT;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using SPT.Common.Http;
+using TMPro;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+
+namespace Professional;
+
+/// <summary>
+/// The hideout as a submenu (author 2026-11-27, TODO 20): one overview of the stations as tiles (6 x 5; shows whether a station is on, crafting, ready or can be upgraded), and a small menu for each station
+/// (upgrade with hideout in progress, wishlist, fill and fuel, craft, rest, gym, ...). Stations whose conditions are not met yet are not shown. The two weapon racks are one tile, the gear rack is one tile.
+/// The windows behind the buttons are the existing ones, filtered to the station (<see cref="Only"/>).
+/// </summary>
+internal static class HideoutHub
+{
+    private const string CanvasName = "FireWorxHideoutHub";
+    private static GameObject _canvas;
+    private static RectTransform _body;
+    private static TextMeshProUGUI _title;
+    private static Tile _station;
+    private static Tile _returnTo;
+    private static bool _returnHub;
+    private static bool _sawOpen;
+    private static float _returnAfter;
+    private static Dictionary<int, AreaState> _states = new Dictionary<int, AreaState>();
+    private static bool _powered;
+
+    /// <summary>The windows behind the buttons show only these stations (null = all); set before one is opened.</summary>
+    internal static HashSet<int> Only;
+
+    internal static bool Visible => _canvas != null;
+
+    private sealed class Tile
+    {
+        public string Title;
+        public int[] Areas;
+    }
+
+    private sealed class AreaState
+    {
+        public int Level;
+        public bool Maxed, Wish, ItemsMet, OthersMet, NeedsPower, Active, Known;
+        public int Running, Ready, RunningLeft = -1;
+        /// <summary>When the times of Crafts were read (Time.realtimeSinceStartup): the countdown runs from there.</summary>
+        public float Fetched;
+        public List<string> Effects = new List<string>();
+        public List<(string Tpl, int Count, int Stash)> Costs = new List<(string, int, int)>();
+        public List<(string Text, bool Met)> OtherTexts = new List<(string, bool)>();
+        public List<(string Product, int Count, int Left)> Crafts = new List<(string, int, int)>();
+    }
+
+    private static readonly Tile[] Tiles =
+    {
+        new Tile { Areas = new[] { 0 } }, new Tile { Areas = new[] { 1 } }, new Tile { Areas = new[] { 2 } }, new Tile { Areas = new[] { 3 } }, new Tile { Areas = new[] { 4 } }, new Tile { Areas = new[] { 5 } },
+        new Tile { Areas = new[] { 6 } }, new Tile { Areas = new[] { 7 } }, new Tile { Areas = new[] { 8 } }, new Tile { Areas = new[] { 9 } }, new Tile { Areas = new[] { 10 } }, new Tile { Areas = new[] { 11 } },
+        new Tile { Areas = new[] { 12 } }, new Tile { Areas = new[] { 13 } }, new Tile { Areas = new[] { 14 } }, new Tile { Areas = new[] { 15 } }, new Tile { Areas = new[] { 16 } }, new Tile { Areas = new[] { 17 } },
+        new Tile { Areas = new[] { 18 } }, new Tile { Areas = new[] { 19 } }, new Tile { Areas = new[] { 20 } }, new Tile { Areas = new[] { 22 } }, new Tile { Areas = new[] { 23 } },
+        new Tile { Title = "Weapon rack", Areas = new[] { 24 } }, new Tile { Title = "Weapon rack 2", Areas = new[] { 25 } }, new Tile { Title = "Gear rack", Areas = new[] { 26 } }, new Tile { Areas = new[] { 27 } },
+    };
+
+    private static string NameOf(Tile tile) => tile.Title ?? HideoutBuild.AreaName(tile.Areas[0]);
+
+    private static AreaState State(int area) => _states.TryGetValue(area, out var s) ? s : new AreaState();
+
+    internal static async void Open()
+    {
+        if (_canvas != null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (!await Refresh())
+            {
+                return;
+            }
+
+            Build();
+            ShowHub();
+            MenuStack.Push("hideout menu", RefreshView);
+            MessagesPanel.LockInput(true);
+            Plugin.Log("TEST hideout hub: " + Visible_Tiles().Count + " of " + Tiles.Length + " station tile(s) shown - ok.");
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Hideout hub: " + e);
+            NotificationGate.Warn("The hideout menu could not be opened, see log.");
+            Close();
+        }
+    }
+
+    internal static void Close()
+    {
+        if (_canvas == null)
+        {
+            return;
+        }
+
+        MessagesPanel.EndEmbed();
+        MenuStack.Pop("hideout menu");
+        UnityEngine.Object.Destroy(_canvas);
+        _canvas = null;
+        MessagesPanel.LockInput(false);
+    }
+
+    internal static void Tick()
+    {
+        if (_canvas != null)
+        {
+            if (Input.GetKeyDown(KeyCode.Escape))
+            {
+                MessagesPanel.EscapeFrame = Time.frameCount;
+                if (_station != null)
+                {
+                    _station = null;
+                    ShowHub();
+                }
+                else
+                {
+                    Close();
+                }
+            }
+
+            return;
+        }
+
+        // a window opened from a station menu was closed: back to that menu
+        if (_returnTo != null || _returnHub)
+        {
+            if (MessagesPanel.IsOpen)
+            {
+                _sawOpen = true; // the window is up (it loads first); back only after it was shown and closed
+                return;
+            }
+
+            if (!(_sawOpen || Time.unscaledTime > _returnAfter + 6f))
+            {
+                return; // still loading (or it never opened: after 6 s the menu is back anyway)
+            }
+
+            var back = _returnTo;
+            _returnTo = null;
+            _returnHub = false;
+            Reopen(back);
+        }
+    }
+
+    private static async void Reopen(Tile station)
+    {
+        try
+        {
+            if (!await Refresh())
+            {
+                return;
+            }
+
+            Build();
+            if (station != null)
+            {
+                ShowStation(station);
+            }
+            else
+            {
+                ShowHub();
+            }
+
+            MenuStack.Push("hideout menu", RefreshView);
+            MessagesPanel.LockInput(true);
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Hideout hub: back: " + e.Message);
+        }
+    }
+
+    // ---- data
+
+    private static async Task<bool> Refresh()
+    {
+        var player = GamePlayerOwner.MyPlayer;
+        if (player == null)
+        {
+            return false;
+        }
+
+        var states = new Dictionary<int, AreaState>();
+        var list = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/hideout/list", "{}"));
+        if (!((bool?)list["Ok"] ?? false))
+        {
+            Plugin.LogError("Hideout hub: the list failed: " + list["Error"]);
+            NotificationGate.Warn("Could not read the hideout.");
+            return false;
+        }
+
+        var carried = HideoutBuild.Carried(player);
+        foreach (var entry in list["Areas"] as JArray ?? new JArray())
+        {
+            var area = (int)entry["Area"];
+            var state = new AreaState { Known = true, Level = (int)entry["Level"], Maxed = (bool?)entry["Maxed"] ?? false, Wish = (bool?)entry["Wish"] ?? false };
+            state.ItemsMet = true;
+            foreach (var cost in entry["Items"] as JArray ?? new JArray())
+            {
+                state.Costs.Add(((string)cost["Tpl"], (int)cost["Count"], (int?)cost["Stash"] ?? 0));
+                carried.TryGetValue((string)cost["Tpl"], out var have);
+                state.ItemsMet &= have + ((int?)cost["Stash"] ?? 0) >= (int)cost["Count"];
+            }
+
+            state.OthersMet = (entry["Others"] as JArray ?? new JArray()).All(o => (bool?)o["Met"] ?? false);
+            foreach (var other in entry["Others"] as JArray ?? new JArray())
+            {
+                var kind = (string)other["Kind"];
+                var id = (string)other["Id"];
+                var wanted = (int)other["Level"];
+                var text = kind == "Area" ? HideoutBuild.AreaName(int.Parse(id)) + " level " + wanted
+                    : kind == "Skill" ? HideoutBuild.Localized(id, id) + " skill level " + wanted
+                    : HideoutBuild.Localized(id + " Nickname", id) + " loyalty level " + wanted;
+                state.OtherTexts.Add((text, (bool?)other["Met"] ?? false));
+            }
+
+            foreach (var effect in entry["Effects"] as JArray ?? new JArray())
+            {
+                state.Effects.Add(StationsWindow.Bonus((string)effect["Type"], (string)effect["Skill"], (double)effect["Value"]));
+            }
+
+            states[area] = state;
+        }
+
+        try
+        {
+            var overview = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/station/overview", "{}"));
+            foreach (var entry in overview["Areas"] as JArray ?? new JArray())
+            {
+                if (states.TryGetValue((int)entry["Area"], out var state))
+                {
+                    state.NeedsPower = ((bool?)entry["NeedsPower"] ?? false) && (int)entry["Area"] != 24; // the weapon rack is marked as needing fuel in the table, but it has nothing to switch
+                    state.Active = (bool?)entry["Active"] ?? true;
+                }
+            }
+
+            var ready = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/hideout/ready", "{}"));
+            foreach (var craft in ready["Crafts"] as JArray ?? new JArray())
+            {
+                if (!states.TryGetValue((int)craft["Area"], out var state))
+                {
+                    continue;
+                }
+
+                var left = (int)craft["Left"];
+                state.Fetched = Time.realtimeSinceStartup;
+                state.Crafts.Add(((string)craft["Product"], (int?)craft["Count"] ?? 1, left));
+                if (left > 0)
+                {
+                    state.Running++;
+                    state.RunningLeft = state.RunningLeft < 0 ? left : Math.Min(state.RunningLeft, left);
+                }
+                else
+                {
+                    state.Ready++;
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Hideout hub: status: " + e.Message);
+        }
+
+        try
+        {
+            var generator = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/station/info", "{\"Area\":4}"));
+            _powered = ((bool?)generator["Active"] ?? false) && ((double?)generator["Seconds"] ?? 0d) > 0d;
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Hideout hub: generator: " + e.Message);
+        }
+
+        _states = states;
+        return true;
+    }
+
+    private static List<Tile> Visible_Tiles() => Tiles.Where(t => t.Areas.Any(a => State(a).Known && (State(a).Level > 0 || State(a).OthersMet))).ToList();
+
+    // ---- window
+
+    private static void Build()
+    {
+        var stale = GameObject.Find(CanvasName);
+        if (stale != null)
+        {
+            UnityEngine.Object.Destroy(stale);
+        }
+
+        _canvas = new GameObject(CanvasName, typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+        var canvas = _canvas.GetComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder = 61;
+        var scaler = _canvas.GetComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(1920f, 1080f);
+        scaler.matchWidthOrHeight = 1f;
+
+        var veil = MessagesPanel.Node(_canvas.transform, "veil");
+        MessagesPanel.Stretch(veil);
+        veil.gameObject.AddComponent<Image>().color = new Color(0f, 0f, 0f, 0.6f);
+
+        var window = MessagesPanel.Node(_canvas.transform, "window");
+        window.anchorMin = window.anchorMax = window.pivot = new Vector2(0.5f, 0.5f);
+        window.sizeDelta = new Vector2(1800f, 930f);
+        window.gameObject.AddComponent<Image>().color = new Color32(14, 14, 13, 255);
+        var edge = MessagesPanel.Node(window, "edge");
+        edge.anchorMin = new Vector2(0f, 1f);
+        edge.anchorMax = new Vector2(1f, 1f);
+        edge.pivot = new Vector2(0.5f, 1f);
+        edge.sizeDelta = new Vector2(0f, 3f);
+        edge.gameObject.AddComponent<Image>().color = MessagesPanel.Gold;
+
+        var column = MessagesPanel.Node(window, "column");
+        MessagesPanel.Stretch(column);
+        MessagesPanel.Vertical(column, 14f, new RectOffset(30, 30, 24, 22));
+
+        var head = MessagesPanel.Node(column, "head");
+        MessagesPanel.Horizontal(head, 16f);
+        _title = MessagesPanel.Text(head, "HIDEOUT", 40f, MessagesPanel.Ink, true);
+        _title.characterSpacing = 4f;
+        _title.enableWordWrapping = false;
+        MessagesPanel.Flexible(_title.gameObject, 1f, 0f);
+        MessagesPanel.Button(head, "BACK  [ESC]", () =>
+        {
+            if (_station != null)
+            {
+                _station = null;
+                ShowHub();
+            }
+            else
+            {
+                Close();
+            }
+        }, true, 190f, false);
+
+        _body = MessagesPanel.Node(column, "body");
+        MessagesPanel.Flexible(_body.gameObject, 1f, 1f);
+        _station = null;
+    }
+
+    private static void ClearBody()
+    {
+        for (var i = _body.childCount - 1; i >= 0; i--)
+        {
+            var child = _body.GetChild(i).gameObject;
+            child.SetActive(false);
+            UnityEngine.Object.Destroy(child);
+        }
+
+        foreach (var old in _body.GetComponents<LayoutGroup>())
+        {
+            UnityEngine.Object.Destroy(old);
+        }
+    }
+
+    private static void ShowHub()
+    {
+        MessagesPanel.EndEmbed();
+        _station = null;
+        ClearBody();
+        _title.text = "HIDEOUT";
+        var grid = _body.gameObject.AddComponent<GridLayoutGroup>();
+        grid.cellSize = new Vector2(270f, 138f);
+        grid.spacing = new Vector2(12f, 12f);
+        grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+        grid.constraintCount = 6;
+        grid.childAlignment = TextAnchor.UpperLeft;
+        foreach (var tile in Visible_Tiles())
+        {
+            AddTile(tile);
+        }
+    }
+
+    private static readonly Color Green = new Color32(120, 205, 120, 255);
+    private static readonly Color Red = new Color32(215, 85, 75, 255);
+
+    private static void AddTile(Tile tile)
+    {
+        var states = tile.Areas.Select(State).ToList();
+        var built = states.Any(s => s.Level > 0);
+        var upgrade = states.Any(s => !s.Maxed && s.ItemsMet && s.OthersMet);
+        var running = states.Sum(s => s.Running);
+        var ready = states.Sum(s => s.Ready);
+        var node = MessagesPanel.Node(_body, "tile " + NameOf(tile));
+        var back = node.gameObject.AddComponent<Image>();
+        var rest = upgrade ? new Color32(120, 205, 120, 40) : ready > 0 ? new Color32(197, 160, 72, 50) : new Color32(231, 229, 212, 22);
+        back.color = rest;
+        // the picture of the station behind the text (the game's own sprite; two stations of a tile show the first)
+        var picture = StationPictures.Get(tile.Areas[0]);
+        if (picture != null)
+        {
+            var back2 = MessagesPanel.Node(node, "picture");
+            back2.anchorMin = Vector2.zero;
+            back2.anchorMax = Vector2.one;
+            back2.offsetMin = new Vector2(6f, 6f);
+            back2.offsetMax = new Vector2(-6f, -6f);
+            back2.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
+            var art = back2.gameObject.AddComponent<Image>();
+            art.sprite = picture;
+            art.preserveAspect = true;
+            art.color = new Color(1f, 1f, 1f, built ? 0.28f : 0.12f);
+            art.raycastTarget = false;
+        }
+
+        MessagesPanel.Vertical(node, 2f, new RectOffset(14, 10, 10, 8));
+        var name = MessagesPanel.Text(node, NameOf(tile), 22f, MessagesPanel.Ink, true);
+        name.enableWordWrapping = false;
+        name.overflowMode = TextOverflowModes.Ellipsis;
+        var levels = tile.Areas.Length > 1
+            ? string.Join(" / ", states.Select(s => s.Level.ToString()))
+            : states[0].Maxed ? "MAX" : states[0].Level.ToString();
+        MessagesPanel.Text(node, built ? "LV " + levels : "NOT BUILT", 18f, built ? MessagesPanel.Dim : MessagesPanel.Gold, false).enableWordWrapping = false;
+        var lines = new List<(string Text, Color Ink)>();
+        foreach (var s in states.Where(s => s.Level > 0 && s.NeedsPower))
+        {
+            lines.Add((PowerWord(s).ToUpperInvariant(), s.Active && _powered ? Green : Red));
+        }
+
+        var tileLeft = -1;
+        var tileFetched = 0f;
+        if (running > 0)
+        {
+            var left = states.Where(s => s.RunningLeft >= 0).Select(s => s.RunningLeft).DefaultIfEmpty(0).Min();
+            tileLeft = left;
+            tileFetched = states.Where(s => s.RunningLeft >= 0).Select(s => s.Fetched).DefaultIfEmpty(0f).Max();
+            lines.Add(("CRAFTING  " + (left >= 3600 ? left / 3600 + "h " + left % 3600 / 60 + "m" : left / 60 + "m " + left % 60 + "s"), MessagesPanel.Gold));
+        }
+
+        if (ready > 0)
+        {
+            lines.Add(("READY  " + ready, Green));
+        }
+
+        if (upgrade)
+        {
+            lines.Add((built ? "UPGRADE POSSIBLE" : "CAN BE BUILT", Green));
+        }
+
+        foreach (var (text, ink) in lines.Take(3))
+        {
+            var line = MessagesPanel.Text(node, text, 17f, ink, true);
+            line.enableWordWrapping = false;
+            if (tileLeft >= 0 && text.StartsWith("CRAFTING", StringComparison.Ordinal))
+            {
+                // the time on the tile runs (author 2026-11-28); when it is up the hub reads its state again
+                var tileRest = tileLeft;
+                var since = tileFetched;
+                LiveText.On(line, () => { var l = LiveText.Left(tileRest, since); return "CRAFTING  " + (l >= 3600 ? l / 3600 + "h " + l % 3600 / 60 + "m" : l / 60 + "m " + l % 60 + "s"); }, () => LiveText.Left(tileRest, since), RefreshView);
+            }
+        }
+
+        // a gold star in the top right corner: the upgrade of this station is on the wishlist (author 2026-11-27)
+        if (states.Any(s => !s.Maxed && s.Wish))
+        {
+            var star = MessagesPanel.Node(node, "wish star");
+            star.anchorMin = star.anchorMax = star.pivot = new Vector2(1f, 1f);
+            star.sizeDelta = new Vector2(26f, 26f);
+            star.anchoredPosition = new Vector2(-8f, -8f);
+            star.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
+            var image = star.gameObject.AddComponent<Image>();
+            image.sprite = StarSprite();
+            image.color = MessagesPanel.Gold;
+            image.raycastTarget = false;
+        }
+
+        var hit = node.gameObject.AddComponent<HubTile>();
+        hit.Background = back;
+        hit.Rest = rest;
+        hit.Clicked = () => ShowStation(tile);
+    }
+
+    // the menu of a station (author 2026-11-27): the entries in a column on the left, the view of the entry under the pointer on the right (what it needs, gives, makes)
+    private sealed class Entry
+    {
+        public string Label;
+        public Action Run;
+        /// <summary>A window of its own (MessagesPanel) that is shown in the right column instead of opening on its own; Only filters it to stations.</summary>
+        public Action Open;
+        public HashSet<int> Only;
+        public Action<RectTransform> Preview;
+        public bool Highlight;
+        public Color? Tint;
+    }
+
+    private static RectTransform _preview;
+    private static readonly Color Dimmed = new Color32(231, 229, 212, 150);
+
+    private static Sprite _star;
+
+    /// <summary>A five pointed star drawn into a small texture (the game font may not have the character).</summary>
+    private static Sprite StarSprite()
+    {
+        if (_star != null)
+        {
+            return _star;
+        }
+
+        const int size = 48;
+        var texture = new Texture2D(size, size, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, name = "pro star" };
+        var points = new Vector2[10];
+        for (var i = 0; i < 10; i++)
+        {
+            var angle = Mathf.PI / 2f + i * Mathf.PI / 5f;
+            var radius = i % 2 == 0 ? size * 0.48f : size * 0.20f;
+            points[i] = new Vector2(size / 2f + Mathf.Cos(angle) * radius, size / 2f + Mathf.Sin(angle) * radius);
+        }
+
+        for (var y = 0; y < size; y++)
+        {
+            for (var x = 0; x < size; x++)
+            {
+                var inside = false;
+                for (int i = 0, j = 9; i < 10; j = i++)
+                {
+                    if ((points[i].y > y) != (points[j].y > y) && x < (points[j].x - points[i].x) * (y - points[i].y) / (points[j].y - points[i].y) + points[i].x)
+                    {
+                        inside = !inside;
+                    }
+                }
+
+                texture.SetPixel(x, y, inside ? Color.white : new Color(1f, 1f, 1f, 0f));
+            }
+        }
+
+        texture.Apply();
+        _star = Sprite.Create(texture, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f));
+        return _star;
+    }
+
+    private static void ShowStation(Tile tile)
+    {
+        MessagesPanel.EndEmbed();
+        _station = tile;
+        ClearBody();
+        _title.text = NameOf(tile).ToUpperInvariant();
+        var row = MessagesPanel.Node(_body, "station");
+        MessagesPanel.Stretch(row);
+        MessagesPanel.Horizontal(row, 36f).childAlignment = TextAnchor.UpperLeft;
+
+        var left = MessagesPanel.Node(row, "entries");
+        MessagesPanel.Vertical(left, 10f, new RectOffset(0, 0, 8, 0));
+        MessagesPanel.Fixed(left.gameObject, 560f);
+        var right = MessagesPanel.Node(row, "view");
+        MessagesPanel.Vertical(right, 8f, new RectOffset(0, 0, 8, 0));
+        MessagesPanel.Flexible(right.gameObject, 1f, 1f);
+        _preview = right;
+
+        _leftNode = left;
+        _buttons = new List<(Entry Entry, GameObject Holder)>();
+        _selectedLabel = null;
+        BuildLeft(tile);
+        var entries = EntriesOf(tile);
+        // the main function of the station is shown at once on the right (author 2026-11-28: no click on its entry)
+        var main = entries.FirstOrDefault(e => e.Open != null);
+        if (main != null)
+        {
+            Choose(main, _buttons);
+            BuildLeft(tile); // the selected entry is marked now
+        }
+        else if (entries.Count > 0)
+        {
+            Show(entries[0]);
+        }
+    }
+
+    private static RectTransform _leftNode;
+    private static List<(Entry Entry, GameObject Holder)> _buttons = new List<(Entry, GameObject)>();
+    private static string _selectedLabel;
+
+    /// <summary>The left column of a station menu: its state and the entries. Built again when the data changed (the right column stays).</summary>
+    private static void BuildLeft(Tile tile)
+    {
+        var left = _leftNode;
+        for (var i = left.childCount - 1; i >= 0; i--)
+        {
+            var child = left.GetChild(i).gameObject;
+            child.SetActive(false);
+            UnityEngine.Object.Destroy(child);
+        }
+
+        _buttons = new List<(Entry Entry, GameObject Holder)>();
+        var entries = EntriesOf(tile);
+        foreach (var area in tile.Areas)
+        {
+            var s = State(area);
+            var info = s.Level <= 0 ? "not built" : s.Maxed ? "level " + s.Level + " (highest)" : "level " + s.Level;
+            if (s.Level > 0 && s.NeedsPower)
+            {
+                info += ", " + PowerWord(s);
+            }
+
+            var line = MessagesPanel.Text(left, (tile.Areas.Length > 1 ? HideoutBuild.AreaName(area) : NameOf(tile)) + ":  " + info, 22f, s.Level > 0 ? MessagesPanel.Ink : MessagesPanel.Gold, true);
+            line.enableWordWrapping = false;
+        }
+
+        // a station with only one function does not need its button: that function is shown on the right anyway
+        var single = entries.Count(x => x.Open != null) == 1 ? entries.First(x => x.Open != null) : null;
+        foreach (var entry in entries)
+        {
+            var e = entry;
+            if (ReferenceEquals(e, single))
+            {
+                continue;
+            }
+
+            MessagesPanel.Button(left, e.Label, () => Choose(e, _buttons), true, 560f, e.Highlight, e.Tint);
+            var holder = left.GetChild(left.childCount - 1).gameObject;
+            _buttons.Add((e, holder));
+            if (_selectedLabel != null && e.Label == _selectedLabel && e.Open != null)
+            {
+                var back = new Color32(197, 160, 72, 70);
+                holder.GetComponent<UnityEngine.UI.Image>().color = back;
+                var component = holder.GetComponent<MessagesButton>();
+                if (component != null)
+                {
+                    component.RestBack = back;
+                }
+            }
+        }
+
+        AddBuildBlock(left, tile);
+    }
+
+    /// <summary>The build side under the entries (author 2026-11-28): what the next level costs, what it needs and gives, always in view, with the button (no filter, it makes no sense there).</summary>
+    private static void AddBuildBlock(RectTransform left, Tile tile)
+    {
+        var player = GamePlayerOwner.MyPlayer;
+        var carried = player == null ? new Dictionary<string, int>() : HideoutBuild.Carried(player);
+        foreach (var area in tile.Areas)
+        {
+            var s = State(area);
+            if (!s.Known || s.Maxed)
+            {
+                continue;
+            }
+
+            var next = s.Level + 1;
+            var spacer = MessagesPanel.Text(left, "", 8f, MessagesPanel.Dim, false);
+            var title = MessagesPanel.Text(left, (s.Level == 0 ? "BUILD" : "UPGRADE TO LEVEL " + next) + (tile.Areas.Length > 1 ? "  " + HideoutBuild.AreaName(area) : ""), 22f, MessagesPanel.Gold, true);
+            title.enableWordWrapping = false;
+            foreach (var (tpl, count, stash) in s.Costs)
+            {
+                carried.TryGetValue(tpl, out var inHands);
+                var have = inHands + stash;
+                // the picture of the material and its numbers in one row
+                var row = MessagesPanel.Node(left, "material");
+                MessagesPanel.Horizontal(row, 12f).childAlignment = TextAnchor.MiddleLeft;
+                row.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight = 40f;
+                EFT.InventoryLogic.Item picture = null;
+                try
+                {
+                    picture = Comfort.Common.Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), tpl, null);
+                }
+                catch (Exception)
+                {
+                    // no picture
+                }
+
+                MessagesPanel.Icon(row, picture, 36f);
+                var line = MessagesPanel.Text(row, HideoutBuild.Localized(tpl + " ShortName", tpl) + "   " + have + " / " + count, 18f, have >= count ? Green : Red, false);
+                line.enableWordWrapping = false;
+            }
+
+            foreach (var (text, met) in s.OtherTexts)
+            {
+                var line = MessagesPanel.Text(left, "  " + text + (met ? "" : "  (missing)"), 18f, met ? Green : Red, false);
+                line.enableWordWrapping = false;
+            }
+
+            foreach (var effect in s.Effects.Take(5))
+            {
+                var line = MessagesPanel.Text(left, "  gives: " + effect, 17f, MessagesPanel.Dim, false);
+                line.enableWordWrapping = false;
+            }
+
+            var costs = s.Costs;
+            var number = area;
+            var anyCarried = s.Costs.Any(x => !HideoutBuild.IsMoney(x.Tpl) && ((carried.TryGetValue(x.Tpl, out var h) ? h : 0) + x.Stash) > 0);
+            MessagesPanel.Button(left, "TRANSFER ITEMS", () => RunTransfer(number, tile, costs), anyCarried, 560f, false);
+            MessagesPanel.Button(left, s.Level == 0 ? "BUILD" : "UPGRADE", () => RunBuild(number, tile, costs), s.ItemsMet && s.OthersMet, 560f, s.ItemsMet && s.OthersMet);
+        }
+    }
+
+    private static async void RunTransfer(int area, Tile tile, List<(string Tpl, int Count, int Stash)> costs)
+    {
+        try
+        {
+            if (await HideoutBuild.TransferFromHub(area, tile.Areas.Length > 1 ? HideoutBuild.AreaName(area) : NameOf(tile), costs))
+            {
+                await Refresh();
+                if (_canvas != null && _station != null)
+                {
+                    BuildLeft(tile);
+                }
+
+                MenuStack.Changed();
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Hideout hub: transfer: " + e.Message);
+        }
+    }
+
+    private static async void RunBuild(int area, Tile tile, List<(string Tpl, int Count, int Stash)> costs)
+    {
+        try
+        {
+            if (await HideoutBuild.BuildFromHub(area, tile.Areas.Length > 1 ? HideoutBuild.AreaName(area) : NameOf(tile), costs))
+            {
+                await Refresh();
+                if (_canvas != null && _station != null)
+                {
+                    BuildLeft(tile);
+                }
+
+                MenuStack.Changed();
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Hideout hub: build: " + e.Message);
+        }
+    }
+
+    /// <summary>The menu stack: something changed on the server, the overview or the station menu is read again and built up to date.</summary>
+    private static async void RefreshView()
+    {
+        try
+        {
+            if (_canvas == null || !await Refresh() || _canvas == null)
+            {
+                return;
+            }
+
+            if (_station != null && _leftNode != null)
+            {
+                BuildLeft(_station);
+            }
+            else if (_station == null)
+            {
+                ShowHub();
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Hideout hub: refresh: " + e);
+        }
+    }
+
+    /// <summary>A click on an entry (author 2026-11-27: not the pointer): a window is shown in the right column, an action is done.</summary>
+    private static void Choose(Entry entry, List<(Entry Entry, GameObject Holder)> buttons)
+    {
+        if (entry.Open == null)
+        {
+            entry.Run?.Invoke();
+            return;
+        }
+
+        foreach (var (other, holder) in buttons.Where(b => b.Entry.Open != null))
+        {
+            var back = other == entry ? new Color32(197, 160, 72, 70) : new Color32(231, 229, 212, 28);
+            var image = holder.GetComponent<Image>();
+            var component = holder.GetComponent<MessagesButton>();
+            if (image != null)
+            {
+                image.color = back;
+            }
+
+            if (component != null)
+            {
+                component.RestBack = back;
+            }
+        }
+
+        _selectedLabel = entry.Label;
+        MessagesPanel.Close();
+        EmptyPreview();
+        MessagesPanel.Host = _preview;
+        Only = entry.Only;
+        entry.Open();
+    }
+
+    private static void EmptyPreview()
+    {
+        for (var i = _preview.childCount - 1; i >= 0; i--)
+        {
+            var child = _preview.GetChild(i).gameObject;
+            child.SetActive(false);
+            UnityEngine.Object.Destroy(child);
+        }
+    }
+
+    private static void Show(Entry entry)
+    {
+        if (_preview == null)
+        {
+            return;
+        }
+
+        for (var i = _preview.childCount - 1; i >= 0; i--)
+        {
+            var child = _preview.GetChild(i).gameObject;
+            child.SetActive(false);
+            UnityEngine.Object.Destroy(child);
+        }
+
+        MessagesPanel.Heading(_preview, entry.Label.ToUpperInvariant());
+        entry.Preview?.Invoke(_preview);
+    }
+
+    private static string PowerWord(AreaState s) => !s.Active ? "switched off" : !_powered ? "no power" : "on";
+
+    private static TextMeshProUGUI Line(RectTransform parent, string text, Color ink, float size = 20f)
+    {
+        var line = MessagesPanel.Text(parent, text, size, ink, false);
+        line.enableWordWrapping = true;
+        return line;
+    }
+
+    private static string ItemName(string tpl)
+    {
+        try
+        {
+            return Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), tpl, null).ShortName.Localized();
+        }
+        catch (Exception)
+        {
+            return tpl;
+        }
+    }
+
+    private static void UpgradeView(RectTransform view, int area, string name)
+    {
+        var s = State(area);
+        if (s.Maxed)
+        {
+            Line(view, name + " is fully built.", Dimmed);
+            return;
+        }
+
+        Line(view, "Level " + s.Level + "  ->  level " + (s.Level + 1), MessagesPanel.Ink, 22f);
+        if (s.Costs.Count > 0)
+        {
+            MessagesPanel.Heading(view, "NEEDS");
+            var carried = HideoutBuild.Carried(GamePlayerOwner.MyPlayer);
+            foreach (var (tpl, count, stash) in s.Costs)
+            {
+                carried.TryGetValue(tpl, out var have);
+                var met = have + stash >= count;
+                Line(view, ItemName(tpl) + "    " + (have + stash) + " / " + count + (stash > 0 ? "   (" + have + " carried, " + stash + " stash)" : ""), met ? Green : Red);
+            }
+        }
+
+        if (s.OtherTexts.Count > 0)
+        {
+            MessagesPanel.Heading(view, "REQUIRES");
+            foreach (var (text, met) in s.OtherTexts)
+            {
+                Line(view, text + (met ? "" : "  (missing)"), met ? Green : Red);
+            }
+        }
+
+        if (s.Effects.Count > 0)
+        {
+            MessagesPanel.Heading(view, "LEVEL " + (s.Level + 1) + " GIVES");
+            foreach (var effect in s.Effects)
+            {
+                Line(view, effect, MessagesPanel.Ink);
+            }
+        }
+    }
+
+    private static void CraftView(RectTransform view, int area)
+    {
+        var s = State(area);
+        if (s.Crafts.Count == 0)
+        {
+            Line(view, "Nothing is being made here.", Dimmed);
+        }
+
+        foreach (var (product, count, left) in s.Crafts)
+        {
+            var shown = ItemName(product) + (count > 1 ? "  x" + count : "");
+            var fetched = s.Fetched;
+            var rest = left;
+            // a real countdown (author 2026-11-28): the seconds run while the window is open
+            string Now()
+            {
+                var l = LiveText.Left(rest, fetched);
+                return shown + "    " + (l > 0 ? "ready in " + (l >= 3600 ? l / 3600 + "h " + l % 3600 / 60 + "m" : l / 60 + "m " + l % 60 + "s") : "READY to collect");
+            }
+
+            LiveText.On(Line(view, Now(), left > 0 ? MessagesPanel.Gold : Green), Now, () => LiveText.Left(rest, fetched), RefreshView);
+        }
+
+        Line(view, "CRAFT shows the recipes of this station and takes the finished ones.", Dimmed, 18f);
+    }
+
+    private static List<Entry> EntriesOf(Tile tile)
+    {
+        var list = new List<Entry>();
+        foreach (var area in tile.Areas)
+        {
+            var s = State(area);
+            var name = tile.Areas.Length > 1 ? HideoutBuild.AreaName(area) : NameOf(tile);
+            if (!s.Maxed)
+            {
+                var a = area;
+                // (the build side is the block under the entries: material, requirements, effects, TRANSFER ITEMS and BUILD; the old entry with its window and filter is gone, author 2026-11-28)
+                list.Add(new Entry
+                {
+                    Label = s.Wish ? "WISHLIST: ON  (switch off)" : "WISHLIST: OFF  (switch on)",
+                    Run = () => ToggleWish(tile, a, !s.Wish),
+                    Preview = v =>
+                    {
+                        Line(v, s.Wish ? "The materials of the next level of " + name + " are on your wishlist." : "The materials of " + name + " are left off your wishlist.", MessagesPanel.Ink);
+                        Line(v, "Click to switch it.", Dimmed, 18f);
+                    }
+                });
+            }
+
+            if (s.Level > 0 && s.NeedsPower && area != 4)
+            {
+                var a = area;
+                list.Add(new Entry
+                {
+                    Label = s.Active ? "SWITCH OFF" : "SWITCH ON",
+                    Run = () => SwitchStation(tile, a, !s.Active),
+                    Preview = v =>
+                    {
+                        Line(v, name + " uses power from the generator: " + PowerWord(s) + ".", s.Active && _powered ? Green : Red);
+                        Line(v, "Switch it off to save fuel while you do not need it.", Dimmed, 18f);
+                    }
+                });
+            }
+        }
+
+        list.AddRange(StationActions(tile));
+        return list;
+    }
+
+    /// <summary>What a built station can do besides the upgrade: the existing windows, filtered to the station.</summary>
+    private static List<Entry> StationActions(Tile tile)
+    {
+        var list = new List<Entry>();
+        var areas = tile.Areas;
+        bool Built(int a) => State(a).Level > 0;
+        void Window(string label, Action open, int area, Action<RectTransform> preview, params int[] only) =>
+            list.Add(new Entry { Label = label, Open = open, Only = new HashSet<int>(only), Preview = preview ?? (v => Line(v, "Click to show " + label.ToLowerInvariant() + " of " + HideoutBuild.AreaName(area) + ".", Dimmed)) });
+        void Plain(string label, Action open, string text) =>
+            list.Add(new Entry { Label = label, Open = open, Only = null, Preview = v => Line(v, text, Dimmed) });
+        foreach (var a in areas.Where(Built))
+        {
+            var area = a;
+            switch (a)
+            {
+                case 2: case 7: case 8: case 11: case 19:
+                    Window("CRAFT", HideoutCraft.Open, area, v => CraftView(v, area), area);
+                    break;
+                case 6:
+                    Window("CRAFT", HideoutCraft.Open, area, v => CraftView(v, area), area);
+                    Window("FILTERS", StationsWindow.Open, area, null, area);
+                    break;
+                case 10:
+                    Window("CRAFT", HideoutCraft.Open, area, v => CraftView(v, area), area);
+                    Plain("REPAIR", () => RepairStation.Open(false), "Repairs weapons and armor with the repair kits you carry, or for roubles at the repair shop price.");
+                    break;
+                case 4:
+                    Window("FUEL AND SWITCH", StationsWindow.Open, area, v => Line(v, _powered ? "The generator runs." : (State(4).Level > 0 ? "The generator is off or out of fuel." : ""), _powered ? Green : Red), area);
+                    break;
+                case 17:
+                    Window("FILTERS", StationsWindow.Open, area, null, area);
+                    break;
+                case 20:
+                    Window("CRAFT", HideoutCraft.Open, area, v => CraftView(v, area), area);
+                    Window("FARM", StationsWindow.Open, area, null, area);
+                    break;
+                case 9:
+                    Plain("REST", RestWindow.Open, "Sleep until a time of day or for some hours. The clock jumps ahead, energy and hydration drop, the stations regenerate you.");
+                    break;
+                case 23:
+                    Plain("GYM", GymWindow.Open, "Train Strength or Endurance for an hour; it costs energy and hydration and leaves sore muscles.");
+                    break;
+                case 14:
+                    Plain("SCAV CASE", ScavCase.Open, "Hand in items and get the content of a scav case later.");
+                    break;
+                case 27:
+                    Plain("CULTIST CIRCLE", CultistCircle.Open, "Sacrifice items to the circle and wait for what it returns.");
+                    break;
+                case 16:
+                    Window("PLACE OF FAME", StandsWindow.Open, area, null, 16);
+                    break;
+                case 24:
+                case 25:
+                    break; // the racks: one entry below
+                case 26:
+                    Window("GEAR RACK", StandsWindow.Open, area, null, 26);
+                    break;
+                case 3:
+                    list.Add(new Entry { Label = "STASH", Run = () => OpenWindow(tile, null, () => { _ = StashScreen.TryShow(); }), Preview = v => Line(v, "Opens your stash.", Dimmed) });
+                    Plain("SEARCH", StashSearch.Open, "Search the whole stash by name, kind (@weapons, @ammo, @meds), caliber or tag; several terms with commas.");
+                    break;
+            }
+        }
+
+        if (areas.Contains(24) && (Built(24) || Built(25)))
+        {
+            Window("WEAPON RACK", StandsWindow.Open, 24, v => Line(v, "Weapons on display on the racks.", Dimmed), areas.Where(Built).ToArray());
+        }
+
+        return list;
+    }
+    private static void OpenWindow(Tile from, HashSet<int> only, Action open)
+    {
+        Only = only;
+        _returnTo = from;
+        _sawOpen = false;
+        _returnAfter = Time.unscaledTime + 0.7f;
+        Close();
+        open();
+    }
+
+    private static async void ToggleWish(Tile tile, int area, bool on)
+    {
+        if (await HideoutBuild.SetWish(area, on))
+        {
+            await Refresh();
+            ShowStation(tile);
+        }
+    }
+
+    private static async void SwitchStation(Tile tile, int area, bool on)
+    {
+        try
+        {
+            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/station/switch", JsonConvert.SerializeObject(new { Area = area, On = on })));
+            if (!((bool?)reply["Ok"] ?? false))
+            {
+                NotificationGate.Warn("Could not switch the station: " + reply["Error"]);
+                return;
+            }
+
+            NotificationGate.Message(HideoutBuild.AreaName(area) + " is " + (on ? "on." : "off."));
+            StationLevels.Invalidate();
+            await Refresh();
+            if (_canvas != null)
+            {
+                ShowStation(tile);
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Hideout hub: switching: " + e.Message);
+        }
+    }
+
+    // ---- filters for the windows behind the buttons
+
+    /// <summary>Keeps the groups of the stations in <see cref="Only"/> (all when it is null); areaOf gives the station of a group or null (the group is dropped then).</summary>
+    internal static List<MessagesPanel.Group> Filter(List<MessagesPanel.Group> groups, Func<MessagesPanel.Group, int?> areaOf)
+    {
+        if (groups == null)
+        {
+            return null;
+        }
+
+        return groups.Where(g =>
+        {
+            var area = areaOf(g);
+            return Only == null ? area != null || g.Key != "overview" : area != null && Only.Contains(area.Value);
+        }).ToList();
+    }
+}
+
+/// <summary>A tile of the overview: lights up under the pointer, a click opens the station.</summary>
+internal sealed class HubTile : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, IPointerClickHandler
+{
+    public Image Background;
+    public Color Rest;
+    public Action Clicked;
+
+    public void OnPointerEnter(PointerEventData data) => Background.color = new Color(Mathf.Min(1f, Rest.r + 0.15f), Mathf.Min(1f, Rest.g + 0.15f), Mathf.Min(1f, Rest.b + 0.15f), Mathf.Min(1f, Rest.a + 0.18f));
+
+    public void OnPointerExit(PointerEventData data) => Background.color = Rest;
+
+    public void OnPointerClick(PointerEventData data) => Clicked?.Invoke();
+}
+
+/// <summary>Tells the station menu which entry the pointer is over.</summary>
+internal sealed class HubHover : MonoBehaviour, IPointerEnterHandler
+{
+    public Action Entered;
+
+    public void OnPointerEnter(PointerEventData data) => Entered?.Invoke();
+}

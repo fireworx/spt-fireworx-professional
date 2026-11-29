@@ -1,0 +1,761 @@
+using System;
+using System.IO;
+using BepInEx;
+using BepInEx.Configuration;
+using BepInEx.Logging;
+using Comfort.Common;
+using EFT;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace Professional;
+
+/// <summary>
+/// Addon for the Profi mod: trader exits no longer end the raid, they offer the trader screen;
+/// the hideout exit offers a menu. Profi itself is not modified, its exfil trigger is patched on top.
+/// </summary>
+[BepInPlugin("com.fireworx.professional", "FireWorx-PROFESSIONAL", "1.0.0")]
+[BepInDependency("com.egbog.openbarters", BepInDependency.DependencyFlags.SoftDependency)]
+public class Plugin : BaseUnityPlugin
+{
+    public static Plugin Instance { get; private set; }
+    private static ManualLogSource _log;
+
+    private static ConfigEntry<float> _promptOffset;
+    private static ConfigEntry<float> _extractionTime;
+    private static ConfigEntry<float> _poiDistance;
+    private static ConfigEntry<float> _transitTime;
+    public static float TransitTimeSeconds => _transitTime?.Value ?? 1f;
+    public static float PoiDistance => _poiDistance?.Value ?? 40f;
+    private static ConfigEntry<bool> _debugUnityErrors;
+    private static ConfigEntry<bool> _fileLog;
+    private static ConfigEntry<bool> _instantHealing;
+    private static ConfigEntry<int> _healTime, _timeSpeed, _keepRate, _moveHideout;
+    private static ConfigEntry<bool> _mailForever;
+    private static ConfigEntry<KeyCode> _waitCancel;
+    private static ConfigEntry<bool> _instantEating;
+    private static ConfigEntry<int> _magazineSpeed;
+    private static ConfigEntry<int> _staminaDrain;
+    private static ConfigEntry<string> _siphonMilitaryWords, _siphonHeavyWords;
+    private static ConfigEntry<float> _siphonMilitaryFactor, _siphonHeavyFactor;
+    private static ConfigEntry<bool> _dropBackpack, _dropVest, _dropWeapons, _dropHeadgear, _hideUnknownDoors, _inventoryHandsFix, _manualMarkLoot, _autoHeal, _autoFood, _noModAnim, _needAllParts, _handbookKnown, _showCrosshair;
+    private static ConfigEntry<int> _searchTime;
+    private static ConfigEntry<int> _ammoWeight;
+    private static ConfigEntry<float> _limitFactor;
+    private static ConfigEntry<int> _ammoStacks;
+    private static ConfigEntry<bool> _skipRaidSettings;
+    private static ConfigEntry<bool> _directStart;
+    private static ConfigEntry<float> _sleepEnergy;
+    private static ConfigEntry<float> _sleepHydration;
+    private static ConfigEntry<int> _lootHours;
+    private static ConfigEntry<bool> _traderLevel;
+    private static ConfigEntry<bool> _questWait;
+    private static ConfigEntry<bool> _surgeryLock;
+    public static bool BlockMovementDuringSurgery => _surgeryLock?.Value ?? false;
+    private static ConfigEntry<int> _barterStacks;
+    private static ConfigEntry<bool> _regenOn;
+    private static ConfigEntry<int> _regenFactor;
+    private static ConfigEntry<float> _regenBlackHours;
+    private static ConfigEntry<float> _gymEnergy;
+    private static ConfigEntry<float> _gymHydration;
+    private static ConfigEntry<float> _gymPoints;
+    private static ConfigEntry<float> _gymBonusPoints;
+    private static ConfigEntry<int> _gymBonusLevel;
+    private static ConfigEntry<int> _gymMaxSkill;
+    private static ConfigEntry<float> _gymSoreHours;
+    private static ConfigEntry<float> _gymCooldownDays;
+    private static ConfigEntry<float> _gymDrainFactor;
+    private static ConfigEntry<bool> _gymSevere;
+    public static ConfigEntry<bool> PauseWorldWhileBuilding;
+    private static ConfigEntry<bool> _keepRaidTime;
+    private static ConfigEntry<bool> _fastTravel;
+    private static ConfigEntry<bool> _delivery;
+    private static ConfigEntry<int> _rublesPerSlot;
+    private static ConfigEntry<float> _hoursPerTransit;
+    private static ConfigEntry<string> _mapLayout;
+    private static ConfigEntry<bool> _forceMapRequirement;
+    private static ConfigEntry<bool> _onlyUsedTransits;
+    private static ConfigEntry<bool> _onlyMetTraders;
+    private static ConfigEntry<string> _bedPrices;
+    private static ConfigEntry<string> _stashRentPrices;
+    private static ConfigEntry<KeyboardShortcut> _scanKey;
+    private static ConfigEntry<bool> _siphon;
+    private static ConfigEntry<KeyCode> _siphonKey;
+    private static ConfigEntry<float> _siphonSeconds;
+    private static ConfigEntry<bool> _siphonPlant;
+    private static ConfigEntry<int> _siphonEmpty;
+    private static ConfigEntry<int> _siphonMin;
+    private static ConfigEntry<int> _siphonMax;
+    private static ConfigEntry<float> _waterSeconds;
+    private static ConfigEntry<float> _bitcoinSeconds;
+    // sorts after all other sections in the BepInEx menu (it lists them by name)
+    private const string DebugSection = "Z Debug";
+    private static string _logPath;
+    private static string _runFolder; // the context files of this run (logs\<run>)
+    internal static string LogPath => _logPath;
+    private static readonly object LogGate = new object();
+
+    private static ConfigEntry<float> _repairFactor, _kitUnit;
+    public static float RepairPriceFactor => _repairFactor?.Value ?? 0.35f;
+    public static float KitDurabilityPerUnit => _kitUnit?.Value ?? 1f;
+    private static ConfigEntry<bool> _zoneWindow;
+    private static ConfigEntry<bool> _debugTravel, _debugMenu;
+    private static ConfigEntry<KeyboardShortcut> _debugMenuKey;
+    private static ConfigEntry<KeyboardShortcut> _cheatKey;
+    public static KeyboardShortcut CheatKey => _cheatKey?.Value ?? new KeyboardShortcut(KeyCode.F1);
+    private static ConfigEntry<KeyboardShortcut> _debugTravelKey;
+    private static ConfigEntry<bool> _autoWishlist, _startAuto;
+    public static int AmmoWeightPercent => _ammoWeight?.Value ?? 100;
+    public static int AmmoStackMultiplier => _ammoStacks?.Value ?? 10;
+    public static float WeightLimitMultiplier => _limitFactor?.Value ?? 1f;
+    public static bool DropBackpackOnDeath => _dropBackpack?.Value ?? true;
+    public static bool DropVestOnDeath => _dropVest?.Value ?? true;
+    public static bool DropWeaponsOnDeath => _dropWeapons?.Value ?? true;
+    public static bool DropHeadgearOnDeath => _dropHeadgear?.Value ?? true;
+
+    /// <summary>The locked doors of the DynamicMaps map whose key the player does not know yet are left out (author 2026-11-24; default on).</summary>
+    public static bool HideUnknownDoors => _hideUnknownDoors?.Value ?? true;
+
+    /// <summary>Immersion (author 2026-11-25, default off): DynamicMaps does not show the dropped vests and backpacks by itself, the player marks his loot with the marker button.</summary>
+    public static bool ManualMarkLoot => _manualMarkLoot?.Value ?? false;
+
+    /// <summary>Immersion (author 2026-11-25, default on): the add-on shows its crosshair; off = none.</summary>
+    public static bool ShowCrosshair => _showCrosshair?.Value ?? true;
+
+    /// <summary>Immersion (author 2026-11-25): how long searching a container or body takes, in percent of the game's time; 100 = as the game does it, 0 = at once.</summary>
+    public static int SearchTimePercent => _searchTime?.Value ?? 100;
+
+    /// <summary>Safety switch: off = a medical item is used as it is (no automatic choice of item and body part).</summary>
+    public static bool AutoHeal => _autoHeal?.Value ?? true;
+    /// <summary>The old scans of the transit points (TransitTime.Tick): off, the patch does the work. A fallback for later tests.</summary>
+    public static bool TransitScanFallback => false;
+    public static bool AutoFood => _autoFood?.Value ?? true;
+
+    /// <summary>Safety switch: off = the game plays its own weapon animation on opening/closing the inventory and a weapon can fire with it open (the two patches of ours do nothing).</summary>
+    /// <summary>Safety switch: on = no weapon animation when a part is attached or taken off in the Modify of the add-on (author 2026-11-28).</summary>
+    /// <summary>Safety switch: on = a weapon with a vital part, the grip or the stock missing does not fire (author 2026-11-28).</summary>
+    /// <summary>Immersion setting (off by default): the handbook window shows only what the profile has examined (author 2026-11-28).</summary>
+    public static bool HandbookOnlyKnown => _handbookKnown?.Value ?? false;
+    public static bool NeedAllParts => _needAllParts?.Value ?? true;
+    public static bool NoModAnimation => _noModAnim?.Value ?? true;
+    public static bool NoInventoryWeaponAnimation => _inventoryHandsFix?.Value ?? true;
+    /// <summary>Immersion (author 2026-11-25): how long filling and emptying a magazine takes in percent of the game's own time; 100 = as the game does it, 0 = at once.</summary>
+    public static int MagazineLoadTimePercent => _magazineSpeed?.Value ?? 100;
+    /// <summary>Immersion (author 2026-11-26): how much stamina walking, sprinting, jumping, climbing, aiming and holding the breath use, in percent of the game's own drain; 100 = as the game does it, 0 = none.</summary>
+    public static int StaminaDrainPercent => _staminaDrain?.Value ?? 100;
+    public static bool InstantEating => _instantEating?.Value ?? false;
+    public static bool InstantHealing => _instantHealing?.Value ?? false;
+    public static int HealTimePercent => _healTime?.Value ?? 100;
+    public static int RaidTimeFactor => _timeSpeed?.Value ?? 7;
+    public static int KeepRatePercent => _keepRate?.Value ?? 50;
+    public static int MoveHideoutDays => _moveHideout?.Value ?? 3;
+    public static bool MessagesNeverExpire => _mailForever?.Value ?? true;
+    public static KeyCode HealCancelKey => _waitCancel?.Value ?? KeyCode.R;
+    public static bool ZoneMenuWindow => _zoneWindow?.Value ?? true;
+    public static bool AutoWishlist => _autoWishlist?.Value ?? true;
+    private static ConfigEntry<bool> _startScreen;
+    public static bool StartScreenOn => _startScreen?.Value ?? true;
+    public static bool StartAutostart => _startAuto?.Value ?? false;
+    internal static void SetStartAutostart(bool on) { if (_startAuto != null) { _startAuto.Value = on; } }
+    public static bool DebugTravelEnabled => (_debugTravel?.Value ?? false) && DebugAccess.Allowed;
+    public static bool DebugMenuEnabled => (_debugMenu?.Value ?? false) && DebugAccess.Allowed;
+    public static KeyboardShortcut DebugMenuKey => _debugMenuKey?.Value ?? new KeyboardShortcut(KeyCode.F2);
+    public static KeyboardShortcut DebugTravelKey => _debugTravelKey?.Value ?? new KeyboardShortcut(KeyCode.F3, KeyCode.LeftControl);
+    /// <summary>Tells the server the production times set in the BepInEx menu (0 = the server's own data).</summary>
+    public static void PushRules()
+    {
+        try
+        {
+            var body = Newtonsoft.Json.JsonConvert.SerializeObject(new { WaterSeconds = _waterSeconds?.Value ?? 0f, BitcoinSeconds = _bitcoinSeconds?.Value ?? 0f, LootHours = (double)LootHours, AmmoStacks = AmmoStackMultiplier, BarterStacks = BarterStackMultiplier, TraderLevelRequired = TraderLevelRequired, QuestWaitOriginal = QuestWaitOriginal, KeyUses = KeyUsesSetting });
+            SPT.Common.Http.RequestHandler.PostJson("/pro/rules", body);
+        }
+        catch (Exception e)
+        {
+            LogError("Could not send the production times: " + e.Message);
+        }
+    }
+
+    public static bool SiphonEnabled => _siphon?.Value ?? true;
+    public static KeyCode SiphonKey => _siphonKey?.Value ?? KeyCode.F;
+    public static float SiphonSeconds => _siphonSeconds?.Value ?? 1f;
+    public static bool SiphonUsesPlantTime => _siphonPlant?.Value ?? true;
+    public static int SiphonEmptyChance => _siphonEmpty?.Value ?? 25;
+    public static int SiphonMin => _siphonMin?.Value ?? 1;
+    public static int SiphonMax => _siphonMax?.Value ?? 15;
+    public static string SiphonMilitaryWords => _siphonMilitaryWords?.Value ?? "t_90,t90,btr,bmp,brdm,apc,military";
+    public static string SiphonHeavyWords => _siphonHeavyWords?.Value ?? "kalmar,k702,kirovets,excavator,digger,bulldozer,dozer,crane,loader,mixer,dumper,forklift,jcb,tractor,barrel,drum,tonne";
+    public static float SiphonMilitaryFactor => _siphonMilitaryFactor?.Value ?? 3f;
+    public static float SiphonHeavyFactor => _siphonHeavyFactor?.Value ?? 2f;
+    public static bool DeliveryEnabled => _delivery?.Value ?? true;
+    public static bool FastTravelEnabled => _fastTravel?.Value ?? true;
+    public static int RublesPerSlot => _rublesPerSlot?.Value ?? 5000;
+    public static float HoursPerTransit => _hoursPerTransit?.Value ?? 2.5f;
+    public static string MapLayout => _mapLayout?.Value;
+    public static bool OnlyMetTraders => _onlyMetTraders?.Value ?? true;
+    public static bool OnlyUsedTransits => _onlyUsedTransits?.Value ?? true;
+    public static bool ForceMapRequirement => _forceMapRequirement?.Value ?? true;
+
+    /// <summary>The price for a trader loyalty level from "level2,level3,level4" (level 1: not offered, above 4: the last one).</summary>
+    private static long? ByLevel(string list, int level)
+    {
+        if (level < 2)
+        {
+            return null;
+        }
+
+        var parts = (list ?? "").Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0)
+        {
+            return null;
+        }
+
+        return long.TryParse(parts[Math.Min(level - 2, parts.Length - 1)].Trim(), out var price) ? price : (long?)null;
+    }
+
+    /// <summary>Roubles for one hour in the bed of a trader of this level (null: no bed yet).</summary>
+    public static long? BedPrice(int level) => ByLevel(_bedPrices?.Value ?? "20000,15000,10000", level);
+
+    /// <summary>Roubles for 7 days of the rented stash at a trader of this level (null: not offered yet).</summary>
+    public static long? StashRentPrice(int level) => ByLevel(_stashRentPrices?.Value ?? "100000,75000,50000", level);
+    public static bool KeepRaidTime => _keepRaidTime?.Value ?? true;
+    public static float SleepEnergy => _sleepEnergy?.Value ?? 4f;
+    public static int BarterStackMultiplier => _barterStacks?.Value ?? 1;
+    public static bool QuestWaitOriginal => _questWait?.Value ?? false;
+    private static ConfigEntry<bool> _traderMarkers;
+    private static ConfigEntry<float> _traderMarkerDistance;
+    private static ConfigEntry<bool> _hideoutMarker, _transitMarkers, _lootMarkers, _questMarkers, _showFps;
+    private static ConfigEntry<int> _eatSpeed, _healSpeed;
+    /// <summary>Immersion (author 2026-11-28): how fast the player may walk while he eats or drinks (percent of the walking speed, no sprinting); 100 = no limit.</summary>
+    public static int EatSpeedPercent => _eatSpeed?.Value ?? 75;
+    /// <summary>Immersion (author 2026-11-28): the same while he treats himself with medical items; 100 = no limit.</summary>
+    public static int HealSpeedPercent => _healSpeed?.Value ?? 50;
+    /// <summary>General (author 2026-11-28): the frame counter of the game is switched on by itself (the console command "fps 1"); default on.</summary>
+    public static bool ShowFps => _showFps?.Value ?? true;
+    /// <summary>Immersion (author 2026-11-28): markers at the places of the quests in progress (a square where to go, an upside-down triangle where to place or pick up) and a note at the zones to kill in; default on.</summary>
+    public static bool QuestMarkersOn => _questMarkers?.Value ?? true;
+    /// <summary>Immersion (author 2026-11-28): small squares at bodies (40 m), containers (10 m) and loose loot (5 m) in sight; default on. Replaces the outlines.</summary>
+    public static bool LootMarkersOn => _lootMarkers?.Value ?? true;
+    /// <summary>Immersion (author 2026-11-28): a floating marker at the door of the hideout; default on.</summary>
+    public static bool HideoutMarkerOn => _hideoutMarker?.Value ?? true;
+    /// <summary>Immersion (author 2026-11-28): floating markers at transits (green = the way is known, red = not) and at the exits of the game; default on.</summary>
+    public static bool TransitMarkersOn => _transitMarkers?.Value ?? true;
+    /// <summary>Immersion (author 2026-11-28): floating markers at the doors of traders (green = met, red = not met); default on.</summary>
+    public static bool TraderMarkersOn => _traderMarkers?.Value ?? true;
+    public static float TraderMarkerDistance => _traderMarkerDistance?.Value ?? 40f;
+    private static ConfigEntry<int> _keyUses;
+    /// <summary>Immersion (author 2026-11-28): how often a key opens a door; 0 = no limit (default), 1 to 40 = that many, -1 = as the game has it.</summary>
+    public static int KeyUsesSetting => _keyUses?.Value ?? 0;
+    public static bool TraderLevelRequired => _traderLevel?.Value ?? true;
+    public static int LootHours => _lootHours?.Value ?? 48;
+    public static bool RegenOn => _regenOn?.Value ?? true;
+    public static int RegenFactor => _regenFactor?.Value ?? 100;
+    public static float RegenBlackHours => _regenBlackHours?.Value ?? 2f;
+    public static float SleepHydration => _sleepHydration?.Value ?? 6f;
+    public static float GymEnergy => _gymEnergy?.Value ?? 4f;
+    public static float GymHydration => _gymHydration?.Value ?? 6f;
+    public static float GymPoints => _gymPoints?.Value ?? 0.5f;
+    public static float GymBonusPoints => _gymBonusPoints?.Value ?? 0.75f;
+    public static int GymBonusLevel => _gymBonusLevel?.Value ?? 3;
+    public static int GymMaxSkill => _gymMaxSkill?.Value ?? 20;
+    public static float GymSoreHours => _gymSoreHours?.Value ?? 24f;
+    public static float GymCooldownDays => _gymCooldownDays?.Value ?? 3f;
+    public static bool GymSevere => _gymSevere?.Value ?? false;
+    public static float GymDrainFactor => _gymDrainFactor?.Value ?? 3f;
+    public static bool DirectStart => _directStart?.Value ?? true;
+    public static bool SkipRaidSettings => _skipRaidSettings?.Value ?? true;
+    public static float ExtractionTime => _extractionTime?.Value ?? 20f;
+    public static float PromptOffset => _promptOffset?.Value ?? 0f;
+    public static bool FileLogEnabled => _logPath != null;
+
+    /// <summary>The current log lies next to the DLL; the logs of earlier starts are moved into the "logs" folder beside it.</summary>
+    internal static void ArchiveOldLogs(string dir, string prefix, string pattern = ".log", string keep = null)
+    {
+        try
+        {
+            var archive = Path.Combine(dir, "logs");
+            foreach (var file in Directory.GetFiles(dir, prefix + "*" + pattern))
+            {
+                if (keep != null && string.Equals(Path.GetFileName(file), keep, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                Directory.CreateDirectory(archive);
+                var target = Path.Combine(archive, Path.GetFileName(file));
+                if (File.Exists(target))
+                {
+                    target = Path.Combine(archive, Path.GetFileNameWithoutExtension(file) + "." + Guid.NewGuid().ToString("N").Substring(0, 6) + Path.GetExtension(file));
+                }
+
+                File.Move(file, target);
+            }
+        }
+        catch (Exception e)
+        {
+            // the old logs staying where they are is no harm
+            _log?.LogWarning("[PRO] Could not move the old logs: " + e.Message);
+        }
+    }
+    public static bool DebugUnityErrors => _debugUnityErrors?.Value ?? false;
+
+    /// <summary>A setting under a new name (author 2026-11-28): the value the player saved under the old name is taken over.</summary>
+    private ConfigEntry<bool> BindRenamed(string section, string oldKey, string newKey, bool defaultValue, string description)
+    {
+        var entry = Config.Bind(section, newKey, defaultValue, description);
+        try
+        {
+            var old = new ConfigDefinition(section, oldKey);
+            var orphans = Config.GetType().GetProperty("OrphanedEntries", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)?.GetValue(Config) as System.Collections.Generic.Dictionary<ConfigDefinition, string>;
+            if (orphans != null && orphans.TryGetValue(old, out var saved))
+            {
+                entry.SetSerializedValue(saved);
+                orphans.Remove(old);
+                Config.Save();
+            }
+        }
+        catch (Exception e)
+        {
+            _log?.LogWarning("[PRO] Could not take over the old value of " + oldKey + ": " + e.Message);
+        }
+
+        return entry;
+    }
+
+    private void Awake()
+    {
+        Instance = this;
+        _log = Logger;
+        gameObject.AddComponent<Professional.Core.ProCore>();
+
+        _repairFactor = Config.Bind("Repair", "Repair Shop Price Factor", 0.35f, new ConfigDescription("Price at the trader zones: item price x missing durability share x this factor.", new AcceptableValueRange<float>(0f, 5f)));
+        _kitUnit = Config.Bind("Repair", "Kit Durability Per Unit", 1f, new ConfigDescription("Durability points a repair kit restores per unit of its resource.", new AcceptableValueRange<float>(0.05f, 20f)));
+        const string loseNote = " On (default): lost like in the original game. Off: it stays on the character. When the character goes down (he never dies: he wakes up at the hideout) the lost item is thrown to the ground where he fell, with everything in it.";
+        _dropBackpack = Config.Bind("Immersion Settings", "Lose Backpack On Death", true, "The backpack." + loseNote);
+        _dropVest = Config.Bind("Immersion Settings", "Lose Vest On Death", true, "The tactical vest / rig." + loseNote);
+        _dropWeapons = Config.Bind("Immersion Settings", "Lose Weapons On Death", true, "The weapons (primary, secondary, holster, melee)." + loseNote);
+        _dropHeadgear = Config.Bind("Immersion Settings", "Lose Headgear On Death", true, "The helmet and the head gear (mask, glasses, headset)." + loseNote);
+        _inventoryHandsFix = Config.Bind("Safety Switches", "No Weapon Animation In Inventory", true, "On = no weapon animation when the inventory opens or closes, and no shot with the inventory open. Turn it OFF to test if a problem with the hands (weapon cannot be selected, empty hands) comes from this.");
+        _autoHeal = Config.Bind("Safety Switches", "Auto Heal Order", true, "On = any medical item on a quick slot (or used from the inventory) is the trigger: the add-on picks the item and the body part itself (heavy bleeding, light bleeding, fracture, blacked-out part, pain; the emptiest item first; a blacked-out part waits while a bleeding is there). Off = the item you use is used as it is.");
+        _autoFood = Config.Bind("Safety Switches", "Auto Food Order", true, "On = any food or drink on a quick slot (or used from the inventory) is the trigger: the add-on picks what is missing more, energy or water, and uses the items that are not on a quick slot first, so the slot and its key stay. Off = the item you use is used as it is.");
+        _noModAnim = Config.Bind("Safety Switches", "No Modding Animation", true, "On = the hands play no animation when a part is attached to or taken off the weapon in the Modify of the add-on (the part is there at once). Off = the animation of the game.");
+        _needAllParts = Config.Bind("Safety Switches", "Weapon Needs All Parts", true, "On = a weapon does not fire while a vital part, the grip or the stock is missing (modding in a raid is free, so parts can be taken off). Off = it fires as it is.");
+        _handbookKnown = Config.Bind("Immersion Settings", "Handbook Shows Only Known", false, "On = the handbook window (menu Anywhere) shows only the items you have examined, as the handbook of the game does for items you have not seen. Off = every item.");
+        _searchTime = Config.Bind("Immersion Settings", "Search Time", 100, new ConfigDescription("How long it takes until the items of a container or a body show when you open it (the search), in percent of the game's own time (it includes your Attention skill). 100 = as the game does it, 50 = half the time, 0 = at once.", new AcceptableValueRange<int>(0, 100)));
+        _showCrosshair = Config.Bind("Immersion Settings", "Show Crosshair", true, "On = the add-on draws a crosshair in the middle of the screen (hidden in menus, while healing and reloading, aiming, sprinting, at doors and anything you can use, in free look, and without a weapon, knife or grenade in the hands). Off = no crosshair.");
+        _manualMarkLoot = Config.Bind("Immersion Settings", "Manual Mark Your Loot", false, "On = the DynamicMaps map does not show your dropped backpacks (and vests) by itself any more; you mark your loot yourself with the marker button (MARK LOOT in a loot screen). Off = DynamicMaps shows them as before.");
+        _hideUnknownDoors = Config.Bind("Immersion Settings", "Hide Unknown Doors On Map", true, "On = the DynamicMaps map shows a locked door only after you looked at that door (red without its key, green with it). Off = every locked door is shown.");        _ammoWeight = Config.Bind("Immersion Settings", "Ammo Weight Percent", 100, new ConfigDescription("Weight of ammunition and ammo boxes in percent of the normal weight (0 = weightless). Takes effect in the main menu and at the next raid.", new AcceptableValueRange<int>(0, 100)));
+        _limitFactor = Config.Bind("Immersion Settings", "Weight Limit Multiplier", 1f, new ConfigDescription("Multiplies the weight limits from which the character gets slower and tired, and the inertia limit (1 = normal, 3 = three times as much).", new AcceptableValueRange<float>(1f, 3f)));
+        _ammoStacks = Config.Bind("Immersion Settings", "Ammo Stack Multiplier", 10, new ConfigDescription("Multiplies how many rounds of one kind fit into a single stack (1 = normal, 10 = ten times as many; ammo boxes are left as they are).", new AcceptableValueRange<int>(1, 10)));
+        _magazineSpeed = Config.Bind("Immersion Settings", "Magazine Load Time", 100, new ConfigDescription("How long it takes to fill and empty a magazine in the inventory (round by round), in percent of the game's own time (it includes your Mag Drills skill). 100 = as the game does it, 50 = half the time, 0 = at once. The reload animation of the weapon in your hand stays as the game plays it.", new AcceptableValueRange<int>(0, 100)));
+        _staminaDrain = Config.Bind("Immersion Settings", "Stamina Drain", 100, new ConfigDescription("How much stamina the character uses up when walking, crouching, sprinting, jumping, vaulting, climbing, standing up, aiming and holding the breath, in percent of the game's own drain (the weight you carry counts as before). 100 = as the game does it, 50 = half as much, 0 = no drain. The recovery of stamina stays as the game has it.", new AcceptableValueRange<int>(0, 100)));
+        _instantEating = BindRenamed("Immersion Settings", "Instant Eating", "Auto Progress Meal", false, "Food and drink are used up at once, without hands, animation or sound. Works like Instant Healing, for eating and drinking.");
+        _instantHealing = BindRenamed("Immersion Settings", "Instant Healing", "Auto Progress Healing", false, "A medical item is used at once, without hands, animation or sound: bleeds, fractures and blacked-out parts are treated and the item is used up by the game's own rules (costs as in the game).");
+        _healTime = Config.Bind("Immersion Settings", "Heal Time", 100, new ConfigDescription("How long an instantly used medical item takes (progress bar, no shooting meanwhile), in percent of the use time the game gives that item. 100 = as the game does it, 50 = half the time, 0 = at once.", new AcceptableValueRange<int>(0, 100)));
+        _timeSpeed = Config.Bind("Immersion Settings", "Raid Time Speed", 7, new ConfigDescription("How fast the clock of a raid runs compared with real time (1 = real time, 7 = the game's own speed, 14 = twice as fast). It also sets how fast the seasons and the loot clock pass in real time. Takes effect when the next raid starts.", new AcceptableValueRange<int>(1, 14)));
+        _keepRate = Config.Bind("Immersion Settings", "Keep Rate", 50, new ConfigDescription("The chance in percent that a case stays when you unpack it (the usable case of the container, for example a weapon case from a sealed one): 100 = always, 50 = half of the time, 0 = never (you only get the loot). You are told whether it stayed or cracked.", new AcceptableValueRange<int>(0, 100)));
+        _moveHideout = Config.Bind("Immersion Settings", "Move Your Hideout", 3, new ConfigDescription("How often you may move your hideout to another door (Move your hideout to this door in the pocket menu): the days of the world clock that must pass between two moves. 0 = whenever you want, 7 = once a week. The debug menu can always bind the hideout to a door.", new AcceptableValueRange<int>(0, 7)));
+        _mailForever = Config.Bind("Immersion Settings", "Messages Never Expire", true, "Messages with items (the loot of an unpack, deliveries, finished crafts and items that did not fit into the stash) wait for you for good. Off: they are removed after 30 days.");
+        _waitCancel = Config.Bind("Immersion Settings", "Heal Cancel Key", KeyCode.R, "Pressing this key stops the waiting; the item is not used up then.");
+        _zoneWindow = Config.Bind("General", "Zone Menu As Window", true,
+            "In a zone the menu opens as a window with the mouse (key below) and a note at the bottom right tells that the zone was entered. Off: the entries are shown as the game's interaction prompt.");
+        _autoWishlist = Config.Bind("General", "Auto Wishlist", true, "Keeps the wishlist (group Hideout) up to date with what the hideout still needs: material of the next levels, tools, a water filter and a fuel tank in the stash. Entries you add yourself stay.");
+        _startAuto = Config.Bind("General", "Autostart", false, "Autostart (the checkbox next to START on the black start screen): the raid starts by itself in the background when the game has loaded, the briefing takes the screen over. Hold Esc while the game starts to leave the automatic start out once.");
+        _startScreen = Config.Bind("General", "Start Screen", true, "The black start screen with START, SETTINGS, MOD SETTINGS and EXIT in front of the main menu. Off (for looking at what happens behind it): the game's own menu shows as it is; with Direct Start on, Escape from Tarkov still passes the side and map selection by itself.");
+        StartScreen.Begin();
+        StartScreen.Install();
+
+        _extractionTime = Config.Bind("Immersion Settings", "Extraction Countdown", 20f,
+            new ConfigDescription("Seconds you wait before leaving through the hideout exfil (Leave to hideout) and with Exit and save at a trader's door (3 to 20, 20 is the original). Shorter is less immersive.",
+                new AcceptableValueRange<float>(3f, 20f)));
+        _transitTime = Config.Bind("Immersion Settings", "Transit Countdown", 1f,
+            new ConfigDescription("Seconds you wait in a transit zone once you have confirmed it (1 to 20, the original game 20).",
+                new AcceptableValueRange<float>(1f, 20f)));
+        _poiDistance = Config.Bind("General", "POI Notice Distance", 40f,
+            new ConfigDescription("Metres: coming this near to a trader's door or a transit you have not seen yet plays a signal and shows a note (You are near a POI). 0 = off.", new AcceptableValueRange<float>(0f, 150f)));
+        _promptOffset = Config.Bind("General", "Prompt Offset", 150f,
+            "How far the zone menu (Open trader, Build hideout, ...) is moved down on the screen, in UI units. 0 leaves it where the game puts it.");
+
+        _waterSeconds = Config.Bind("Hideout", "Pure Water Seconds", 0f,
+            new ConfigDescription("How many seconds the water collector needs for one pure water. 0 takes the value from the server data.",
+                new AcceptableValueRange<float>(0f, 100000f)));
+        _bitcoinSeconds = Config.Bind("Hideout", "Bitcoin Seconds", 0f,
+            new ConfigDescription("How many seconds the bitcoin farm needs for one bitcoin with one graphics card (more cards are faster). 0 takes the value from the server data.",
+                new AcceptableValueRange<float>(0f, 1000000f)));
+
+        _skipRaidSettings = Config.Bind("General", "Skip Raid Settings Screen", true,
+            "Skip the pre-raid settings screen: from the map selection straight on, with the server's defaults. Do not run RaidSettingsSkipper at the same time.");
+        _directStart = Config.Bind("General", "Direct Start", true,
+            "The Escape from Tarkov button of the main menu starts the raid at once: PMC, on the one map Profi leaves open.");
+        _sleepEnergy = Config.Bind("Rest", "Energy Per Hour", 4f, new ConfigDescription("How much energy sleeping costs per hour slept.", new AcceptableValueRange<float>(0f, 30f)));
+        _barterStacks = Config.Bind("Immersion Settings", "Barter Stack Multiplier", 1, new ConfigDescription("Barter items (nails, wires, bolts, tools ...) normally do not stack at all. With 5 five of one kind fit into one stack, with 10 ten. 1 = as the game has it. The hideout, crafts and quest hand-ins take exactly as many as they need out of a stack. Takes effect in the main menu and at the next raid; Tidy up merges the stacks.", new AcceptableValueRange<int>(1, 10)));
+        _lootHours = Config.Bind("Immersion Settings", "Loot Stays Hours", 48, new ConfigDescription("How long the loot of a map stays as you left it, in hours of raid time (the hours slept count). After that the kept loot of the map is deleted and the map is generated anew at the next raid there. 24 = a day, 48 = two days, 168 = a week.", new AcceptableValueRange<int>(1, 720)));
+        _traderLevel = Config.Bind("Immersion Settings", "Trader Level Required", true, "On = a station upgrade can also need a trader loyalty level (as in the game). Off = trader levels are no requirement: the station windows do not show them and the upgrade does not wait for them.");
+        _traderLevel.SettingChanged += (s, e) => PushRules();
+        _questWait = Config.Bind("Immersion Settings", "Quest Wait Times", false, "On = the waiting times between quests as the game has them (a follow-up quest can take hours until a trader offers it). Off (default) = no waiting time. Takes effect when the quest list is read again (restart the game).");
+        _questWait.SettingChanged += (s, e) => PushRules();
+        _traderMarkers = Config.Bind("Immersion Settings", "Trader Markers", true, "On (default) = a floating marker above the door of a trader: green with the name when you have met the trader, red 'Unknown trader' when not. Off = none (you find the doors yourself).");
+        _eatSpeed = Config.Bind("Immersion Settings", "Eating Speed", 75, new ConfigDescription("How fast you may walk while you eat or drink, in percent of your walking speed. You cannot sprint then. 100 = no limit. Default 75.", new AcceptableValueRange<int>(10, 100)));
+        _healSpeed = Config.Bind("Immersion Settings", "Healing Speed", 50, new ConfigDescription("How fast you may walk while you treat yourself with medical items, in percent of your walking speed. You cannot sprint then. 100 = no limit. Default 50.", new AcceptableValueRange<int>(10, 100)));
+        _showFps = Config.Bind("General", "Show FPS Counter", true, "On (default) = the frame counter of the game (what the console command 'fps 1' shows) is switched on by itself when the game starts. Off = you switch it on in the console yourself.");
+        _lootMarkers = Config.Bind("Immersion Settings", "Loot Markers", true, "On (default) = small squares at what you can search, in sight only: bodies up to 40 m, containers up to 10 m, loose loot up to 5 m. Yellow = not searched, white = searched, red = a wishlist item, turquoise = a quest item. Empty containers get none. Off = none (you look for the loot yourself).");
+        _questMarkers = Config.Bind("Immersion Settings", "Quest Markers", true, "On (default) = markers at the places of your quests in progress, up to 40 m and in sight: a turquoise square where a place is to be visited, an upside-down triangle where something is to be placed or picked up; at a zone where enemies are to be killed only a note 'Entered quest zone' / 'Left quest zone'. Off = none.");
+        _hideoutMarker = Config.Bind("Immersion Settings", "Hideout Marker", true, "On (default) = a floating green marker 'Hideout' above the door of your hideout. Off = none.");
+        _transitMarkers = Config.Bind("Immersion Settings", "Transit Markers", true, "On (default) = floating markers at transits (green with the destination when you know the way, red 'Unknown transit' when not) and at the exits of the game (green with the name). Off = none. Distance: Trader Marker Distance.");
+        _traderMarkerDistance = Config.Bind("Immersion Settings", "Trader Marker Distance", 40f, new ConfigDescription("How far away (metres) the floating markers (traders, hideout, transits, exits) can be seen; they fade out at the far end, behind a wall a third of it.", new AcceptableValueRange<float>(10f, 300f)));
+        // the first default was 80 m (author 2026-11-28: halve it); a config file that still holds that value gets the new one
+        if (Math.Abs(_traderMarkerDistance.Value - 80f) < 0.01f)
+        {
+            _traderMarkerDistance.Value = 40f;
+        }
+
+        _keyUses = Config.Bind("Immersion Settings", "Key Uses", 0, new ConfigDescription("How often a key opens a door before it is used up. 0 (default) = no limit, 1 to 40 = that many uses, -1 = as the game has it (every key its own number). Keys already worn out stay as they are.", new AcceptableValueRange<int>(-1, 40)));
+        _keyUses.SettingChanged += (s, e) => PushRules();
+        _surgeryLock = Config.Bind("Immersion Settings", "Block Movement While Surgery", false, "On = while you use the CMS kit or the Surv12 field surgical kit you cannot move (you are busy with the operation). Off (default) = you can walk meanwhile, as in the game.");
+        _regenOn = Config.Bind("Hideout", "Hideout Regeneration", true, "On = while you are in a hideout zone, health, energy and hydration come back by the bonuses of the stations you built (the rates the game shows in the station windows, per hour of game time). Sleeping adds the hours slept. Off = no regeneration here.");
+        _regenFactor = Config.Bind("Hideout", "Hideout Regeneration Factor", 100, new ConfigDescription("How fast the stations regenerate, in percent of the rates the game gives (100 = as the game does it, 200 = twice as fast).", new AcceptableValueRange<int>(0, 1000)));
+        _regenBlackHours = Config.Bind("Hideout", "Blacked Part Restore Hours", 2f, new ConfigDescription("Game hours you have to stay in the hideout zone (or sleep there) until one blacked-out body part is restored (stomach, legs, arms, one after the other). It comes back with 1 HP and then regenerates. 0 = at once.", new AcceptableValueRange<float>(0f, 24f)));
+        _sleepHydration = Config.Bind("Rest", "Hydration Per Hour", 6f, new ConfigDescription("How much hydration sleeping costs per hour slept.", new AcceptableValueRange<float>(0f, 30f)));
+        _gymEnergy = Config.Bind("Gym", "Energy Per Hour", 4f, new ConfigDescription("Normal energy use per hour; a training costs this times 'Hunger Thirst Factor'.", new AcceptableValueRange<float>(0f, 30f)));
+        _gymHydration = Config.Bind("Gym", "Hydration Per Hour", 6f, new ConfigDescription("Normal hydration use per hour; a training costs this times 'Hunger Thirst Factor'.", new AcceptableValueRange<float>(0f, 30f)));
+        _gymDrainFactor = Config.Bind("Gym", "Hunger Thirst Factor", 3f, new ConfigDescription("A training (one hour) uses this many times the normal energy and hydration.", new AcceptableValueRange<float>(1f, 10f)));
+        _gymCooldownDays = Config.Bind("Gym", "Days Between Trainings", 3f, new ConfigDescription("Game days that must pass before the next training (any skill).", new AcceptableValueRange<float>(0f, 14f)));
+        _gymSoreHours = Config.Bind("Gym", "Sore Muscles Hours", 24f, new ConfigDescription("Game hours of pain (both legs) after a training. 0 switches it off.", new AcceptableValueRange<float>(0f, 48f)));
+        PauseWorldWhileBuilding = Config.Bind("Weapon builds", "Pause Raid View", true, "Switch off the cameras of the raid while the weapon builds screen is open (saves performance, the background is black). They come back when it closes.");
+        _gymSevere = Config.Bind("Gym", "Severe Sore Muscles", false, "Use the game's severe muscle pain effect instead of the mild one.");
+        _gymPoints = Config.Bind("Gym", "Skill Points Per Training", 0.5f, new ConfigDescription("Skill points (100 make one level) a training gives.", new AcceptableValueRange<float>(0f, 20f)));
+        _gymBonusPoints = Config.Bind("Gym", "Skill Points With Bonus", 0.75f, new ConfigDescription("Skill points a training gives once the gym has the level set in 'Bonus From Gym Level'.", new AcceptableValueRange<float>(0f, 20f)));
+        _gymBonusLevel = Config.Bind("Gym", "Bonus From Gym Level", 3, new ConfigDescription("From this level of the gym on a training gives the bonus points.", new AcceptableValueRange<int>(1, 3)));
+        _gymMaxSkill = Config.Bind("Gym", "Highest Skill Level", 20, new ConfigDescription("The gym trains Strength and Endurance up to this level, not further.", new AcceptableValueRange<int>(1, 51)));
+        _fastTravel = Config.Bind("Fast Travel", "Fast Travel At Traders", true,
+            "The traders offer a fast travel service: the maps with the number of transits, the price and the time.");
+        _delivery = Config.Bind("Fast Travel", "Delivery Service At Traders", true,
+            "The traders deliver carried items to the hideout as a message; the price is Rubles Per Slot for every grid cell sent.");
+        _rublesPerSlot = Config.Bind("Fast Travel", "Rubles Per Slot", 5000,
+            new ConfigDescription("Price of one transit per grid cell of the tactical vest and the backpack you wear. The total is this x the cells x the number of transits.",
+                new AcceptableValueRange<int>(0, 10000000)));
+        _hoursPerTransit = Config.Bind("Fast Travel", "Hours Per Transit", 2.5f,
+            new ConfigDescription("Hours on the raid clock that one transit takes.", new AcceptableValueRange<float>(0f, 24f)));
+        _mapLayout = Config.Bind("Fast Travel", "Map Layout",
+            "woods:0,0/0,1/1,0;factory:1,1;lighthouse:3,0/4,0;reserve:3,1;shoreline:4,1;customs:2,1/2,2;interchange:2,3;streets:1,3;groundzero:0,3;laboratory:1,2;labyrinth:4,2",
+            "Where the zones of the fast travel map lie on a field of 5 rows (0 to 4, from the top) and 4 columns (0 to 3, from the left): 'map:row,column/row,column;map:...'. A zone may cover several cells. A map that is missing here is not drawn on the map (it stays in the list).");
+        _bedPrices = Config.Bind("Traders", "Bed Price Per Hour", "20000,15000,10000",
+            "Roubles for one hour of sleep in the bed of a trader: for his loyalty level 2, 3 and 4 (level 1: no bed).");
+        _stashRentPrices = Config.Bind("Traders", "Rented Stash Price", "100000,75000,50000",
+            "Roubles for 7 days of a rented 10x10 stash at a trader: for his loyalty level 2, 3 and 4 (level 1: not offered).");
+        _onlyUsedTransits = Config.Bind("Fast Travel", "Only Used Transits On Map", true,
+            "The DynamicMaps map only shows the transits you have used (their way is known); the others get no marker. Needs a restart.");
+        _onlyMetTraders = Config.Bind("Fast Travel", "Only Met Traders On Map", true,
+            "The DynamicMaps map only shows the trader zones of traders you have met; the others get no marker. Needs a restart.");
+        _forceMapRequirement = Config.Bind("General", "Force Map Requirement", true,
+            "Sets the DynamicMaps setting \"Require a map in your inventory\" to true at the start (the map is something you have to carry).");
+        _keepRaidTime = Config.Bind("General", "Keep Raid Time", true,
+            "The next raid starts at the time of day the last raid had when you left it (instead of a random time). Works together with Skip Raid Settings Screen.");
+        _debugUnityErrors = Config.Bind(DebugSection, "Forward Unity Errors", false,
+            "Copy Unity errors/exceptions into the BepInEx log while a trader screen is open (noisy, for bug reports).");
+
+        _siphon = Config.Bind("Fuel", "Siphon Fuel From Cars", true,
+            "Hold the siphon key (F) while looking at a standing car (with a silicone tube and a fuel tank with room in your inventory) to fill the tanks with its fuel.");
+        _siphonKey = Config.Bind("Fuel", "Siphon Key", KeyCode.F, "Key to hold while looking at a car close by (F is the game's interact key).");
+        _siphonSeconds = Config.Bind("Fuel", "Seconds Per Unit", 1f,
+            new ConfigDescription("How long the key has to be held for every unit of fuel taken (1 unit = 1 second by default).", new AcceptableValueRange<float>(0.05f, 10f)));
+        _siphonPlant = Config.Bind("Fuel", "Use Plant Time Modifier", true,
+            "When the Plant Time Modifier mod is installed, the time is multiplied by its 'Repair objective Time Multiplier' (0 there = instant).");
+        _siphonEmpty = Config.Bind("Fuel", "Empty Car Chance", 25,
+            new ConfigDescription("Percent of the cars that have no fuel at all.", new AcceptableValueRange<int>(0, 100)));
+        _siphonMin = Config.Bind("Fuel", "Fuel Per Car Min", 1,
+            new ConfigDescription("Least fuel units a car holds (random per car and raid).", new AcceptableValueRange<int>(0, 100)));
+        _siphonMax = Config.Bind("Fuel", "Fuel Per Car Max", 15,
+            new ConfigDescription("Most fuel units a car holds.", new AcceptableValueRange<int>(0, 100)));
+        _scanKey = Config.Bind(DebugSection, "Vehicle Scan Key", new KeyboardShortcut(KeyCode.F8),
+            "In a raid: writes the vehicle-like objects within 40 m and the carried fuel tanks / silicone tube into the log (finding aid for the fuel idea).");
+        _debugTravel = Config.Bind(DebugSection, "Debug Travel", false,
+            "Debug fast travel: the key below opens a list of every trader point and your hideout, on all maps, in a raid. Free and without the raid clock. On the map you stand on you are put there at once; on another map a transit starts and Profi places you at the point. Off by default.");
+        _debugTravelKey = Config.Bind(DebugSection, "Debug Travel Key", new KeyboardShortcut(KeyCode.F3, KeyCode.LeftControl),
+            "Opens and closes the debug fast travel list (only when Debug Travel is on).");
+        _debugMenu = Config.Bind(DebugSection, "Debug Menu", false, "The debug menu (key below): the door in front of you and the ghost mode (invisible to the bots and immortal while the menu is open). Off by default.");
+        _cheatKey = Config.Bind(DebugSection, "Debug God Mode Key", new KeyboardShortcut(KeyCode.F1), "Key that switches the debug god mode on and off in a raid (needs Debug Menu): invisible to the bots, immortal and unlimited ammo in the weapon in your hands.");
+        _debugMenuKey = Config.Bind(DebugSection, "Debug Menu Key", new KeyboardShortcut(KeyCode.F2), "Key that opens and closes the debug menu in a raid (needs Debug Menu).");
+        _siphonMilitaryWords = Config.Bind("Fuel", "Military Vehicle Words", "t_90,t90,btr,bmp,brdm,apc,military",
+            "Parts of the names of military vehicles (comma separated, no case): they hold the fuel of a car times the Military Fuel Factor.");
+        _siphonMilitaryFactor = Config.Bind("Fuel", "Military Fuel Factor", 3f, new ConfigDescription("How much more fuel military vehicles hold than a car.", new AcceptableValueRange<float>(0f, 20f)));
+        _siphonHeavyWords = Config.Bind("Fuel", "Heavy Vehicle Words", "kalmar,k702,kirovets,excavator,digger,bulldozer,dozer,crane,loader,mixer,dumper,forklift,jcb,tractor,barrel,drum,tonne",
+            "Parts of the names of construction vehicles and barrels (comma separated, no case): they hold the fuel of a car times the Heavy Fuel Factor.");
+        _siphonHeavyFactor = Config.Bind("Fuel", "Heavy Fuel Factor", 2f, new ConfigDescription("How much more fuel construction vehicles and barrels hold than a car.", new AcceptableValueRange<float>(0f, 20f)));
+
+        _fileLog = Config.Bind(DebugSection, "Write Log File", false,
+            "Write FireWorx-PRO.client.<date>_<time>.log (a new file for every game start) next to the plugin (older ones are moved into a \"logs\" folder there) with the add-on's own lines and extra detail (for bug reports). Restart the game after changing it.");
+        MoveOldDebugValues();
+
+        if (_fileLog.Value)
+        {
+            try
+            {
+                var logDir = Path.GetDirectoryName(Info.Location) ?? ".";
+                ArchiveOldLogs(logDir, "FireWorx-PRO.client.");
+                var run = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
+                _logPath = Path.Combine(logDir, "FireWorx-PRO.client." + run + ".log");
+                File.WriteAllText(_logPath, "FireWorx-PRO client log, started " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + Environment.NewLine);
+                _runFolder = Path.Combine(logDir, "logs", run);
+                Professional.Shared.LogKeep.Prune(logDir, "FireWorx-PRO.client."); // only the last five runs stay
+            }
+            catch (Exception e)
+            {
+                _logPath = null;
+                _log.LogError("[PRO] Could not start the log file: " + e.Message);
+            }
+        }
+
+        if (IsHeadless())
+        {
+            Log("Headless instance, addon disabled.");
+            return;
+        }
+
+        NotificationGate.Install();
+        EnablePatch(new DirectStartMenuPatch(), "DirectStartMenuPatch");
+        EnablePatch(new SearchXpPatch(), "SearchXpPatch");
+        EnablePatch(new StackWithFillPatch(), "StackWithFillPatch");
+        EnablePatch(new TransitTimePatch(), "TransitTimePatch");
+        EnablePatch(new TransitWithoutEndPatch(), "TransitWithoutEndPatch");
+        EnablePatch(new PlaceOneFromStackPatch(), "PlaceOneFromStackPatch");
+        EnablePatch(new NoAddModAnimationPatch(), "NoAddModAnimationPatch");
+        EnablePatch(new NoRemoveModAnimationPatch(), "NoRemoveModAnimationPatch");
+        EnablePatch(new NoSetupModAnimatorPatch(), "NoSetupModAnimatorPatch");
+        EnablePatch(new RaidModMovePatch(), "RaidModMovePatch");
+        EnablePatch(new RaidModdableFlagPatch(), "RaidModdableFlagPatch");
+        EnablePatch(new RaidSlotAcceptPatch(), "RaidSlotAcceptPatch");
+        EnablePatch(new RaidArmorSlotAcceptPatch(), "RaidArmorSlotAcceptPatch");
+        EnablePatch(new RaidMovePathCheckPatch(), "RaidMovePathCheckPatch");
+        EnablePatch(new DirectStartSidePatch(), "DirectStartSidePatch");
+        EnablePatch(new DirectStartMapPatch(), "DirectStartMapPatch");
+        EnablePatch(new DirectStartReadyPatch(), "DirectStartReadyPatch");
+        EnablePatch(new DirectStartAcceptPatch(), "DirectStartAcceptPatch");
+        EnablePatch(new SkipRaidSettingsScreenPatch(), "SkipRaidSettingsScreenPatch");
+        EnablePatch(new SkipTransitTransferScreenPatch(), "SkipTransitTransferScreenPatch");
+        EnablePatch(new SkipScavRaidSettingsScreenPatch(), "SkipScavRaidSettingsScreenPatch");
+        EnablePatch(new RaidClockInitPatch(), "RaidClockInitPatch");
+        EnablePatch(new ExfilEnterPatch(), "ExfilEnterPatch");
+        EnablePatch(new InventoryStashPatch(), "InventoryStashPatch");
+        EnablePatch(new PocketTabPatch(), "PocketTabPatch");
+        EnablePatch(new PocketKeysPatch(), "PocketKeysPatch");
+        EnablePatch(new LocalPurchasePatch(), "LocalPurchasePatch");
+        EnablePatch(new LocalSellPatch(), "LocalSellPatch");
+        EnablePatch(new CarriedPaymentPatch(), "CarriedPaymentPatch");
+        EnablePatch(new DrawPackItemsPatch(), "DrawPackItemsPatch");
+        EnablePatch(new QuestStartItemsPatch(), "QuestStartItemsPatch");
+        EnablePatch(new QuestHandoverLogPatch(), "QuestHandoverLogPatch");
+        EnablePatch(new QuestRewardItemsPatch(), "QuestRewardItemsPatch");
+        EnablePatch(new QuestFinishRewardsPatch(), "QuestFinishRewardsPatch");
+        QuestDiag.Install();
+        Keyring.Install();
+        try { CaseTiles.Install(); } catch (Exception e) { LogError("Case tiles could not be installed: " + e.Message); }
+        try { SearchGuard.Install(); } catch (Exception e) { LogError("Search guard could not be installed: " + e.Message); }
+        try { RaidModify.Install(); } catch (Exception e) { LogError("Raid Modify could not be installed: " + e.Message); }
+        try { NoDeployCharacter.Install(); } catch (Exception e) { LogError("Deploy character hiding could not be installed: " + e.Message); }
+        try { Briefing.Install(); } catch (Exception e) { LogError("Briefing could not be installed: " + e.Message); }
+        EnablePatch(new BarterDealPatch(), "BarterDealPatch");
+        EnablePatch(new WishlistCompat.RequestPatch(), "WishlistCompat.RequestPatch");
+        EnablePatch(new DeathRevivePatch(), "DeathRevivePatch");
+        EnablePatch(new DeathStatsPatch(), "DeathStatsPatch");
+        EnablePatch(new NoInventoryAnimationPatch(), "NoInventoryAnimationPatch");
+        EnablePatch(new NoFireInInventoryPatch(), "NoFireInInventoryPatch");
+        EnablePatch(new InventoryHandsLogPatch(), "InventoryHandsLogPatch");
+        EnablePatch(new HideoutUnpackPatch(), "HideoutUnpackPatch");
+        EnablePatch(new UnpackNoticePatch(), "UnpackNoticePatch");
+        EnablePatch(new PersistentLootPatch(), "PersistentLootPatch");
+        EnablePatch(new PersistentKillPatch(), "PersistentKillPatch");
+        EnablePatch(new CorpseResourcesPatch(), "CorpseResourcesPatch");
+        EnablePatch(new KeyDiscoveryPatch(), "KeyDiscoveryPatch");
+        EnablePatch(new KeyDiscoveryContainerPatch(), "KeyDiscoveryContainerPatch");
+        EnablePatch(new KeyDiscoveryDoorLookPatch(), "KeyDiscoveryDoorLookPatch");
+        EnablePatch(new KeyDiscoveryContainerLookPatch(), "KeyDiscoveryContainerLookPatch");
+        EnablePatch(new SearchOpenPatch(), "SearchOpenPatch");
+        EnablePatch(new SearchContentPatch(), "SearchContentPatch");
+        EnablePatch(new LoadMagazineSpeedPatch(), "LoadMagazineSpeedPatch");
+        EnablePatch(new UnloadMagazineSpeedPatch(), "UnloadMagazineSpeedPatch");
+        try { EnablePatch(new MessagesRefusalPatch(), "MessagesRefusalPatch"); } catch (Exception e) { LogError("MessagesRefusalPatch could not be made: " + e.Message); } // a diagnosis must never stop the start
+        try { EnablePatch(new InsuranceOffPatch(), "InsuranceOffPatch"); EnablePatch(new InsuranceWindowOffPatch(), "InsuranceWindowOffPatch"); } catch (Exception e) { LogError("Insurance patches could not be made: " + e.Message); }
+        EnablePatch(new SoftcoreMedsAnimPatch(), "SoftcoreMedsAnimPatch");
+        EnablePatch(new SoftcoreNoPenaltyPatch(), "SoftcoreNoPenaltyPatch");
+        try { SoftcoreMedsMute.Install(); } catch (Exception e) { LogError("Instant healing (mute) could not be installed: " + e.Message); }
+        EnablePatch(new SoftcoreDirectOnePartPatch(), "SoftcoreDirectOnePartPatch");
+        EnablePatch(new SoftcoreDirectManyPartsPatch(), "SoftcoreDirectManyPartsPatch");
+        EnablePatch(new SoftcoreDirectFoodPatch(), "SoftcoreDirectFoodPatch");
+        EnablePatch(new SoftcoreDirectProceedMedsPatch(), "SoftcoreDirectProceedMedsPatch");
+        EnablePatch(new SoftcoreDirectProceedFoodPatch(), "SoftcoreDirectProceedFoodPatch");
+        EnablePatch(new SoftcoreMedsDoPatch(), "SoftcoreMedsDoPatch");
+        EnablePatch(new SoftcoreMedsStartedPatch(), "SoftcoreMedsStartedPatch");
+        Log("Loaded, version 1.1.1 (zone menu window: " + ZoneMenuWindow + ").");
+    }
+
+    /// <summary>The section was called "Debug" before: the values saved there are taken over once.</summary>
+    private void MoveOldDebugValues()
+    {
+        try
+        {
+            // BepInEx keeps values it found in the file but no setting for in this (not public) dictionary
+            var orphans = typeof(ConfigFile).GetProperty("OrphanedEntries", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+                ?.GetValue(Config) as System.Collections.Generic.Dictionary<ConfigDefinition, string>;
+            if (orphans == null)
+            {
+                return;
+            }
+
+            foreach (var entry in new ConfigEntryBase[] { _debugUnityErrors, _scanKey, _fileLog })
+            {
+                var old = new ConfigDefinition("Debug", entry.Definition.Key);
+                if (orphans.TryGetValue(old, out var text))
+                {
+                    entry.SetSerializedValue(text);
+                    orphans.Remove(old);
+                }
+            }
+
+            Config.Save();
+        }
+        catch (Exception e)
+        {
+            LogError("Could not take over the old debug settings: " + e.Message);
+        }
+    }
+
+    private static void EnablePatch(SPT.Reflection.Patching.ModulePatch patch, string name)
+    {
+        try
+        {
+            patch.Enable();
+        }
+        catch (Exception e)
+        {
+            LogError(name + " could not be enabled (another game version?): " + e.Message);
+        }
+    }
+
+    private void Update()
+    {
+        Perf.Mark("DirectStart"); Professional.DirectStart.WatchSkipKey(); // the class, not the setting Plugin.DirectStart
+        Perf.Mark("ZoneService"); ZoneService.Tick();
+        Perf.Mark("StationLevels"); StationLevels.Tick();
+        Perf.Mark("DebugAccess"); DebugAccess.Tick();
+        Perf.Mark("FastTravel"); FastTravel.Tick();
+        Perf.Mark("ResumePoint"); ResumePoint.Tick();
+        Perf.Mark("PocketMenu"); PocketMenu.Tick();
+        Perf.Mark("VersionLabel"); VersionLabel.Tick();
+        Perf.Mark("DeathFade"); DeathFade.Tick();
+        Perf.Mark("TransitNotice"); TransitNotice.Tick();
+        Perf.Mark("PersistentLoot"); PersistentLoot.Tick();
+        Perf.Mark("DynamicMapsMarkers"); DynamicMapsMarkers.Tick();
+        Perf.Mark("DebugTravel"); DebugTravel.Tick();
+        Perf.Mark("DebugMenu"); DebugMenu.Tick();
+        Perf.Mark("DebugCheat"); DebugCheat.Tick();
+        Perf.Mark("DebugGhost"); DebugGhost.Tick();
+        Perf.Mark("MedsLock"); MedsLock.Tick();
+        Perf.Mark("HideoutCraft"); HideoutCraft.AutoTick();
+        Perf.Mark("PoiNotice"); PoiNotice.Tick();
+        Perf.Mark("WishlistSync"); WishlistSync.Tick();
+        Perf.Mark("Keyring"); Keyring.Tick();
+        Perf.Mark("MapCase"); MapCase.Tick();
+        Perf.Mark("TransitTime"); TransitTime.Tick();
+        MailCounts.Tick();
+        ModHelp.Tick();
+        Perf.Mark("DynamicMapsCompat"); DynamicMapsCompat.Tick();
+        Perf.Mark("SoftcoreWeight"); SoftcoreWeight.Tick();
+        Perf.Mark("SoftcoreWait"); SoftcoreWait.Tick();
+        Perf.Mark("UseSpeed"); UseSpeed.Tick();
+        Perf.Mark("Crosshair"); Crosshair.Tick();
+        Perf.Mark("RaidClock"); RaidClock.Tick();
+        Perf.Mark("Discovery"); Discovery.Tick();
+        Perf.Mark("GymWindow"); GymWindow.Tick();
+        Perf.Mark("WishlistCompat"); WishlistCompat.Tick();
+        Perf.Mark("MenuStack"); MenuStack.Tick();
+        Perf.Mark("FpsAuto"); FpsAuto.Tick();
+        Perf.Mark("KeyUses"); KeyUses.Tick();
+        Perf.Mark("LootMarkers"); LootMarkers.Tick();
+        Perf.Mark("QuestMarkers"); QuestMarkers.Tick();
+        Perf.Mark("VehicleFuel"); VehicleFuel.Tick();
+        Perf.Mark("MailKeepSync"); MailKeepSync.Tick();
+        Perf.Mark("KnownGear"); KnownGear.Tick();
+        if (_scanKey != null && !MessagesPanel.IsOpen && _scanKey.Value.IsDown() && IsInRaid())
+        {
+            VehicleScan.Scan(40f);
+        }
+
+        Perf.End("Update");
+    }
+
+    private void OnGUI()
+    {
+        Perf.Mark("StartScreenGui"); StartScreenGui.Draw();
+        Perf.Mark("VehicleFuel"); VehicleFuel.Draw();
+        Perf.Mark("SoftcoreWait"); SoftcoreWait.Draw();
+        Perf.Mark("Crosshair"); Crosshair.Draw();
+        Perf.Mark("TraderMarkers"); TraderMarkers.Draw();
+        Perf.Mark("LootMarkers"); LootMarkers.Draw();
+        Perf.Mark("QuestMarkers"); QuestMarkers.Draw();
+        Perf.Mark("ZoneService"); ZoneService.DrawHint();
+        Perf.Mark("DeathFade"); DeathFade.Draw();
+        Perf.Mark("TransitNotice"); TransitNotice.Draw();
+        Perf.End("OnGUI");
+    }
+
+    private void LateUpdate()
+    {
+        ZoneService.LateTick();
+    }
+
+    public static bool IsInRaid()
+    {
+        var gameWorld = Singleton<GameWorld>.Instance;
+        return gameWorld?.ExfiltrationController != null && !string.IsNullOrWhiteSpace(gameWorld.LocationId) && !IsHideout(gameWorld);
+    }
+
+    /// <summary>
+    /// The game's own hideout (outside the raid) also has a game world with a location ("hideout", class HideoutGameWorld) and an
+    /// exfiltration controller; it is not a raid (scene dump 2026-11-23).
+    /// </summary>
+    public static bool IsHideout(GameWorld gameWorld = null)
+    {
+        gameWorld ??= Singleton<GameWorld>.Instance;
+        return gameWorld != null && (string.Equals(gameWorld.LocationId, "hideout", StringComparison.OrdinalIgnoreCase) || gameWorld.GetType().Name == "HideoutGameWorld");
+    }
+
+    public static bool IsHeadless()
+    {
+        return Application.isBatchMode || SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null;
+    }
+
+    public static void Log(string message)
+    {
+        _log?.LogInfo($"[PRO] {message}");
+        Trace(message);
+    }
+
+    public static void LogError(string message)
+    {
+        _log?.LogError($"[PRO] {message}");
+        Trace("ERROR " + message);
+    }
+
+    /// <summary>A detail line, only for the add-on's own log file (when switched on in the configuration).</summary>
+    public static void Trace(string message)
+    {
+        if (_logPath == null)
+        {
+            return;
+        }
+
+        try
+        {
+            lock (LogGate)
+            {
+                var line = DateTime.Now.ToString("HH:mm:ss.fff") + " " + message;
+                File.AppendAllText(_logPath, line + Environment.NewLine);
+                Professional.Shared.LogKeep.WriteContext(_runFolder, line);
+            }
+        }
+        catch (Exception)
+        {
+            // a log must never break the game
+        }
+    }
+}

@@ -1,0 +1,67 @@
+﻿{
+  "extracts": [
+    {
+      // this must be unique across all extracts and transits.
+      "identifier": "PRO_EXT_PRAPOR",
+      "displayName": "Prapor's Warehouse",
+      "templateExitName": "E1",
+      "entryPoints": "e1_2,e2_3,e3_4,e4_5,e5_6,e6_1",
+      // how long it takes to extract
+      "exfiltrationTime": 20,
+      // where in the raid the extract is located
+      "x": -32.637,
+      "y": 6.608,
+      "z": -110.759,
+      "rotationY": 254.802
+    },
+    {
+      // this must be unique across all extracts and transits.
+      "identifier": "PRO_EXT_FENCE",
+      "displayName": "Fence's Hub",
+      "templateExitName": "E1",
+      "entryPoints": "e1_2,e2_3,e3_4,e4_5,e5_6,e6_1",
+      // how long it takes to extract
+      "exfiltrationTime": 20,
+      // where in the raid the extract is located
+      "x": 74.785,
+      "y": -2.046,
+      "z": 49.224,
+      "rotationY": 15.011
+    }
+  ],
+  "transits": [
+    {
+      // this must be unique across all extracts and transits.
+      "identifier": "PRO_ST_WD",
+      // the raid this transit will lead to
+      "destinationLocation": "Woods",
+      "description": "Transit to Woods",
+      // how long it takes to extract
+      "exfiltrationTime": 20,
+      // where in the raid the extract is located
+      "x": 259.298,
+      "y": -5.314,
+      "z": 76.97,
+      "rotationY": 282.215,
+      // this extract/transit identifier's position will be used as infil location on the destination raid
+      "connectedIdentifier": "PRO_WD_ST"
+    },
+    {
+      // adopted from the transits of the game (point 5 of the original data): the point that is in the scene is ours now, the place is that of its marker on the map
+      "identifier": "PRO_ST_LA",
+      "destinationLocation": "laboratory",
+      "description": "Transit to Labs",
+      "transitPointId": 5,
+      "exfiltrationTime": 20,
+      "x": 206.955,
+      "y": -8.382,
+      "z": 82.194,
+      "rotationY": 0,
+      "connectedIdentifier": "PRO_LA_ST",
+      // the keycard of the labs: the way needs it (the transit editor can change this)
+      "requirements": [
+        { "type": "HasItem", "id": "5c94bbff86f7747ee735c08f", "count": 1, "requirementTip": "Requires the TerraGroup Labs access keycard" }
+      ]
+    }
+  ]
+}

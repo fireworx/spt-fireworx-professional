@@ -1,0 +1,18 @@
+﻿{
+  "extracts": [], // user "templateExitName": "lab_Vent" for extracts (do not hijack it)
+  "transits": [
+    {
+      // adopted from the transits of the game (point 8 of the original data): the point that is in the scene is ours now, the place is that of its marker on the map
+      "identifier": "PRO_LA_ST",
+      "destinationLocation": "TarkovStreets",
+      "description": "Transit to Streets of Tarkov",
+      "transitPointId": 8,
+      "exfiltrationTime": 20,
+      "x": -169.080,
+      "y": 1.32,
+      "z": -420.878,
+      "rotationY": 0,
+      "connectedIdentifier": "PRO_ST_LA"
+    }
+  ] // transits should.. work as long as you dont specify "templateExitName"
+}

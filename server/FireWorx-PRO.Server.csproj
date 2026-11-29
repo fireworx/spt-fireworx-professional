@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <AssemblyName>FireWorx-PRO.Server</AssemblyName>
+        <RootNamespace>Professional.Server</RootNamespace>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <OutputType>Library</OutputType>
+        <LangVersion>latest</LangVersion>
+        <Version>1.0.0</Version>
+        <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+        <OutputPath>bin\$(Configuration)\</OutputPath>
+    </PropertyGroup>
+
+    <PropertyGroup>
+        <!-- Root of your SPT install; override with: dotnet build -c Release -p:TarkovDir="C:\path\to\SPT\" -->
+        <TarkovDir Condition=" '$(TarkovDir)' == '' ">D:\SPT-dev\</TarkovDir>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="SPTushonka.Common" Version="4.1.6"/>
+        <PackageReference Include="SPTushonka.DI" Version="4.1.6"/>
+        <PackageReference Include="SPTushonka.Server.Core" Version="4.1.6"/>
+        <PackageReference Include="SPTushonka.Reflection" Version="4.1.6"/>
+    </ItemGroup>
+
+    <!-- the shared sources (shared/) are compiled into the client and the server; the config files of the core are copied next to the dll -->
+    <ItemGroup>
+        <Compile Include="..\shared\**\*.cs" Exclude="..\shared\obj\**;..\shared\bin\**" />
+        <None Include="Core\Config\pro.json" Link="config\pro.json" CopyToOutputDirectory="Always" />
+        <None Include="Core\Config\trader_locations.json" Link="config\trader_locations.json" CopyToOutputDirectory="Always" />
+        <None Include="Core\Config\static_transitions.json" Link="config\static_transitions.json" CopyToOutputDirectory="Always" />
+        <None Include="Core\Config\network_default.json" Link="config\network_default.json" CopyToOutputDirectory="Always" />
+        <None Include="Core\Config\traders_default.json" Link="config\traders_default.json" CopyToOutputDirectory="Always" />
+        <None Include="Core\Config\exfils\*.json" Link="config\exfils\%(Filename)%(Extension)" CopyToOutputDirectory="Always" />
+        <None Include="Core\Config\settingprofiles\*.json" Link="config\settingprofiles\%(Filename)%(Extension)" CopyToOutputDirectory="Always" />
+    </ItemGroup>
+</Project>

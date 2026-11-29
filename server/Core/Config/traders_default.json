@@ -1,0 +1,194 @@
+{
+    "Doors":  [
+                  {
+                      "Map":  "customs",
+                      "Key":  "SBG_Custom_Expansion/OO/PROPS/PART-4_Lab_around/Big_group2/gate_metall2",
+                      "Title":  "gate_metall2",
+                      "Middle":  {
+                                     "X":  62.55639,
+                                     "Y":  2.5249476,
+                                     "Z":  -176.75613
+                                 },
+                      "Front":  {
+                                    "X":  63.24702,
+                                    "Y":  1.1383467,
+                                    "Z":  -175.44252
+                                },
+                      "Entries":  [
+                                      "58330581ace78e27b8b10cee"
+                                  ],
+                      "Default":  false
+                  },
+                  {
+                      "Map":  "factory",
+                      "Key":  "SBG_Factory_Rework_Basement/SOO_LOD0/DOORS/Bloked",
+                      "Title":  "Bloked",
+                      "Middle":  {
+                                     "X":  22.10493,
+                                     "Y":  -2.2248294,
+                                     "Z":  10.89212
+                                 },
+                      "Front":  {
+                                    "X":  -0.23009041,
+                                    "Y":  -2.6099687,
+                                    "Z":  56.155525
+                                },
+                      "Entries":  [
+                                      "5a7c2eca46aef81a7ca2145d"
+                                  ],
+                      "Default":  false
+                  },
+                  {
+                      "Map":  "groundzero",
+                      "Key":  "SBG_Sandbox_Area_05_indoor/SOO_LOD0/DOORS/Inside_Door_Wood_19_R_210-100_white",
+                      "Title":  "Inside_Door_Wood_19_R_210-100_white",
+                      "Middle":  {
+                                     "X":  -13.665884,
+                                     "Y":  15.899644,
+                                     "Z":  46.521496
+                                 },
+                      "Front":  {
+                                    "X":  -26.243845,
+                                    "Y":  29.715,
+                                    "Z":  91.80915
+                                },
+                      "Entries":  [
+                                      "54cb57776803fa99248b456e"
+                                  ],
+                      "Default":  false
+                  },
+                  {
+                      "Map":  "interchange",
+                      "Key":  "wio:Shopping_Mall_DesignStuff_00051",
+                      "Title":  "Shopping_Mall_DesignStuff_00051",
+                      "Middle":  {
+                                     "X":  -51.91228,
+                                     "Y":  22.29392,
+                                     "Z":  45.835876
+                                 },
+                      "Front":  {
+                                    "X":  -51.239075,
+                                    "Y":  21.376999,
+                                    "Z":  47.255413
+                                },
+                      "Entries":  [
+                                      "5ac3b934156ae10c4430e83c"
+                                  ],
+                      "Default":  false
+                  },
+                  {
+                      "Map":  "lighthouse",
+                      "Key":  "SBG_Lighthouse_Logistics_Terminal/OO/Laboratory/Props/part_02*/refrigerator_minsk15m (1) Group/refrigerator_minsk15m (1)/door_bottom",
+                      "Title":  "door_bottom",
+                      "Middle":  {
+                                     "X":  -123.38133,
+                                     "Y":  11.108526,
+                                     "Z":  -838.53735
+                                 },
+                      "Front":  {
+                                    "X":  -122.49997,
+                                    "Y":  10.559819,
+                                    "Z":  -839.6234
+                                },
+                      "Entries":  [
+                                      "579dc571d53a0658a154fbec"
+                                  ],
+                      "Default":  false
+                  },
+                  {
+                      "Map":  "lighthouse",
+                      "Key":  "wio:door_Lighthouse_Tower_00014",
+                      "Title":  "door_Lighthouse_Tower_00014",
+                      "Middle":  {
+                                     "X":  441.0078,
+                                     "Y":  29.891687,
+                                     "Z":  457.9798
+                                 },
+                      "Front":  {
+                                    "X":  439.71164,
+                                    "Y":  28.821175,
+                                    "Z":  456.9765
+                                },
+                      "Entries":  [
+                                      "638f541a29ffd1183d187f57"
+                                  ],
+                      "Default":  false
+                  },
+                  {
+                      "Map":  "shoreline",
+                      "Key":  "SBG_Shoreline_East/SOO_LOD0/entrance_gate (5)",
+                      "Title":  "entrance_gate (5)",
+                      "Middle":  {
+                                     "X":  -966.6025,
+                                     "Y":  -56.513184,
+                                     "Z":  380.43747
+                                 },
+                      "Front":  {
+                                    "X":  -967.50507,
+                                    "Y":  -59.616043,
+                                    "Z":  377.44675
+                                },
+                      "Entries":  [
+                                      "5935c25fb3acc3127c3d8cd9"
+                                  ],
+                      "Default":  false
+                  },
+                  {
+                      "Map":  "streets",
+                      "Key":  "SBG_City_SW_01_Klimova_20/SOO_LOD0/DOORS/Outside_Door_Metal_02_R_210-110",
+                      "Title":  "Outside_Door_Metal_02_R_210-110",
+                      "Middle":  {
+                                     "X":  36.79049,
+                                     "Y":  -1.0718198,
+                                     "Z":  24.634012
+                                 },
+                      "Front":  {
+                                    "X":  74.42851,
+                                    "Y":  -2.0469677,
+                                    "Z":  50.105137
+                                },
+                      "Entries":  [
+                                      "579dc571d53a0658a154fbec"
+                                  ],
+                      "Default":  false
+                  },
+                  {
+                      "Map":  "streets",
+                      "Key":  "SBG_City_NE_02_Transtechexport_indoor/SOO_LOD0/DOORS/Inside_Door_Wood_02_R_210-110",
+                      "Title":  "Inside_Door_Wood_02_R_210-110",
+                      "Middle":  {
+                                     "X":  -16.555914,
+                                     "Y":  4.391983,
+                                     "Z":  -54.420303
+                                 },
+                      "Front":  {
+                                    "X":  -33.51924,
+                                    "Y":  6.6802683,
+                                    "Z":  -110.35642
+                                },
+                      "Entries":  [
+                                      "54cb50c76803fa8b248b4571"
+                                  ],
+                      "Default":  false
+                  },
+                  {
+                      "Map":  "woods",
+                      "Key":  "SBG_Woods_Combined/OO/Woods_Zones/Bunkers/Bunker_Rock/door_bunker (2)/door",
+                      "Title":  "door",
+                      "Middle":  {
+                                     "X":  -156.28415,
+                                     "Y":  52.297684,
+                                     "Z":  -272.6493
+                                 },
+                      "Front":  {
+                                    "X":  -156.75162,
+                                    "Y":  51.164,
+                                    "Z":  -274.2388
+                                },
+                      "Entries":  [
+                                      "5c0647fdd443bc2504c2d371"
+                                  ],
+                      "Default":  false
+                  }
+              ]
+}

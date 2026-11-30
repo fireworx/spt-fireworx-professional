@@ -1,5 +1,46 @@
 # Changelog
 
+## 1.3.0
+
+**Note when updating:** new settings are on by default and change how raids feel: `Rolling Loot` (the loot of a
+map is now kept for good), `Loose Loot Percent` and `Container Loot Percent` (both **50 %**, set 100 for the amount
+you had), `Day Night Bot Cycle`. Searched bodies and loot you have seen and left lying are removed after 12 raid
+hours: set a Loot marker where you want to keep things. `pro.json` is overwritten by the update, back up your
+changes first.
+
+**Important fix:** closing the messages over the open stash could lose or double items (also in 1.2.0).
+
+### New
+- Rolling Loot (on by default): the loot of a map is not reset any more. In the running raid loose loot is laid
+  down again far from you, searched containers are emptied and filled anew (not those you put something into),
+  doors with a key are locked again after 24 raid hours, car fuel is rolled anew every 36 raid hours.
+- Searched bodies without a Loot marker, what you threw out of them, and seen loose items left lying are removed
+  after 12 raid hours.
+- Every container stands on every map; kept maps get the missing ones.
+- Settings for the amount of loose and container loot (section Loot Amount, 10 to 200 %).
+- Day Night Bot Cycle (section Bots, on by default): the full bot cap at 12:00, only a few at midnight; bosses
+  are not held back. Not on Factory, Labs and the Labyrinth.
+- Protection if a raid never ends (crash, Alt+F4): what you took out of the stash is back in it at the next start,
+  what you put into it does not stay in your gear as well.
+- The eat key fills only up to the Auto Food Limit (default 80 %) and shows energy and water afterwards.
+- Debug mode: switches for the debug markers of the raid map.
+
+### Changed
+- Loot you threw on the ground counts as seen.
+- Grey skulls only for bodies you have really searched.
+
+### Fixed
+- Closing the messages over the stash screen could lose or double items.
+- A thing taken out of the stash or a message during a raid (for example an MS2000 marker) could block your hands
+  and all menus when used.
+- The stash screen kept its old size after a stash upgrade; an item moved out could be laid into it a second time.
+- Taking from messages is saved after every drop.
+- `pro.json` was not read in some starts, the defaults counted instead.
+- Switched-off loot far from you was missing in the kept loot.
+- Bodies restored from an earlier raid showed a red marker for what is in their secure container.
+- TURN IN was sometimes missing although you carried what the quest asks for.
+- Stutter on every click in the stash screen.
+
 ## 1.2.0
 
 **Note when updating:** `Everyone Fights Everyone` is on by default. Your transit network keeps your own

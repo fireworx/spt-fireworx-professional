@@ -16,6 +16,8 @@ public sealed class StashDeltaRequest : IRequestData
     public List<string>? Removed { get; set; }
     /// <summary>Items that are still there but changed (stack, contents, place inside a container).</summary>
     public List<Item>? Changed { get; set; }
+    /// <summary>Amount per template the carried gear lost since the last time (without things that kept their id).</summary>
+    public Dictionary<string, int>? Left { get; set; }
 }
 
 public sealed class StashDeltaResponse
@@ -148,6 +150,9 @@ public static class ProStashFull
 
             var items = pmc.Inventory.Items;
             var (_, ids, stash) = Current(pmc);
+
+            // the saved gear follows (author 2026-11-30): what comes into the stash leaves it, what leaves the stash is noted for a raid that never ends
+            ProRaidLedger.BeforeDelta(sessionId.ToString(), pmc, items, ids, request.Removed ?? [], request.Added ?? [], request.Changed ?? [], request.Left ?? []);
 
             var removed = new HashSet<string>((request.Removed ?? []).Where(ids.Contains));
             foreach (var gone in (request.Removed ?? []).Where(x => !ids.Contains(x)))

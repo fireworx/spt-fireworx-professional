@@ -101,6 +101,41 @@ public static class StashScreen
     /// <summary>The controller of the stash that was loaded last (the message window shows its grid with it).</summary>
     internal static ItemController Controller;
 
+    private static bool _outgrown;
+
+    /// <summary>No menu of the mod covers the inventory any more: an outgrown stash screen is closed (it saves what it holds) and opened again.</summary>
+    internal static async void ReopenIfOutgrown()
+    {
+        if (!_outgrown)
+        {
+            return;
+        }
+
+        _outgrown = false;
+        if (!Active)
+        {
+            return;
+        }
+
+        MessagesPanel.LockInput(true);
+        try
+        {
+            if (await StashWindow.CloseInventory())
+            {
+                Show();
+                await Task.Delay(600);
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Stash screen: opening it anew failed: " + e.Message);
+        }
+        finally
+        {
+            MessagesPanel.LockInput(false);
+        }
+    }
+
     /// <summary>Opens the stash screen (menu entries).</summary>
     public static void Show()
     {
@@ -148,6 +183,7 @@ public static class StashScreen
 
             Action closed = Closed;
             method.Invoke(owner, new object[] { stash, closed, false });
+            _screenOpen = true;
             Plugin.Log("Stash screen opened.");
             MenuStack.Push("stash screen", () => { _ = Merge(); }); // the stash behind our windows follows changes of the server
             StashBar.Show();
@@ -283,6 +319,7 @@ public static class StashScreen
 
             // what the screen starts with is the reference: only changes to it are sent
             _snapshot = Current(stash);
+            _carried = Carried();
             foreach (var id in placed)
             {
                 // the server still has these without a place: the first sync sends the new one
@@ -364,6 +401,21 @@ public static class StashScreen
             return;
         }
 
+        // Lent to a window that lies over the open stash screen (messages): that screen lives on and keeps its stash. It was unregistered here before, and from then on nothing of it was saved any
+        // more: what was moved in was lost, what was moved out stayed in the stash as well (found 2026-11-30: an AK gone, a rifle double).
+        if (_screenOpen && Active && ReferenceEquals(_stash, stash))
+        {
+            for (var wait = 0; wait < 50 && _syncing; wait++)
+            {
+                await Task.Delay(100);
+            }
+
+            await Sync(stash, true);
+            await Merge(); // what the server added meanwhile (take all) shows on the screen
+            Plugin.Log("TEST stash screen: the stash lent to a window is saved and stays with the open screen - ok.");
+            return;
+        }
+
         if (!ReferenceEquals(_stash, stash))
         {
             // found in the log of 2026-11-24 13:54: another stash screen cleared the registration while the weapon screen was open, and the
@@ -425,6 +477,11 @@ public static class StashScreen
     /// </summary>
     internal static async Task Merge()
     {
+        if (!Active)
+        {
+            _outgrown = false;
+        }
+
         if (!Active || _stash == null || _syncing)
         {
             return;
@@ -441,12 +498,35 @@ public static class StashScreen
                 return;
             }
 
+            // the Stash station was built while the screen is open: the stash is another item with more rows, the screen is opened anew once no menu covers it (author 2026-11-30)
+            var now = (string)flatToken.FirstOrDefault(t => (string)t["_id"] == stashId)?["_tpl"];
+            if (now != null && !string.Equals(now, stash.TemplateId.ToString(), StringComparison.OrdinalIgnoreCase))
+            {
+                _outgrown = true;
+                Plugin.Log("TEST stash screen: the stash got another size (" + stash.TemplateId + " -> " + now + "), it is opened anew when the menus are closed - ok.");
+                return;
+            }
+
             // an item the server gave a fresh id after a save (Alias: old id -> fresh id) is the same item: both ids count as present (else it was taken for new and laid in a second time, and the old one was taken out as gone)
             var ids = stash.Grid.Items.SelectMany(i => i.GetAllItems()).Select(i => (string)i.Id).ToList();
             var have = new HashSet<string>(ids.Concat(ids.Select(Resolve)));
             var byParent = flatToken.GroupBy(t => (string)t["parentId"] ?? "").ToDictionary(g => g.Key, g => g.ToList());
             var added = 0;
-            foreach (var top in flatToken.Where(t => (string)t["parentId"] == stashId && !have.Contains((string)t["_id"])).ToList())
+            // an item the screen knows and that is not in its grid any more was moved out (into the backpack) and is not saved yet: it is not new, else it lay there twice (author 2026-11-30)
+            var known = new HashSet<string>(_snapshot.Keys.Concat(_snapshot.Keys.Select(Resolve)));
+            var carried = GamePlayerOwner.MyPlayer?.Profile?.Inventory?.Equipment?.GetAllItems().Select(i => (string)i.Id);
+            if (carried != null)
+            {
+                known.UnionWith(carried);
+            }
+
+            var movedOut = flatToken.Count(t => (string)t["parentId"] == stashId && !have.Contains((string)t["_id"]) && known.Contains((string)t["_id"]));
+            if (movedOut > 0)
+            {
+                Plugin.Log("TEST stash screen: " + movedOut + " item(s) moved out of the stash and not saved yet are not laid in again - ok.");
+            }
+
+            foreach (var top in flatToken.Where(t => (string)t["parentId"] == stashId && !have.Contains((string)t["_id"]) && !known.Contains((string)t["_id"])).ToList())
             {
                 var parts = new List<JObject>();
                 var queue = new Queue<JToken>();
@@ -674,9 +754,11 @@ public static class StashScreen
         try
         {
             var now = Current(stash);
+            var carried = Carried();
             var (added, removed, changed) = Difference(now);
             if (added.Count == 0 && removed.Count == 0 && changed.Count == 0)
             {
+                _carried = carried;
                 return true;
             }
 
@@ -685,7 +767,15 @@ public static class StashScreen
                 ["Added"] = new JArray(added.Select(Translated)),
                 ["Removed"] = new JArray(removed.Select(Resolve)),
                 ["Changed"] = new JArray(changed.Select(Translated)),
+                ["Left"] = LeftCarried(carried, now),
             };
+            // what leaves and what comes, by name: a duplicate can be followed in the log (author 2026-11-30)
+            string Name(string id, JObject from) => ((string)(from ?? (_snapshot.TryGetValue(id, out var old) ? old : null))?["_tpl"] is { } tpl ? (tpl + " Name").Localized() : "?") + " " + id;
+            if (removed.Count + added.Count > 0)
+            {
+                Plugin.Log("TEST stash screen items: removed [" + string.Join("; ", removed.Take(12).Select(id => Name(id, null))) + "] added [" + string.Join("; ", added.Take(12).Select(a => Name((string)a["_id"], a))) + "] - ok.");
+            }
+
             var reply = await Post("delta", body);
             if (reply["Renamed"] is JObject renamed)
             {
@@ -696,6 +786,8 @@ public static class StashScreen
             }
 
             _snapshot = now;
+            _carried = carried;
+            _signature = Signature(stash);
             if (report)
             {
                 Plugin.Log("Stash screen: " + added.Count + " added, " + removed.Count + " removed, " + changed.Count + " changed item(s) sent.");
@@ -725,6 +817,120 @@ public static class StashScreen
         return await Sync(stash, true);
     }
 
+    /// <summary>What the player carries, by id: kind and amount. Compared with the last save to tell the server what really left the carried gear.</summary>
+    private static Dictionary<string, (string Tpl, int Count)> _carried = new Dictionary<string, (string Tpl, int Count)>();
+
+    private static Dictionary<string, (string Tpl, int Count)> Carried()
+    {
+        var result = new Dictionary<string, (string Tpl, int Count)>();
+        var equipment = GamePlayerOwner.MyPlayer?.Profile?.Inventory?.Equipment;
+        if (equipment != null)
+        {
+            foreach (var item in equipment.GetAllItems())
+            {
+                result[item.Id] = (item.TemplateId.ToString(), Math.Max(1, item.StackObjectsCount));
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>Amount per kind the carried gear lost since the last save; things that went into the stash under their own id do not count (the server sees those by the id).</summary>
+    private static JObject LeftCarried(Dictionary<string, (string Tpl, int Count)> now, Dictionary<string, JObject> stashNow)
+    {
+        var sum = new Dictionary<string, int>();
+        foreach (var pair in _carried)
+        {
+            if (!stashNow.ContainsKey(pair.Key))
+            {
+                sum[pair.Value.Tpl] = (sum.TryGetValue(pair.Value.Tpl, out var n) ? n : 0) + pair.Value.Count;
+            }
+        }
+
+        foreach (var pair in now)
+        {
+            if (sum.ContainsKey(pair.Value.Tpl) && !_snapshot.ContainsKey(pair.Key))
+            {
+                sum[pair.Value.Tpl] -= pair.Value.Count;
+            }
+        }
+
+        var result = new JObject();
+        foreach (var pair in sum.Where(p => p.Value > 0))
+        {
+            result[pair.Key] = pair.Value;
+        }
+
+        return result;
+    }
+
+    private static float _dropSaveAt;
+    private static int _signature; // what lay where at the last save
+
+    /// <summary>
+    /// A cheap picture of what lies where and how many: reading the whole stash for the comparison takes some 50 ms, so after a click that moved nothing it is not done (author 2026-11-30).
+    /// Other changes (a name tag, folding) are saved by the regular save and the one at the end.
+    /// </summary>
+    private static int Signature(Stash stash)
+    {
+        var sum = 17;
+        foreach (var root in stash.Grid.Items)
+        {
+            foreach (var item in root.GetAllItems())
+            {
+                var address = item.CurrentAddress;
+                var one = ((string)item.Id).GetHashCode();
+                one = unchecked(one * 31 + (address?.Container?.ID?.GetHashCode() ?? 0));
+                one = unchecked(one * 31 + (address?.Container?.ParentItem is { } parent ? ((string)parent.Id).GetHashCode() : 0));
+                one = unchecked(one * 31 + item.StackObjectsCount);
+                if (address is GridItemAddress grid)
+                {
+                    var at = grid.LocationInGrid;
+                    one = unchecked(one * 31 + at.x * 1009 + at.y * 13 + (int)at.r);
+                }
+
+                sum = unchecked(sum + one * 486187739); // the order of the items does not matter
+            }
+        }
+
+        return sum;
+    }
+
+    /// <summary>After every drop (the mouse button let go) what changed in the stash is saved at once, like the messages do (author 2026-11-30); the save every 20 s stays.</summary>
+    internal static async void DropTick()
+    {
+        if (!Active || _stash == null)
+        {
+            _dropSaveAt = 0f;
+            return;
+        }
+
+        if (Input.GetMouseButtonUp(0) || Input.GetMouseButtonUp(1))
+        {
+            _dropSaveAt = Time.unscaledTime + 0.3f; // the move of the game is through by then
+        }
+
+        if (_dropSaveAt <= 0f || Time.unscaledTime < _dropSaveAt || Input.GetMouseButton(0) || _syncing)
+        {
+            return;
+        }
+
+        _dropSaveAt = 0f;
+        try
+        {
+            if (Signature(_stash) == _signature)
+            {
+                return; // nothing moved
+            }
+
+            await Sync(_stash, true);
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Stash screen: saving after a drop failed: " + e.Message);
+        }
+    }
+
     private static async void AutoSave(Stash stash)
     {
         while (Active && _stash == stash)
@@ -737,8 +943,12 @@ public static class StashScreen
         }
     }
 
+    // the inventory's stash screen is on the screen (from opening until the game closes it)
+    private static bool _screenOpen;
+
     private static async void Closed()
     {
+        _screenOpen = false;
         var stash = _stash;
         if (stash == null)
         {

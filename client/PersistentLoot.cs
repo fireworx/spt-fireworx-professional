@@ -345,7 +345,18 @@ internal static class PersistentLoot
             var loot = new JArray();
             var loose = 0;
             var containers = 0;
-            foreach (var item in UnityEngine.Object.FindObjectsOfType<LootItem>())
+            // what the game has switched off by distance is not found in the scene, but it is still in the world: taken from the game's own list (2026-11-30: some 20 loose items were missing in what was kept)
+            var hidden = new System.Collections.Generic.List<LootItem>();
+            var known = world.LootItems?._iteration;
+            for (var i = 0; known != null && i < known.Count; i++)
+            {
+                if (known[i] is LootItem l && l != null && !(l is Corpse) && l.Item != null && !l.gameObject.activeInHierarchy)
+                {
+                    hidden.Add(l);
+                }
+            }
+
+            foreach (var item in UnityEngine.Object.FindObjectsOfType<LootItem>().Concat(hidden))
             {
                 if (item == null || item.Item == null || item.GetType().Name.IndexOf("Corpse", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
@@ -363,6 +374,7 @@ internal static class PersistentLoot
                     ["useGravity"] = true,
                     ["randomRotation"] = false,
                     ["IsAlwaysSpawn"] = false,
+                    ["ProWhite"] = RollingLoot.Passing(item), // seen and unmarked: goes after some hours
                 };
                 // the empty ids of the array are left out (found 2026-11-24: an entry "" made the client refuse the whole loot list at the next raid start)
                 var profiles = item.ValidProfiles?.Select(p => p.ToString()).Where(s => !string.IsNullOrEmpty(s)).ToList();
@@ -375,7 +387,23 @@ internal static class PersistentLoot
                 loose++;
             }
 
-            foreach (var container in UnityEngine.Object.FindObjectsOfType<LootableContainer>())
+            // finding aid: does the game hide loot at the end of the raid, so that it is missing in what is kept?
+            var registry = world.LootItems?._iteration;
+            if (registry != null)
+            {
+                var all = new System.Collections.Generic.List<LootItem>();
+                for (var i = 0; i < registry.Count; i++)
+                {
+                    if (registry[i] is LootItem l && l != null && !(l is Corpse) && l.Item != null)
+                    {
+                        all.Add(l);
+                    }
+                }
+
+                Plugin.Log("TEST persistent loot count: " + loose + " loose saved (" + hidden.Count + " of them switched off), the game knows " + all.Count + " - ok.");
+            }
+
+            foreach (var container in UnityEngine.Object.FindObjectsOfType<LootableContainer>(true))
             {
                 var root = container?.ItemOwner?.RootItem;
                 if (container == null || root == null || string.IsNullOrEmpty(container.Id) || container.GetType().Name.IndexOf("Corpse", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -401,7 +429,7 @@ internal static class PersistentLoot
             // the bodies of dead bots: all the player shot, plus the 15 nearest others (the server applies the limit of its setting); first the ones the player shot
             var corpses = 0;
             var me = world.MainPlayer.Position;
-            var bodies = UnityEngine.Object.FindObjectsOfType<Corpse>().Where(c => c != null && c.Item != null && c.Customization != null && !Kills.Snipers.Contains(c.PlayerProfileID)).OrderBy(c => Vector3.Distance(c.transform.position, me)).ToList();
+            var bodies = UnityEngine.Object.FindObjectsOfType<Corpse>(true).Where(c => c != null && !RollingLoot.IsRemoved(c.gameObject) && c.Item != null && c.Customization != null && !Kills.Snipers.Contains(c.PlayerProfileID)).OrderBy(c => Vector3.Distance(c.transform.position, me)).ToList();
             foreach (var corpse in bodies.Where(c => Kills.Mine.Contains(c.PlayerProfileID)).Concat(bodies.Where(c => !Kills.Mine.Contains(c.PlayerProfileID))))
             {
                 var customization = new JObject();
@@ -437,6 +465,9 @@ internal static class PersistentLoot
                     ["IsZombieCorpse"] = corpse.IsZombieCorpse,
                     ["ProCorpse"] = true,
                     ["ProMine"] = Kills.Mine.Contains(corpse.PlayerProfileID),
+                    // searched and not marked: such a body of your own goes after some hours (rolling loot, author 2026-11-30)
+                    ["ProSearched"] = SeenStore.Has("body:" + corpse.PlayerProfileID),
+                    ["ProMarked"] = ProMarkers.User.Any(m => m.IsLoot && Vector3.Distance(m.Position, corpse.transform.position) <= ProMarkers.BodyReach),
                 });
                 corpses++;
             }
@@ -452,7 +483,8 @@ internal static class PersistentLoot
                     continue;
                 }
 
-                doors.Add(new JObject { ["Id"] = doorId, ["State"] = state & (int)(EDoorState.Locked | EDoorState.Shut | EDoorState.Open), ["Angle"] = info.Angle });
+                doors.Add(new JObject { ["Id"] = doorId, ["State"] = state & (int)(EDoorState.Locked | EDoorState.Shut | EDoorState.Open), ["Angle"] = info.Angle,
+                    ["KeyDoor"] = door is Door && !string.IsNullOrEmpty(door.KeyId), ["Locked"] = (state & (int)EDoorState.Locked) != 0 });
             }
 
             RemoveDoubles(loot);

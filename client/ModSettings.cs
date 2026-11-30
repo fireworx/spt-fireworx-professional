@@ -457,7 +457,7 @@ internal static class ModSettings
 
             var limit = (double?)reply["Limit"] ?? 0;
             var enabled = (bool?)reply["Enabled"] ?? false;
-            MessagesPanel.Text(list, enabled ? "The loot of a map is kept for " + Span(limit) + " of raid time (the setting Loot Stays Hours); raid time of this profile now: " + Span((double?)reply["Now"] ?? 0) + "." : "Persistent loot is switched off: every raid generates the map anew.", 17f, MessagesPanel.Dim, false);
+            MessagesPanel.Text(list, enabled ? (Plugin.RollingLootOn ? "With Rolling Loot the loot of a map is kept for good (loose items, containers and car fuel renew by themselves); raid time of this profile now: " : "The loot of a map is kept for " + Span(limit) + " of raid time (the setting Loot Stays Hours); raid time of this profile now: ") + Span((double?)reply["Now"] ?? 0) + "." : "Persistent loot is switched off: every raid generates the map anew.", 17f, MessagesPanel.Dim, false);
             if (enabled && (reply["Maps"] as Newtonsoft.Json.Linq.JArray ?? new Newtonsoft.Json.Linq.JArray()).Any(m => (bool?)m["Kept"] ?? false))
             {
                 WipeRow(list, "All maps", "all", true);

@@ -26,6 +26,11 @@ internal static class InventoryBehind
                 _hidden = null;
             }
 
+            if (!MessagesPanel.IsOpen)
+            {
+                StashScreen.ReopenIfOutgrown();
+            }
+
             return;
         }
 

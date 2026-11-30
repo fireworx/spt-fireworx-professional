@@ -250,16 +250,15 @@ public class ProMarkerProvider : IDynamicMarkerProvider
         DynamicMapsCompat.ForceOwnCorpsesOff();
         var ownBodies = corpses.Where(c => Kills.Mine.Contains(c.PlayerProfileID)).ToList();
         var own = ownBodies.Select(c => c.transform.position).ToList();
-        var touched = TouchedBodies.Here.ToList();
-        // and what the loot memory knows (author 2026-11-29): every body of this map whose gear was ever searched, also before this setting
-        touched.AddRange(corpses.Where(c => SeenStore.Has("body:" + c.PlayerProfileID)).Select(c => c.transform.position)
-            .Where(p => !touched.Any(t => Vector3.Distance(t, p) <= ProMarkers.BodyReach)).ToList());
+        // searched = what the loot memory knows by the body itself (author 2026-11-30: remembered places showed bodies as searched where the player had never been, another bot had died near an old one)
+        var touched = corpses.Where(c => SeenStore.Has("body:" + c.PlayerProfileID)).Select(c => c.transform.position).ToList();
         var grey = new Color(0.55f, 0.55f, 0.55f); // a stranger's body you have searched
         if (hide)
         {
             // searched bodies of this raid that are not part of the kept loot (DynamicMaps does not show them then)
             foreach (var position in touched.Where(p => !ProMarkers.Bodies.Any(b => Vector3.Distance(b.Position, p) <= ProMarkers.BodyReach)
-                         && !own.Any(o => Vector3.Distance(o, p) <= ProMarkers.BodyReach)))
+                         && !own.Any(o => Vector3.Distance(o, p) <= ProMarkers.BodyReach)
+                         && corpses.Any(c => Vector3.Distance(c.transform.position, p) <= ProMarkers.BodyReach))) // a body that is gone (rolling loot) leaves no marker behind
             {
                 Add(position, "Body (searched)", "PRO Body", "Markers/skull.png", grey);
             }
@@ -330,12 +329,12 @@ public class ProMarkerProvider : IDynamicMarkerProvider
             foreach (var t in TransitEdit.Cache)
             {
                 var ok = t.HasArrival && (!t.TwoWay || t.HasReturn);
-                if (t.Map == here)
+                if (t.Map == here && Plugin.DebugTransitMarkers)
                 {
                     Add(t.Position, "Transit to " + FastTravel.MapName(t.Dest) + " - " + (ok ? "ok" : !t.HasArrival ? "arrival missing" : "way back missing"), "Transit", "Markers/star.png", ok ? Color.green : Color.yellow);
                 }
 
-                if (t.Dest == here && t.HasArrival)
+                if (t.Dest == here && t.HasArrival && Plugin.DebugArrivalMarkers)
                 {
                     Add(t.Arrival, "Arrival from " + FastTravel.MapName(t.Map) + (ok ? "" : " - way back missing"), "Transit", "Markers/star.png", ok ? Color.green : Color.yellow);
                 }

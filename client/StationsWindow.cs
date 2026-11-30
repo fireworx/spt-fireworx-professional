@@ -521,7 +521,7 @@ public static class StationsWindow
             StatsGuard.Begin(player.Profile);
             guarded = true;
             var flat = JArray.Parse(Singleton<ItemFactory>.Instance.TreeToFlatItems(new[] { item }).ToJson());
-            if (!await LocalTrade.Take(player, item, 1))
+            if (!await LocalTrade.TakeForServer(player, item, 1))
             {
                 NotificationGate.Warn("Could not take the item out of your inventory.");
                 return false;

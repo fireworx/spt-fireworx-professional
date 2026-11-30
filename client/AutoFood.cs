@@ -43,9 +43,11 @@ internal static class AutoFood
             return null;
         }
 
-        var energyMissing = health.Energy.Maximum > 0f ? (health.Energy.Maximum - health.Energy.Current) / health.Energy.Maximum : 0f;
-        var waterMissing = health.Hydration.Maximum > 0f ? (health.Hydration.Maximum - health.Hydration.Current) / health.Hydration.Maximum : 0f;
-        if (energyMissing <= 0.001f && waterMissing <= 0.001f)
+        // what is missing up to the limit of the setting (author 2026-11-30: above 80 % nothing more is eaten or drunk)
+        var limit = Plugin.AutoFoodLimit / 100f;
+        var energyMissing = health.Energy.Maximum > 0f ? limit - health.Energy.Current / health.Energy.Maximum : 0f;
+        var waterMissing = health.Hydration.Maximum > 0f ? limit - health.Hydration.Current / health.Hydration.Maximum : 0f;
+        if (energyMissing < Slack && waterMissing < Slack)
         {
             return null; // nothing is needed: the normal answer ("nothing to eat or drink") follows
         }
@@ -69,6 +71,34 @@ internal static class AutoFood
         var pick = items.OrderBy(f => bound.Contains(f) ? 1 : 0).ThenBy(f => f.FoodDrinkComponent.HpPercent).First();
         reason = type == EHealthFactorType.Energy ? "energy" : "water";
         return pick;
+    }
+
+    private const float Slack = 0.01f; // less than one percent below the limit is not worth a sip (author 2026-11-30)
+
+    /// <summary>Energy and water are both at the limit of the eat key, or less than one percent below it.</summary>
+    internal static bool Nearly(ActiveHealthController health)
+    {
+        var limit = Plugin.AutoFoodLimit / 100f;
+        return (health.Energy.Maximum <= 0f || limit - health.Energy.Current / health.Energy.Maximum < Slack)
+               && (health.Hydration.Maximum <= 0f || limit - health.Hydration.Current / health.Hydration.Maximum < Slack);
+    }
+
+    internal static string Status(ActiveHealthController health) =>
+        "Energy " + UnityEngine.Mathf.RoundToInt(100f * health.Energy.Current / health.Energy.Maximum) + " %   Water " + UnityEngine.Mathf.RoundToInt(100f * health.Hydration.Current / health.Hydration.Maximum) + " %";
+
+    /// <summary>Shows how full the body is a moment after something was eaten or drunk (author 2026-11-30).</summary>
+    internal static async void ShowStatus(ActiveHealthController health)
+    {
+        try
+        {
+            await System.Threading.Tasks.Task.Delay(1500); // the item has taken effect by then
+            NotificationGate.Message(Status(health));
+            Plugin.Log("TEST auto food status: " + Status(health) + " - ok.");
+        }
+        catch (System.Exception e)
+        {
+            Plugin.LogError("Auto food status: " + e.Message);
+        }
     }
 
     private static bool Gives(FoodDrink item, EHealthFactorType type)

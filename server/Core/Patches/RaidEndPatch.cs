@@ -42,6 +42,7 @@ public sealed class RaidEndPatch : AbstractPatch
         EndLocalRaidRequestData request, string locationName, out HashSet<string>? __state)
     {
         __state = null;
+        Professional.Server.ProRaidLedger.Clear(sessionId.ToString()); // the raid ended: the profile has what was carried
 
         if (!isDead && ProService.ShouldApplyProfiRules(sessionId))
         {

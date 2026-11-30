@@ -210,7 +210,7 @@ public static class ScavCase
                     }
 
                     var take = Math.Min(left, item.StackObjectsCount);
-                    if (!await LocalTrade.Take(player, item, take))
+                    if (!await LocalTrade.TakeForServer(player, item, take))
                     {
                         NotificationGate.Warn("Could not hand over the items for the scav case.");
                         return false;

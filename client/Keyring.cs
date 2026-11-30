@@ -533,7 +533,7 @@ public static class Keyring
             {
                 StatsGuard.Begin(player.Profile);
                 guarded = true;
-                if (!await LocalTrade.Take(player, carried, 1))
+                if (!await LocalTrade.TakeForServer(player, carried, 1))
                 {
                     NotificationGate.Warn("Could not take the key out of your inventory.");
                     return false;

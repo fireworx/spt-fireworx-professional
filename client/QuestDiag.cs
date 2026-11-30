@@ -81,8 +81,9 @@ internal static class QuestDiag
 
     private static readonly System.Collections.Generic.HashSet<string> _objectivesLogged = new System.Collections.Generic.HashSet<string>();
 
-    private static void ObjectiveShown(Quest quest, Condition condition, QuestController questController, ItemController itemController)
+    private static void ObjectiveShown(QuestObjectiveView __instance, Quest quest, Condition condition, QuestController questController, ItemController itemController)
     {
+        ShowMissingButton(__instance, quest, condition);
         try
         {
             if (!(condition is ConditionHandoverItem handover) || quest == null || quest.QuestStatus != EQuestStatus.Started || !_objectivesLogged.Add(quest.Id + "|" + handover.id + "|" + (int)(UnityEngine.Time.unscaledTime / 20f)))
@@ -112,6 +113,36 @@ internal static class QuestDiag
         catch (Exception e)
         {
             Plugin.Log("Quest hand-in check failed: " + e.Message);
+        }
+    }
+
+    /// <summary>
+    /// TURN IN was missing although something fitting was carried (author 2026-11-30, dollars at Skier): shown when the quest runs, the objective is open and an item fits.
+    /// The log says what the game had set.
+    /// </summary>
+    private static void ShowMissingButton(QuestObjectiveView view, Quest quest, Condition condition)
+    {
+        try
+        {
+            var profile = GamePlayerOwner.MyPlayer?.Profile;
+            if (view == null || profile == null || !(condition is ConditionHandoverItem handover) || quest == null || quest.QuestStatus != EQuestStatus.Started)
+            {
+                return;
+            }
+
+            var button = view._handoverButton;
+            var done = quest.IsConditionDone(condition);
+            var fitting = ConditionalController<Quest>.GetItemsForCondition(profile.Inventory, handover).Length;
+            Plugin.Log("TEST quest hand-in button: " + quest.Template?.Name + ": button " + (button == null ? "none" : button.gameObject.activeSelf ? "shown" : "hidden") + ", objective done " + done + ", fitting item(s) " + fitting + " - ok.");
+            if (button != null && !button.gameObject.activeSelf && !done && fitting > 0)
+            {
+                button.gameObject.SetActive(true);
+                Plugin.Log("TEST quest hand-in button: it was missing and is shown now - ok.");
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Quest hand-in: the TURN IN button could not be looked at: " + e.Message);
         }
     }
 

@@ -18,6 +18,9 @@ public sealed class LootDoor
     /// <summary>The game's door state: 1 locked, 2 shut, 4 open.</summary>
     public int State { get; set; }
     public double Angle { get; set; }
+    /// <summary>A door that needs a key, and whether it is locked now (rolling loot).</summary>
+    public bool KeyDoor { get; set; }
+    public bool Locked { get; set; }
 }
 
 public sealed class LootMarker
@@ -237,12 +240,14 @@ public static class ProPersistentLoot
             if (File.Exists(meta) && File.Exists(lootFile) && double.TryParse(File.ReadAllText(meta).Trim(), System.Globalization.CultureInfo.InvariantCulture, out var created))
             {
                 var limit = ProRules.Config.PersistentLootHours;
-                if (now - created < limit)
+                if (RollingOn || now - created < limit) // with rolling loot the map is never generated anew (author 2026-11-30)
                 {
                     Stored = Json.Deserialize<List<SpawnpointTemplate>>(File.ReadAllText(lootFile));
                     if (Stored != null)
                     {
-                        Stored = FilterCorpses(Stored);
+                        RemoveDrops(profile, map, Stored, now);
+                        RemoveOldLoose(profile, map, Stored, now);
+                        Stored = FilterCorpses(Stored, now);
                         ProLog.Info("Persistent loot: " + map + " is not generated, " + Stored.Count + " kept loot entries are loaded (age " + Math.Round(now - created, 1) + " of " + limit + " hours).");
                         return;
                     }
@@ -250,7 +255,7 @@ public static class ProPersistentLoot
 
                 File.Delete(meta);
                 File.Delete(lootFile);
-                foreach (var extra in new[] { ".doors.json", ".cars.json", ".markers.json" })
+                foreach (var extra in new[] { ".doors.json", ".cars.json", ".markers.json", ".bodyitems.json", ".fueltime", ".loosetimes.json" })
                 {
                     var old = System.IO.Path.Combine(Dir(profile), Safe(map) + extra);
                     if (File.Exists(old))
@@ -324,7 +329,315 @@ public static class ProPersistentLoot
         }
     }
 
-    private static List<SpawnpointTemplate> FilterCorpses(List<SpawnpointTemplate> list)
+    private static string Ext(SpawnpointTemplate entry, string name) => entry.ExtensionData != null && entry.ExtensionData.TryGetValue(name, out var value) ? value?.ToString() ?? "" : "";
+
+    private static bool Flag(SpawnpointTemplate entry, string name) => string.Equals(Ext(entry, name), "true", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Since when (world hours) an own body is searched and not marked; null for the others.</summary>
+    private static double? SearchedSince(SpawnpointTemplate entry) =>
+        double.TryParse(Ext(entry, "ProSearchedAt"), System.Globalization.CultureInfo.InvariantCulture, out var at) ? at : null;
+
+    private static bool Expired(SpawnpointTemplate entry, double now) =>
+        ProRules.Config.PersistentSearchedBodyHours > 0 && SearchedSince(entry) is { } since && now - since >= ProRules.Config.PersistentSearchedBodyHours;
+
+    // since when (world hours) each own body is searched and not marked, per map: also what was searched in the running raid
+    private static string BodyTimesFile(string profile, string map) => System.IO.Path.Combine(Dir(profile), Safe(map) + ".bodytimes.json");
+
+    private static Dictionary<string, double> BodyTimes(string profile, string map)
+    {
+        var file = BodyTimesFile(profile, map);
+        return File.Exists(file) ? System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, double>>(File.ReadAllText(file)) ?? [] : [];
+    }
+
+    private static void WriteBodyTimes(string profile, string map, Dictionary<string, double> times)
+    {
+        Directory.CreateDirectory(Dir(profile));
+        File.WriteAllText(BodyTimesFile(profile, map), System.Text.Json.JsonSerializer.Serialize(times));
+    }
+
+    /// <summary>
+    /// Rolling loot, first part (author 2026-11-30): the own kills all stay, but one that was searched and has no Loot marker is gone after some hours. The time it was first searched is
+    /// carried over from the stored list from save to save; a marker set later takes it back.
+    /// </summary>
+    private static void StampBodies(string profile, string map, List<SpawnpointTemplate> loot, string storedFile, double now)
+    {
+        var before = BodyTimes(profile, map);
+        var kept = new Dictionary<string, double>();
+        if (File.Exists(storedFile))
+        {
+            foreach (var old in Json!.Deserialize<List<SpawnpointTemplate>>(File.ReadAllText(storedFile)) ?? [])
+            {
+                if (SearchedSince(old) is { } since && Ext(old, "CorpseProfileID") is { Length: > 0 } id && !before.ContainsKey(id))
+                {
+                    before[id] = since;
+                }
+            }
+        }
+
+        int waiting = 0, gone = 0;
+        var expired = new List<SpawnpointTemplate>();
+        foreach (var entry in loot.Where(e => e.ExtensionData != null && e.ExtensionData.ContainsKey("ProCorpse")).ToList())
+        {
+            if (!Flag(entry, "ProSearched") || Flag(entry, "ProMarked")) // searched and not marked, shot by the player or not (author 2026-11-30)
+            {
+                entry.ExtensionData!.Remove("ProSearchedAt");
+                continue;
+            }
+
+            var since = before.TryGetValue(Ext(entry, "CorpseProfileID"), out var was) ? was : now;
+            entry.ExtensionData!["ProSearchedAt"] = since;
+            if (Expired(entry, now))
+            {
+                expired.Add(entry);
+                gone++;
+            }
+            else
+            {
+                waiting++;
+                kept[Ext(entry, "CorpseProfileID")] = since;
+            }
+        }
+
+        WriteBodyTimes(profile, map, kept);
+        RemoveDrops(profile, map, loot, now); // what was thrown out of such a body and lies next to it goes with it
+        loot.RemoveAll(expired.Contains);
+
+        if (waiting + gone > 0)
+        {
+            ProLog.Info("TEST rolling loot: " + waiting + " searched bod(ies) wait for their " + ProRules.Config.PersistentSearchedBodyHours + " h, " + gone + " removed - ok.");
+        }
+    }
+
+    private const double DropReach = 3d; // how near to its body a thing must lie to go with it
+
+    // what each own body held when it was first searched, per map: only such things count as "of that body"
+    private static string BodyItemsFile(string profile, string map) => System.IO.Path.Combine(Dir(profile), Safe(map) + ".bodyitems.json");
+
+    private static Dictionary<string, List<string>> BodyItems(string profile, string map)
+    {
+        var file = BodyItemsFile(profile, map);
+        return File.Exists(file) ? System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, List<string>>>(File.ReadAllText(file)) ?? [] : [];
+    }
+
+    public static LootSaveResponse RememberBodyItems(MongoId sessionId, BodyItemsRequest request)
+    {
+        var response = new LootSaveResponse();
+        try
+        {
+            var profile = sessionId.ToString();
+            var all = BodyItems(profile, request.Map);
+            if (request.Map.Length > 0 && request.Id.Length > 0 && !all.ContainsKey(request.Id))
+            {
+                all[request.Id] = request.Items; // the first look counts: later the body holds less
+                Directory.CreateDirectory(Dir(profile));
+                File.WriteAllText(BodyItemsFile(profile, request.Map), System.Text.Json.JsonSerializer.Serialize(all));
+            }
+
+            response.Ok = true;
+        }
+        catch (Exception e)
+        {
+            ProLog.Error("body items", e);
+            response.Error = e.Message;
+        }
+
+        return response;
+    }
+
+    /// <summary>For the bodies in the list whose time is over: the loose things next to them that came out of them leave the list too.</summary>
+    private static void RemoveDrops(string profile, string map, List<SpawnpointTemplate> list, double now)
+    {
+        var bodies = list.Where(e => e.ExtensionData != null && e.ExtensionData.ContainsKey("ProCorpse") && Expired(e, now)).ToList();
+        if (bodies.Count == 0)
+        {
+            return;
+        }
+
+        var all = BodyItems(profile, map);
+        var removed = 0;
+        foreach (var body in bodies)
+        {
+            if (!all.TryGetValue(Ext(body, "CorpseProfileID"), out var items) || body.Position == null)
+            {
+                continue;
+            }
+
+            var held = new HashSet<string>(items);
+            removed += list.RemoveAll(e => e.IsContainer != true && !(e.ExtensionData?.ContainsKey("ProCorpse") ?? false) && e.Root != null && held.Contains(e.Root) && e.Position != null
+                && Math.Pow((e.Position?.X ?? 0) - (body.Position?.X ?? 0), 2) + Math.Pow((e.Position?.Y ?? 0) - (body.Position?.Y ?? 0), 2) + Math.Pow((e.Position?.Z ?? 0) - (body.Position?.Z ?? 0), 2) <= DropReach * DropReach);
+        }
+
+        if (removed > 0)
+        {
+            ProLog.Info("TEST rolling loot: " + removed + " loose thing(s) of removed bodies gone with them - ok.");
+        }
+    }
+
+    // since when (world hours) a loose thing the player has seen (white) lies there, per map (author 2026-11-30): it goes after the same time as the searched bodies
+    private static string LooseTimesFile(string profile, string map) => System.IO.Path.Combine(Dir(profile), Safe(map) + ".loosetimes.json");
+
+    private static Dictionary<string, double> LooseTimes(string profile, string map)
+    {
+        var file = LooseTimesFile(profile, map);
+        return File.Exists(file) ? System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, double>>(File.ReadAllText(file)) ?? [] : [];
+    }
+
+    private static void WriteLooseTimes(string profile, string map, Dictionary<string, double> times)
+    {
+        Directory.CreateDirectory(Dir(profile));
+        File.WriteAllText(LooseTimesFile(profile, map), System.Text.Json.JsonSerializer.Serialize(times));
+    }
+
+    private static bool Over(double since, double now) => ProRules.Config.PersistentSearchedBodyHours > 0 && now - since >= ProRules.Config.PersistentSearchedBodyHours;
+
+    private static bool Loose(SpawnpointTemplate e) => e.IsContainer != true && !(e.ExtensionData?.ContainsKey("ProCorpse") ?? false) && e.Root != null;
+
+    private static void RemoveOldLoose(string profile, string map, List<SpawnpointTemplate> list, double now)
+    {
+        var times = LooseTimes(profile, map);
+        var removed = list.RemoveAll(e => Loose(e) && times.TryGetValue(e.Root!, out var since) && Over(since, now));
+        if (removed > 0)
+        {
+            ProLog.Info("TEST rolling loot: " + removed + " seen loose thing(s) left lying are gone - ok.");
+        }
+    }
+
+    // at the end of a raid: what is white and unmarked starts or keeps its time, the rest loses it
+    private static void StampLoose(string profile, string map, List<SpawnpointTemplate> loot, double now)
+    {
+        var before = LooseTimes(profile, map);
+        var kept = new Dictionary<string, double>();
+        foreach (var e in loot.Where(e => Loose(e) && Flag(e, "ProWhite")))
+        {
+            kept[e.Root!] = before.TryGetValue(e.Root!, out var was) ? was : now;
+        }
+
+        WriteLooseTimes(profile, map, kept);
+        var removed = loot.RemoveAll(e => Loose(e) && kept.TryGetValue(e.Root!, out var since) && Over(since, now));
+        ProLog.Info("TEST rolling loot: " + (kept.Count - removed) + " seen loose thing(s) wait for their " + ProRules.Config.PersistentSearchedBodyHours + " h, " + removed + " removed - ok.");
+    }
+
+    // since when (world hours) a door that needs a key is not locked any more, per map (rolling loot, author 2026-11-30)
+    private static string KeyDoorFile(string profile, string map) => System.IO.Path.Combine(Dir(profile), Safe(map) + ".keydoors.json");
+
+    private static Dictionary<string, double> KeyDoors(string profile, string map)
+    {
+        var file = KeyDoorFile(profile, map);
+        return File.Exists(file) ? System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, double>>(File.ReadAllText(file)) ?? [] : [];
+    }
+
+    private static void StampKeyDoors(string profile, string map, List<LootDoor> doors)
+    {
+        var opened = KeyDoors(profile, map);
+        var now = Hours(profile);
+        foreach (var door in doors.Where(d => d.KeyDoor))
+        {
+            if (door.Locked)
+            {
+                opened.Remove(door.Id);
+            }
+            else if (!opened.ContainsKey(door.Id))
+            {
+                opened[door.Id] = now;
+            }
+        }
+
+        File.WriteAllText(KeyDoorFile(profile, map), System.Text.Json.JsonSerializer.Serialize(opened));
+    }
+
+    /// <summary>The client has rolling loot on (default, until it says otherwise): the kept loot then never expires.</summary>
+    internal static bool RollingOn { get; set; } = true;
+
+    /// <summary>
+    /// Rolling loot, second part (author 2026-11-30): in the running raid a fresh generation of the map is made on request; the client lays loose items of it on free places far from the
+    /// player. Rooms behind doors with a key get new loot only when the door has been open for some hours; the door is locked again first.
+    /// </summary>
+    public static RollingResponse Rolling(MongoId sessionId, RollingRequest request, IServiceProvider services)
+    {
+        var response = new RollingResponse { Ok = true };
+        try
+        {
+            var generator = services.GetService(typeof(LocationLootGenerator)) as LocationLootGenerator;
+            if (generator == null || string.IsNullOrWhiteSpace(request.Map))
+            {
+                return new RollingResponse { Error = "No loot generator or no map." };
+            }
+
+            var fresh = generator.GenerateLocationLoot(request.Map.ToLowerInvariant()) ?? [];
+            response.Loot = fresh.Where(e => e.IsContainer != true && !PersistentLootGeneratePatch.IsQuest(e)).ToList();
+            response.Count = response.Loot.Count;
+            var wanted = new HashSet<string>(request.Containers ?? []);
+            response.Containers = fresh.Where(e => e.IsContainer == true && e.Id != null && wanted.Contains(e.Id)).ToList();
+            if (wanted.Count > 0)
+            {
+                ProLog.Info("TEST rolling loot: " + response.Containers.Count + " of " + wanted.Count + " asked container(s) in the fresh map (" + fresh.Count(e => e.IsContainer == true) + " containers there) - ok.");
+            }
+            var profile = sessionId.ToString();
+            var now = Hours(profile) + Math.Clamp(request.RaidHours, 0, 240);
+            // the bodies the client names (own, searched, not marked): which have had their time and go now
+            var hoursToGo = ProRules.Config.PersistentSearchedBodyHours;
+            var times = BodyTimes(profile, request.Map);
+            foreach (var id in request.Searched)
+            {
+                if (!times.ContainsKey(id))
+                {
+                    times[id] = now;
+                }
+
+                if (hoursToGo > 0 && now - times[id] >= hoursToGo)
+                {
+                    response.Gone.Add(id);
+                }
+            }
+
+            WriteBodyTimes(profile, request.Map, times);
+            var held = BodyItems(profile, request.Map);
+            response.Dropped = response.Gone.Where(held.ContainsKey).ToDictionary(id => id, id => held[id]);
+            // the cars in the running raid too (author 2026-11-30), wherever the player is
+            var stamp = System.IO.Path.Combine(Dir(profile), Safe(request.Map) + ".fueltime");
+            if (ProRules.Config.PersistentFuelHours > 0 && File.Exists(stamp) && double.TryParse(File.ReadAllText(stamp), System.Globalization.CultureInfo.InvariantCulture, out var rolled) && now - rolled >= ProRules.Config.PersistentFuelHours)
+            {
+                response.Fuel = true;
+                File.WriteAllText(stamp, now.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                File.Delete(System.IO.Path.Combine(Dir(profile), Safe(request.Map) + ".cars.json"));
+                ProLog.Info("TEST fuel: the cars of " + request.Map + " are rolled anew in the raid after " + Math.Round(now - rolled, 1) + " h - ok.");
+            }
+            else if (!File.Exists(stamp))
+            {
+                Directory.CreateDirectory(Dir(profile));
+                File.WriteAllText(stamp, now.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+
+            var loose = LooseTimes(profile, request.Map);
+            foreach (var id in request.Loose ?? [])
+            {
+                if (!loose.ContainsKey(id))
+                {
+                    loose[id] = now;
+                }
+
+                if (Over(loose[id], now))
+                {
+                    response.LooseGone.Add(id);
+                }
+            }
+
+            WriteLooseTimes(profile, request.Map, loose);
+
+            response.Due = KeyDoors(profile, request.Map).Where(d => now - d.Value >= ProRules.Config.PersistentLockedRoomHours).Select(d => d.Key).ToList();
+            ProLog.Info("TEST rolling loot: fresh generation of " + request.Map + " with " + response.Count + " loose place(s), " + response.Due.Count + " locked room(s) due, " + response.Gone.Count + " of " + request.Searched.Count + " searched bod(ies) over their time - ok.");
+        }
+        catch (Exception e)
+        {
+            ProLog.Error("rolling loot", e);
+            response.Ok = false;
+            response.Error = e.GetType().Name + ": " + e.Message;
+        }
+
+        return response;
+    }
+
+    private static List<SpawnpointTemplate> FilterCorpses(List<SpawnpointTemplate> list, double now)
     {
         foreach (var entry in list)
         {
@@ -348,7 +661,7 @@ public static class ProPersistentLoot
                 continue;
             }
 
-            if (!keep)
+            if (!keep || Expired(entry, now))
             {
                 continue;
             }
@@ -465,7 +778,7 @@ public static class ProPersistentLoot
                 return response;
             }
             if (File.Exists(meta) && File.Exists(file) && double.TryParse(File.ReadAllText(meta).Trim(), System.Globalization.CultureInfo.InvariantCulture, out var created)
-                && Hours(profile) - created < ProRules.Config.PersistentLootHours)
+                && (RollingOn || Hours(profile) - created < ProRules.Config.PersistentLootHours))
             {
                 response.Doors = Json.Deserialize<List<LootDoor>>(File.ReadAllText(file)) ?? [];
                 var markers = System.IO.Path.Combine(Dir(profile), Safe(request.Map) + ".markers.json");
@@ -479,7 +792,7 @@ public static class ProPersistentLoot
                 {
                     // the bodies of the kept loot (limited by the settings), for the red and white markers of the map
                     var list = Json.Deserialize<List<SpawnpointTemplate>>(File.ReadAllText(lootFile)) ?? [];
-                    foreach (var entry in FilterCorpses(list).Where(e => e.ExtensionData != null && e.ExtensionData.ContainsKey("ProCorpse")))
+                    foreach (var entry in FilterCorpses(list, Hours(profile)).Where(e => e.ExtensionData != null && e.ExtensionData.ContainsKey("ProCorpse")))
                     {
                         response.Bodies.Add(new LootBody
                         {
@@ -492,7 +805,26 @@ public static class ProPersistentLoot
                 }
 
                 var cars = System.IO.Path.Combine(Dir(profile), Safe(request.Map) + ".cars.json");
-                if (File.Exists(cars))
+                // all cars of the map are rolled anew after some hours, also the emptied ones: the client gets no kept amounts then
+                var stamp = System.IO.Path.Combine(Dir(profile), Safe(request.Map) + ".fueltime");
+                var rollAnew = false;
+                if (!File.Exists(stamp) || !double.TryParse(File.ReadAllText(stamp), System.Globalization.CultureInfo.InvariantCulture, out var rolled))
+                {
+                    File.WriteAllText(stamp, Hours(profile).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                }
+                else if (ProRules.Config.PersistentFuelHours > 0 && Hours(profile) - rolled >= ProRules.Config.PersistentFuelHours)
+                {
+                    rollAnew = true;
+                    File.WriteAllText(stamp, Hours(profile).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    if (File.Exists(cars))
+                    {
+                        File.Delete(cars);
+                    }
+
+                    ProLog.Info("TEST fuel: the cars of " + request.Map + " are rolled anew after " + Math.Round(Hours(profile) - rolled, 1) + " h - ok.");
+                }
+
+                if (!rollAnew && File.Exists(cars))
                 {
                     response.Cars = Json.Deserialize<List<LootCar>>(File.ReadAllText(cars)) ?? [];
                 }
@@ -543,7 +875,14 @@ public static class ProPersistentLoot
                 created = (Fresh.TryGetValue(key, out var at) ? at : started).ToString(System.Globalization.CultureInfo.InvariantCulture);
             }
 
-            File.WriteAllText(System.IO.Path.Combine(dir, Safe(request.Map) + ".loot.json"), Json.Serialize(request.Loot) ?? "[]");
+            var lootPath = System.IO.Path.Combine(dir, Safe(request.Map) + ".loot.json");
+            StampBodies(profile, request.Map, request.Loot, lootPath, Hours(profile));
+            if (RollingOn)
+            {
+                StampLoose(profile, request.Map, request.Loot, Hours(profile));
+            }
+            StampKeyDoors(profile, request.Map, request.Doors);
+            File.WriteAllText(lootPath, Json.Serialize(request.Loot) ?? "[]");
             File.WriteAllText(meta, created);
             File.WriteAllText(System.IO.Path.Combine(dir, Safe(request.Map) + ".doors.json"), Json.Serialize(request.Doors) ?? "[]");
             File.WriteAllText(System.IO.Path.Combine(dir, Safe(request.Map) + ".cars.json"), Json.Serialize(request.Cars) ?? "[]");
@@ -560,6 +899,46 @@ public static class ProPersistentLoot
 
         return response;
     }
+}
+
+public sealed class RollingRequest : SPTarkov.Server.Core.Models.Utils.IRequestData
+{
+    /// <summary>The game's name of the map (bigmap, rezervbase ...).</summary>
+    public string Map { get; set; } = "";
+    /// <summary>The hours of the running raid so far.</summary>
+    public double RaidHours { get; set; }
+    /// <summary>The profile ids of the own bodies that are searched and have no Loot marker.</summary>
+    public List<string> Searched { get; set; } = [];
+    /// <summary>Containers that are to be filled up.</summary>
+    public List<string>? Containers { get; set; }
+    /// <summary>The ids of the loose things that are white (seen) and not near a Loot marker.</summary>
+    public List<string>? Loose { get; set; }
+}
+
+public sealed class RollingResponse
+{
+    public bool Ok { get; set; }
+    public string? Error { get; set; }
+    public int Count { get; set; }
+    public List<SpawnpointTemplate> Loot { get; set; } = [];
+    /// <summary>Doors with a key that are open long enough: locked again, then their room gets loot.</summary>
+    public List<string> Due { get; set; } = [];
+    /// <summary>Bodies whose time is over.</summary>
+    public List<string> Gone { get; set; } = [];
+    /// <summary>Per such body: what it held when first searched.</summary>
+    public Dictionary<string, List<string>> Dropped { get; set; } = [];
+    public List<SpawnpointTemplate> Containers { get; set; } = [];
+    /// <summary>The cars are to be rolled anew.</summary>
+    public bool Fuel { get; set; }
+    public List<string> LooseGone { get; set; } = [];
+}
+
+public sealed class BodyItemsRequest : SPTarkov.Server.Core.Models.Utils.IRequestData
+{
+    public string Map { get; set; } = "";
+    /// <summary>The profile id of the body.</summary>
+    public string Id { get; set; } = "";
+    public List<string> Items { get; set; } = [];
 }
 
 public sealed class LootKeepRequest : SPTarkov.Server.Core.Models.Utils.IRequestData
@@ -616,8 +995,12 @@ public sealed class PersistentLootGeneratePatch : AbstractPatch
             var quest = (__result ?? []).Where(IsQuest).ToList();
             var result = stored.Where(e => e.IsContainer == true || !IsQuest(e)).ToList();
             result.AddRange(quest);
+            // containers the kept loot does not have (kept before all containers stood on the map) come from the generation, with its content (author 2026-11-30)
+            var kept = new HashSet<string>(stored.Where(e => e.IsContainer == true && e.Id != null).Select(e => e.Id!));
+            var missing = (__result ?? []).Where(e => e.IsContainer == true && e.Id != null && !kept.Contains(e.Id) && !IsQuest(e)).ToList();
+            result.AddRange(missing);
             __result = result;
-            ProLog.Info("TEST persistent loot: " + quest.Count + " quest item(s) of the map added to the kept loot - ok.");
+            ProLog.Info("TEST persistent loot: " + quest.Count + " quest item(s) and " + missing.Count + " missing container(s) of the map added to the kept loot (" + kept.Count + " containers were kept) - ok.");
         }
         catch (Exception e)
         {
@@ -626,7 +1009,7 @@ public sealed class PersistentLootGeneratePatch : AbstractPatch
         }
     }
 
-    private static bool IsQuest(SpawnpointTemplate entry) =>
+    internal static bool IsQuest(SpawnpointTemplate entry) =>
         Items != null && (entry.Items ?? []).Any(i => Items.GetItem(i.Template).Value?.Properties?.QuestItem == true);
 }
 [Injectable(TypePriority = 100000)]
@@ -637,6 +1020,7 @@ public class ProPersistentLootStart(JsonUtil json, SPTarkov.Server.Core.Helpers.
         try
         {
             ProPersistentLoot.Json = json;
+            ProRaidLedger.Json = json;
             PersistentLootGeneratePatch.Items = items;
             new PersistentLootBeginPatch().Enable();
             new PersistentLootGeneratePatch().Enable();

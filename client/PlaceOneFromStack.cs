@@ -62,7 +62,7 @@ internal sealed class PlaceOneFromStackPatch : ModulePatch
         try
         {
             var before = item.StackObjectsCount;
-            if (await LocalTrade.Take(owner.Player, item, 1))
+            if (await LocalTrade.TakeForServer(owner.Player, item, 1))
             {
                 owner.ClearInteractionState();
                 Plugin.Log("TEST place one: " + item.ShortName.Localized() + ", one piece used up, " + (before - 1) + " left in the stack - ok.");

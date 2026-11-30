@@ -83,6 +83,30 @@ public static class ProSeen
         }
     }
 
+    /// <summary>Containers that got new things are not searched any more.</summary>
+    public static object Remove(MongoId sessionId, SeenRequest request)
+    {
+        try
+        {
+            lock (Gate)
+            {
+                var profile = sessionId.ToString();
+                var data = Load(profile);
+                if (data.TryGetValue(request.Map.ToLowerInvariant(), out var list) && list.RemoveAll(request.Ids.Contains) > 0)
+                {
+                    Save(profile, data);
+                }
+
+                return new { Ok = true };
+            }
+        }
+        catch (Exception e)
+        {
+            ProLog.Error("seen remove", e);
+            return new { Ok = false };
+        }
+    }
+
     /// <summary>The map is generated anew: nothing on it is searched.</summary>
     /// <summary>Clears the searched things of every map whose name matches (the wipe of the kept loot of a map).</summary>
     public static void ClearWhere(string profile, Func<string, bool> match)

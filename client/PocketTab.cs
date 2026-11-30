@@ -76,6 +76,10 @@ internal class PocketTabPatch : ModulePatch
             // a container or a body is open: the marker button sets a Loot marker; not for the own stash (the hideout crate, author 2026-11-26)
             var ownStash = lootItem != null && (lootItem == GamePlayerOwner.MyPlayer?.Profile?.Inventory?.Stash || lootItem.GetType().Name.IndexOf("Stash", StringComparison.OrdinalIgnoreCase) >= 0);
             ProMarkers.LootScreen = lootItem != null && !ownStash;
+            if (lootItem != null && !ownStash)
+            {
+                LootMarkers.Opened(lootItem);
+            }
             if (lootItem != null)
             {
                 Plugin.Log("Inventory open with a loot screen: " + lootItem.GetType().Name + " " + lootItem.TemplateId + (ownStash ? " (own stash, the marker button sets a POI)." : "."));

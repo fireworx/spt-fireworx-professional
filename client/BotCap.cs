@@ -17,6 +17,8 @@ namespace Professional;
 /// start) and ORBIT (lets far bots sleep). The cap of the game (BotSpawner.MaxBots) is read at every spawn, so it can be changed in the running raid. Every change is also written into the setting
 /// Half of the cap is for scavs, the rest (the odd one too) for PMCs (author 2026-11-29): the soft cap of ABPS is set while the raid runs, its settings file keeps its value.
 /// 'Max Bots - map' of ABPS (author 2026-11-29), so it counts directly at the next raid. Raising it only counts at the next spawn, lowering it removes nobody.
+/// Day and night cycle (author 2026-11-30): the cap of the moment follows the clock of the game, the full maximum at 12:00, nothing new at 0:00 (only a few so the map is not empty); it works without
+/// the bot mods too (then the maximum is what the game set). Bosses are not held back. Not on Factory, Labs and the Labyrinth.
 /// </summary>
 internal static class BotCap
 {
@@ -27,7 +29,10 @@ internal static class BotCap
 
     private static BotsController _bots;
     private static string _map;
-    private static int _cap;                 // 0 = not set by us yet
+    private static int _cap;                 // 0 = not set by us yet; what counts now (the maximum, lowered by the cycle)
+    private static int _max;                 // the daytime maximum: of the automatic cap, else of the game
+    private static int _gameMax;             // what the game (and ABPS) had set for this raid
+    private static float _cycleAt;
     private static float _startAt;
     private static float _sampled;
     private static int _peak;
@@ -63,6 +68,31 @@ internal static class BotCap
 
     private static bool On => Plugin.AutoBotCap && Installed;
 
+    private static bool CycleMap(string location) => Maps.Contains(location) && location != "laboratory" && !location.StartsWith("factory4", StringComparison.Ordinal);
+
+    private static bool Cycle => Plugin.BotDayNightCycle && _location != null && CycleMap(_location);
+
+    /// <summary>The cycle holds the bots below the maximum right now.</summary>
+    internal static bool Reducing => _bots != null && _cap > 0 && _cap < _max;
+
+    private static float Hour()
+    {
+        var clock = Singleton<GameWorld>.Instance?.GameDateTime;
+        return clock == null ? 12f : (float)clock.Calculate().TimeOfDay.TotalHours;
+    }
+
+    // 0:00 = 0, 12:00 = 1, straight up and down; never 0 as a cap, the game would take that as no limit
+    private static int Effective()
+    {
+        if (!Cycle)
+        {
+            return _max;
+        }
+
+        var share = 1f - Mathf.Abs(Hour() - 12f) / 12f;
+        return Mathf.Max(1, Mathf.Max(Mathf.Min(Plugin.BotNightMinimum, _max), Mathf.RoundToInt(_max * share)));
+    }
+
     /// <summary>The raid has set its cap (ABPS has changed it before us): remember the controller and put in the value kept for the map.</summary>
     internal static void RaidSettings(BotsController bots)
     {
@@ -70,7 +100,67 @@ internal static class BotCap
         _bots = bots;
         _map = null;
         _cap = 0;
+        _max = 0;
+        _location = null;
+        _gameMax = 0;
+        _startTried = false;
+        BossesTold.Clear();
         Restart(Warmup);
+    }
+
+    private static bool _startTried;
+    internal static readonly HashSet<WildSpawnType> BossesTold = new HashSet<WildSpawnType>();
+
+    /// <summary>Before the game measures a spawn against its cap (the first time long before the raid counts as running).</summary>
+    internal static void BeforeSpawnCheck(BotSpawner spawner)
+    {
+        if (_bots == null || spawner == null || !ReferenceEquals(_bots.BotSpawner, spawner) || _map != null)
+        {
+            return;
+        }
+
+        if (!_startTried)
+        {
+            AtStart();
+        }
+        else if (_cap > 0 && spawner.MaxBots != _cap)
+        {
+            Set(_cap); // set again by the game meanwhile
+        }
+    }
+
+    // the cycle counts from the first spawns on: the starting bots of a night raid are held back too (the rest follows once the raid runs, see Start)
+    private static void AtStart()
+    {
+        try
+        {
+            var location = Singleton<GameWorld>.Instance?.LocationId?.ToLowerInvariant();
+            if (location == null || _bots.BotSpawner.MaxBots <= 0 || Singleton<GameWorld>.Instance.GameDateTime == null)
+            {
+                return; // too early, the next spawn check asks again
+            }
+
+            _startTried = true;
+            if (!Plugin.BotDayNightCycle || !CycleMap(location))
+            {
+                Plugin.Log("TEST bot cycle: not on at the start (" + location + ") - ok.");
+                return;
+            }
+
+            _location = location;
+            _gameMax = _bots.BotSpawner.MaxBots;
+            _max = On ? Clamp(location, Load().TryGetValue(location, out var kept) ? kept : StartCap) : _gameMax;
+            if (_max > 0)
+            {
+                Set(Effective());
+                Plugin.Log("TEST bot cycle: at the start " + Hour().ToString("0.0") + " h, cap " + _cap + " of " + _max + " - ok.");
+            }
+        }
+        catch (Exception e)
+        {
+            _startTried = true;
+            Plugin.LogError("Bot cycle at the start: " + e.Message);
+        }
     }
 
     private static void Restart(float wait)
@@ -108,9 +198,20 @@ internal static class BotCap
             return;
         }
 
-        if (!On || _bots.BotSpawner == null)
+        if (_bots.BotSpawner == null)
+        {
+            return;
+        }
+
+        if (!On && !Plugin.BotDayNightCycle)
         {
             RestoreSoftCap();
+            if (_map != null && _gameMax > 0)
+            {
+                Set(_gameMax); // switched off in the raid: the game's own again
+                _map = null;
+            }
+
             return;
         }
 
@@ -122,15 +223,26 @@ internal static class BotCap
                 return;
             }
 
-            if (_bots.BotSpawner.MaxBots != _cap)
+            if (Time.unscaledTime >= _cycleAt)
             {
-                Apply(_cap);
+                _cycleAt = Time.unscaledTime + 10f;
+                Follow();
             }
 
-            if (Time.unscaledTime >= _shareAt)
+            if (_bots.BotSpawner.MaxBots != _cap)
+            {
+                Set(_cap);
+            }
+
+            if (Installed && Time.unscaledTime >= _shareAt)
             {
                 _shareAt = Time.unscaledTime + 5f;
                 HoldScavShare();
+            }
+
+            if (!On)
+            {
+                return; // only the cycle: nothing is measured
             }
 
             // only while playing: not in a menu or the inventory, not in another window
@@ -199,10 +311,44 @@ internal static class BotCap
         }
 
         _map = map;
-        var game = _bots.BotSpawner.MaxBots; // what ABPS has set for this raid: ours counts
-        Apply(Clamp(_location, Load().TryGetValue(_location, out var kept) ? kept : StartCap));
-        WriteAbps(_cap);
-        Plugin.Log("TEST bots: " + map + " starts with a cap of " + _cap + " (the raid had " + game + "), target " + Plugin.BotTargetFps + " fps - ok.");
+        if (_gameMax <= 0)
+        {
+            _gameMax = _bots.BotSpawner.MaxBots; // what the game (and ABPS) has set for this raid
+        }
+
+        _cap = 0;
+        _max = On ? Clamp(_location, Load().TryGetValue(_location, out var kept) ? kept : StartCap) : _gameMax;
+        if (_max <= 0)
+        {
+            Plugin.Log("TEST bots: " + map + " has no bot cap of its own, left alone - ok.");
+            _bots = null;
+            return;
+        }
+
+        Follow();
+        if (On)
+        {
+            WriteAbps(_max);
+        }
+
+        Plugin.Log("TEST bots: " + map + " starts with a cap of " + _cap + " of " + _max + " (the raid had " + _gameMax + "), day and night cycle " + (Cycle ? "on" : "off") + ", automatic " + (On ? "on, target " + Plugin.BotTargetFps + " fps" : "off") + " - ok.");
+    }
+
+    /// <summary>The cap of the moment from the maximum and the clock.</summary>
+    private static void Follow()
+    {
+        var now = Effective();
+        if (now == _cap)
+        {
+            return;
+        }
+
+        var before = _cap;
+        Set(now);
+        if (Cycle && before > 0)
+        {
+            Plugin.Log("TEST bot cycle: " + Hour().ToString("0.0") + " h, cap " + before + " -> " + now + " of " + _max + " - ok.");
+        }
     }
 
     /// <summary>Writes the cap into the setting of ABPS for the map (its range is 1 to 50), so the next raid starts with it.</summary>
@@ -358,7 +504,7 @@ internal static class BotCap
         return Mathf.Clamp(cap, Mathf.Min(Plugin.BotCapMinimum, max), max);
     }
 
-    private static void Apply(int cap)
+    private static void Set(int cap)
     {
         _cap = cap;
         _bots._maxCount = cap;
@@ -380,7 +526,7 @@ internal static class BotCap
         Floor(out var target);
         var median = Median();
         _peak = Mathf.Max(_peak, _bots.BotSpawner.AllBotsWithLoaded);
-        var up = median >= target * 0.98f && _peak >= _cap - 1; // 0.98: a frame limit at the target never reads quite as high
+        var up = median >= target * 0.98f && _peak >= _max - 1; // against the maximum, so at night (cycle) it never goes up; 0.98: a frame limit at the target never reads quite as high
         Change(up ? 1 : 0, "window of " + Plugin.BotCheckMinutes + " min, target " + target.ToString("0") + " fps");
     }
 
@@ -408,25 +554,69 @@ internal static class BotCap
         var scavs = ai.Count(IsScav);
         var pmcs = ai.Count(IsPmc);
 
-        var before = _cap;
+        var before = _max;
         if (step != 0)
         {
-            // down: below what is alive now, else a lower cap changes nothing (author 2026-11-29)
-            Apply(Clamp(_location, step < 0 ? Mathf.Min(_cap, alive) + step : _cap + step));
+            // down: below what is alive now, else a lower cap changes nothing (author 2026-11-29); while the cycle holds the bots back the alive ones say nothing about the maximum
+            _max = Clamp(_location, step < 0 && _cap >= _max ? Mathf.Min(_max, alive) + step : _max + step);
+            Follow();
             _quietUntil = Time.unscaledTime + Quiet;
         }
 
-        if (_cap != before)
+        if (_max != before)
         {
-            WriteAbps(_cap);
-            Save(_location, _cap);
-            NotificationGate.Message("Bot cap " + (_cap > before ? "up" : "down") + ": " + before + " -> " + _cap + " (" + median.ToString("0") + " fps)");
+            WriteAbps(_max);
+            Save(_location, _max);
+            NotificationGate.Message("Bot cap " + (_max > before ? "up" : "down") + ": " + before + " -> " + _max + " (" + median.ToString("0") + " fps)");
         }
 
         Plugin.Log("TEST bots: " + _map + " " + why + "; median " + median.ToString("0") + " fps (1% low " + low.ToString("0") + "); bots " + alive + " (peak " + _peak + "), alive " + ai.Count
-                   + ", awake " + awake + ", asleep " + (ai.Count - awake) + ", scavs " + scavs + ", pmcs " + pmcs + ", bosses and others " + (ai.Count - scavs - pmcs) + "; cap " + before + " -> " + _cap + " - ok.");
+                   + ", awake " + awake + ", asleep " + (ai.Count - awake) + ", scavs " + scavs + ", pmcs " + pmcs + ", bosses and others " + (ai.Count - scavs - pmcs) + "; maximum " + before + " -> " + _max + ", now " + _cap + " - ok.");
         Restart(0f);
     }
+}
+
+/// <summary>While the cycle holds the bots back, a boss still comes: its wave is not measured against the cap. PMCs and scavs are (SPT spawns PMCs as boss waves).</summary>
+internal class BotBossNightPatch : ModulePatch
+{
+    protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(BotBossSpawn), "Spawn");
+
+    [PatchPrefix]
+    private static void Prefix(BossLocationSpawn wave, BotSpawner ____spawner)
+    {
+        try
+        {
+            BotCap.BeforeSpawnCheck(____spawner);
+            if (wave == null || !BotCap.Reducing)
+            {
+                return;
+            }
+
+            var type = wave.BossType;
+            if (type == WildSpawnType.pmcUSEC || type == WildSpawnType.pmcBEAR || type == WildSpawnType.assault || type == WildSpawnType.marksman)
+            {
+                return;
+            }
+
+            wave.IgnoreMaxBots = true;
+            if (BotCap.BossesTold.Add(type))
+            {
+                Plugin.Log("TEST bot cycle: boss " + type + " comes although the cap is lowered - ok.");
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Bot cycle: boss: " + e.Message);
+        }
+    }
+}
+
+internal class BotSpawnCheckPatch : ModulePatch
+{
+    protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(BotSpawner), nameof(BotSpawner.CheckOnMax));
+
+    [PatchPrefix]
+    private static void Prefix(BotSpawner __instance) => BotCap.BeforeSpawnCheck(__instance);
 }
 
 internal class BotCapSettingsPatch : ModulePatch

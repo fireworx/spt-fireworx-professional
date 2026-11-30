@@ -159,7 +159,7 @@ internal static class ModHelp
         ["MOD SETTINGS"] = new[]
         {
             "All settings of the mod in sections. The ones in Immersion decide how much the game helps you, the Safety Switches turn single fixes off.",
-            "PERSISTENT LOOT shows how long the loot of each map is kept and can wipe it (two presses). Keeping can be switched off for single maps on the transit network (debug).",
+            "With the setting Rolling Loot (on by default) the loot of a map is kept for good: loose items renew in the raid, searched containers are emptied and filled anew (not those you put something into), and searched bodies and seen loose things left lying go after 12 raid hours unless a Loot marker is within 10 m, car fuel every 36 raid hours, also during the raid. PERSISTENT LOOT shows what is kept and can wipe it (two presses). Keeping can be switched off for single maps on the transit network (debug).",
             "PROFILES saves all settings under a name of your own on the server. SAVE, LOAD, UPDATE (two presses) and DELETE (two presses). PRESET profiles come with the mod.",
             "EMERGENCY leaves the raid and saves (two presses), for when the Exit and save entry of the menus is missing.",
             "DEBUG (admin): STASH BACKUPS lists the copies of your stash made at every start of the server; RESTORE (two presses) brings one back at the next start.",

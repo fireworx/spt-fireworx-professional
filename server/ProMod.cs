@@ -19,7 +19,7 @@ public class ModMetadata : IModMetadata
     public string ModGuid { get; init; } = "com.fireworx.professional";
     public string Name { get; init; } = "PROFESSIONAL";
     public string Author { get; init; } = "FireWorx";
-    public SemanticVersioning.Version Version { get; init; } = new("1.2.0");
+    public SemanticVersioning.Version Version { get; init; } = new("1.3.0");
     public SemanticVersioning.Range SptVersion { get; init; } = new("~4.1.6");
     public bool HasPrepatcher { get; init; }
     public string? Url { get; init; }
@@ -671,6 +671,26 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
             ValueTask.FromResult<object>(jsonUtil.Serialize(ProStash.Tidy(sessionID, profileHelper, services)) ?? "{}"),
         typeof(UnlockRequest) // body is ignored
     ),
+    new RouteAction<LedgerRequest>(
+        "/pro/raidledger/used",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProRaidLedger.Used(sessionID, payload)) ?? "{}")
+    ),
+    new RouteAction<LedgerRequest>(
+        "/pro/raidledger/start",
+        (_, _, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProRaidLedger.Start(sessionID, profileHelper, services, mailSend, outputHolder)) ?? "{}")
+    ),
+    new RouteAction<RollingRequest>(
+        "/pro/rolling/pool",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProPersistentLoot.Rolling(sessionID, payload, services)) ?? "{}")
+    ),
+    new RouteAction<BodyItemsRequest>(
+        "/pro/body/items",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProPersistentLoot.RememberBodyItems(sessionID, payload)) ?? "{}")
+    ),
     new RouteAction<LootKeepRequest>(
         "/pro/persistentloot/keep",
         (_, payload, sessionID, _, _) =>
@@ -771,6 +791,11 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
         "/pro/seen/add",
         (_, payload, sessionID, _, _) =>
             ValueTask.FromResult(jsonUtil.Serialize(ProSeen.Add(sessionID, payload)) ?? "{}")
+    ),
+    new RouteAction<SeenRequest>(
+        "/pro/seen/remove",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProSeen.Remove(sessionID, payload)) ?? "{}")
     ),
     new RouteAction<ProposeRequest>(
         "/pro/builds/candidates",

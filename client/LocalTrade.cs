@@ -458,6 +458,30 @@ namespace Professional
         public static bool HoldsThings(Item item) => item is CompoundItem compound && compound.Grids != null && compound.Grids.Any(g => g.Items.Any());
 
         /// <summary>Takes items away (hand-in, payment, material). A filled box is never taken: its content would be gone with it; only the delivery, which sends the content along, may.</summary>
+        /// <summary>
+        /// Take, for something the server keeps (paid at a station, put on the key ring, sent): the server is told, so that a thing that came out of the stash in this raid does not go back to
+        /// it as well when the raid never ends (author 2026-11-30).
+        /// </summary>
+        public static async Task<bool> TakeForServer(Player player, Item item, int count, bool withContent = false)
+        {
+            var used = item.GetAllItems().Select(x => new { Id = (string)x.Id, Tpl = (string)x.TemplateId, Count = ReferenceEquals(x, item) ? count : x.StackObjectsCount }).ToList();
+            if (!await Take(player, item, count, withContent))
+            {
+                return false;
+            }
+
+            try
+            {
+                await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/raidledger/used", Newtonsoft.Json.JsonConvert.SerializeObject(new { Used = used }));
+            }
+            catch (Exception e)
+            {
+                Plugin.LogError("Raid ledger: the server was not told what was used: " + e.Message);
+            }
+
+            return true;
+        }
+
         public static async Task<bool> Take(Player player, Item item, int count, bool withContent = false)
         {
             if (!withContent && HoldsThings(item))

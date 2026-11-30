@@ -71,6 +71,14 @@ public static class VehicleFuel
     }
 
     /// <summary>The kept state of the cars of this map arrived (the cars are created from it from now on).</summary>
+    /// <summary>Every car of the raid gets a new amount the next time it is looked at, also the emptied ones (rolling loot).</summary>
+    internal static void Renew()
+    {
+        Plugin.Log("TEST fuel: " + Cars.Count + " car(s) looked at and " + Remembered.Count + " kept amount(s) are rolled anew - ok.");
+        Cars.Clear();
+        Remembered.Clear();
+    }
+
     internal static void Remember(Newtonsoft.Json.Linq.JArray cars)
     {
         Remembered.Clear();

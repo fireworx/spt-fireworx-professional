@@ -40,6 +40,11 @@
   "PersistentLootHours": 48,
   "PersistentCorpses": true,
   "PersistentCorpsesOthers": 15,
+  "PersistentFuelHours": 36,
+  // a body you shot, searched and did not mark (Loot marker) is removed after this many raid hours; 0 = never
+  "PersistentSearchedBodyHours": 12,
+  // rolling loot: a locked room gets new loot (and its door is locked again) this many raid hours after it was opened
+  "PersistentLockedRoomHours": 24,
   "ImmersionDeath": false,
   "KeepSpecialSlotsOnDeath": true,
   "HandoverIgnoresFoundInRaid": true

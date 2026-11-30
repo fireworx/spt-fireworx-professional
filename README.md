@@ -81,6 +81,14 @@ Taking and sending items gives no Looting/Searching XP either.
 * **Everyone Fights Everyone** (section Bots, on by default): bots only spare the members of their own group.
 * **Labyrinth:** the boss carries the keys that have no other source.
 
+## Living maps
+
+* **Rolling Loot** (on by default): the loot of a map is kept for good. In the raid loose loot comes back far from you, searched containers are emptied and filled anew (not those you put something into), car fuel is rolled anew every 36 raid hours.
+* **What goes:** searched bodies, and loot you have seen and left lying, after 12 raid hours. Within 10 m of a Loot marker things stay.
+* **Loot amount:** `Loose Loot Percent` and `Container Loot Percent` (default 50 %). Every container stands on every map.
+* **Day Night Bot Cycle** (section Bots, on by default): the full bot cap at noon, only a few at midnight.
+* **Raid that never ends:** after a crash what you took out of the stash is back in it.
+
 ## Quests by map
 
 `Quests by map` (in the hideout menu and at every trader) lists the quests you can accept now and the ones in progress, sorted by the

@@ -65,6 +65,14 @@ internal static class Incompatible
         try
         {
             var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/incompatible", "{}"));
+            // once at the start of the game: a raid that never ended gives back to the stash what left it (author 2026-11-30)
+            var ledger = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/raidledger/start", "{}"));
+            if (((int?)ledger["Restored"] ?? 0) > 0)
+            {
+                Plugin.Log("TEST raid ledger: " + ledger["Restored"] + " thing(s) of the unfinished raid are back in the stash - ok.");
+                NotificationGate.Message("The last raid never ended: " + ledger["Restored"] + " item(s) you took out of the stash in it are back there.");
+            }
+
             _server = (reply["Mods"] as JArray ?? new JArray()).Select(m => (string)m).ToList();
             if (_server.Count > 0)
             {

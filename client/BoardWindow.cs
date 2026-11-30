@@ -239,7 +239,7 @@ public static class BoardWindow
                 }
 
                 var take = Math.Min(left, stack.StackObjectsCount);
-                if (!await LocalTrade.Take(player, stack, take))
+                if (!await LocalTrade.TakeForServer(player, stack, take))
                 {
                     NotificationGate.Warn("Could not take " + name + " out of your inventory.");
                     return false;

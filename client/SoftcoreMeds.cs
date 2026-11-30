@@ -461,6 +461,7 @@ public static class SoftcoreDirect
                 chain = true; // after this plan the next need is looked at until the body is healed (author 2026-11-25: heal from start to end)
             }
 
+            _pressed = item; // the item of the key, before another one is chosen
             if (item is FoodDrink && Plugin.AutoFood && AutoFood.FromKey(item))
             {
                 // any food or drink is the trigger of the eat key: the need decides, the items of the quick slots are used last (AutoFood)
@@ -486,12 +487,14 @@ public static class SoftcoreDirect
             {
                 amount = Mathf.Clamp(amount, 0f, food.HpPercent / food.MaxResource);
                 // only as much as the body needs (author 2026-11-25): the energy or water that is missing, not more than the item gives
-                var needed = item is FoodDrink eaten && !AutoFood.ByHand(eaten) ? NeededAmount(health, eaten) : null;
+                // the eat key fills up to the limit of the setting only; from the inventory up to full
+                var upTo = item is FoodDrink && Plugin.AutoFood && AutoFood.FromKey(_pressed ?? item) ? Plugin.AutoFoodLimit / 100f : 1f;
+                var needed = item is FoodDrink eaten && !AutoFood.ByHand(eaten) ? NeededAmount(health, eaten, upTo) : null;
                 if (needed.HasValue)
                 {
-                    if (needed.Value <= 0.001f)
+                    if (needed.Value <= 0.001f || (upTo < 1f && AutoFood.Nearly(health)))
                     {
-                        NotificationGate.Message("Nothing to eat or drink right now.");
+                        NotificationGate.Message("Nothing to eat or drink right now.   " + AutoFood.Status(health) + (upTo < 1f ? "   (limit " + Plugin.AutoFoodLimit + " %)" : ""));
                         Plugin.Log("Instant use: " + item.ShortName.Localized() + " not used, energy and water are full.");
                         Fail(callback);
                         return true;
@@ -524,7 +527,7 @@ public static class SoftcoreDirect
     /// How much of a food or drink item the body needs: the fraction of the whole item that brings the energy or water that is missing (the larger of the two when the item gives
     /// both), or null when the item does not raise energy or water (alcohol, things with only harmful effects): then the amount of the game stays.
     /// </summary>
-    private static float? NeededAmount(ActiveHealthController health, FoodDrink item)
+    private static float? NeededAmount(ActiveHealthController health, FoodDrink item, float upTo)
     {
         var effects = item.HealthEffectsComponent?.HealthEffects;
         if (effects == null)
@@ -535,12 +538,12 @@ public static class SoftcoreDirect
         float? need = null;
         if (effects.TryGetValue(EHealthFactorType.Energy, out var energy) && energy.Value > 0f)
         {
-            need = Mathf.Max(need ?? 0f, (health.Energy.Maximum - health.Energy.Current) / energy.Value);
+            need = Mathf.Max(need ?? 0f, Mathf.Max(0f, health.Energy.Maximum * upTo - health.Energy.Current) / energy.Value);
         }
 
         if (effects.TryGetValue(EHealthFactorType.Hydration, out var water) && water.Value > 0f)
         {
-            need = Mathf.Max(need ?? 0f, (health.Hydration.Maximum - health.Hydration.Current) / water.Value);
+            need = Mathf.Max(need ?? 0f, Mathf.Max(0f, health.Hydration.Maximum * upTo - health.Hydration.Current) / water.Value);
         }
 
         return need;
@@ -570,6 +573,8 @@ public static class SoftcoreDirect
             Plugin.LogError("Instant use (callback): " + e.Message);
         }
     }
+
+    private static Item _pressed;
 
     private sealed class Run
     {
@@ -677,7 +682,18 @@ public static class SoftcoreDirect
                 return true;
             }
 
-            return _health.DoMedEffect(_item, part, _amount) != null;
+            return Applied(_health.DoMedEffect(_item, part, _amount) != null);
+        }
+
+        // food and drink: the status is shown once the item has really been taken, after its waiting time (author 2026-11-30)
+        private bool Applied(bool done)
+        {
+            if (done && _item is FoodDrink)
+            {
+                AutoFood.ShowStatus(_health);
+            }
+
+            return done;
         }
 
         // after the waiting time: the part at the head of the queue is treated at once
@@ -685,7 +701,7 @@ public static class SoftcoreDirect
         {
             try
             {
-                if (!_queue.TryPeek(out var part) || _health.DoMedEffect(_item, part, _amount) == null)
+                if (!_queue.TryPeek(out var part) || !Applied(_health.DoMedEffect(_item, part, _amount) != null))
                 {
                     _health.EffectRemovedEvent -= OnRemoved;
                     if (Chain && part != EBodyPart.Common)

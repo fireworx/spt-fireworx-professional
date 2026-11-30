@@ -40,6 +40,12 @@ public sealed class ProRulesConfig
     /// <summary>The bodies of dead bots stay with the kept loot (author 2026-11-24): all bodies of bots the player shot plus <see cref="PersistentCorpsesOthers"/> other bodies (the ones nearest to the player when the raid ended). Off if it costs too much performance.</summary>
     public bool PersistentCorpses { get; set; } = true;
     public int PersistentCorpsesOthers { get; set; } = 15;
+    /// <summary>A body you searched and did not mark with a Loot marker is removed after this many world hours (raid time and sleep); 0 = never (author 2026-11-30).</summary>
+    public int PersistentSearchedBodyHours { get; set; } = 12;
+    /// <summary>Rolling loot: a room behind a door with a key gets new loot, and the door is locked again, this many world hours after it was opened (author 2026-11-30).</summary>
+    public int PersistentLockedRoomHours { get; set; } = 24;
+    /// <summary>All cars of a map are rolled anew (fuel) after this many world hours; 0 = never (author 2026-11-30).</summary>
+    public int PersistentFuelHours { get; set; } = 36;
     /// <summary>Softcore death: after a death in a raid everything carried stays as it was, health, energy and water are full again.
     /// After a death you wake up at your hideout. Needs a server restart.</summary>
     public bool ImmersionDeath { get; set; }
@@ -59,6 +65,11 @@ public sealed class RulesRequest : SPTarkov.Server.Core.Models.Utils.IRequestDat
     public double BitcoinSeconds { get; set; }
     /// <summary>Hours of raid time the kept loot of a map stays (the setting Loot Stays Hours of the client); 0 uses pro.json.</summary>
     public double LootHours { get; set; }
+    /// <summary>The setting Rolling Loot of the client (null keeps the last value).</summary>
+    public bool? RollingLoot { get; set; }
+    /// <summary>The settings Loose and Container Loot Percent of the client (null keeps the last value).</summary>
+    public int? LooseLootPercent { get; set; }
+    public int? ContainerLootPercent { get; set; }
     /// <summary>The multiplier of the ammo stacks (setting Ammo Stack Multiplier of the client): Tidy up merges ammo up to the original stack size times this; 0 keeps the last value.</summary>
     public int AmmoStacks { get; set; }
     /// <summary>The multiplier of the barter item stacks (setting Barter Stack Multiplier of the client); Tidy up merges barter items up to this many (1 = they do not stack).</summary>
@@ -95,11 +106,19 @@ public class ProRules(HideoutTable table) : IOnLoad
 
     private static ProRulesConfig Read()
     {
+        // parts of the mod start at the same load order as the loader of the config: whoever asks first must still get the file, not the defaults (author 2026-11-30)
+        if (Professional.Server.Core.Config.ProConfig.ConfigPath.Length == 0)
+        {
+            Professional.Server.Core.Config.ProConfig.Initialize();
+        }
+
         var path = Professional.Server.Core.Config.ProConfig.ConfigPath;
         var options = new JsonSerializerOptions { ReadCommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true, PropertyNameCaseInsensitive = true };
         try
         {
-            return File.Exists(path) ? JsonSerializer.Deserialize<ProRulesConfig>(File.ReadAllText(path), options) ?? new ProRulesConfig() : new ProRulesConfig();
+            var read = File.Exists(path) ? JsonSerializer.Deserialize<ProRulesConfig>(File.ReadAllText(path), options) ?? new ProRulesConfig() : new ProRulesConfig();
+            ProLog.Info("TEST config: pro.json read, searched bodies " + read.PersistentSearchedBodyHours + " h, locked rooms " + read.PersistentLockedRoomHours + " h, loot stays " + read.PersistentLootHours + " h - ok.");
+            return read;
         }
         catch (Exception e)
         {
@@ -187,6 +206,16 @@ public class ProRules(HideoutTable table) : IOnLoad
             if (request.MedStacks >= 1)
             {
                 MedStacks = request.MedStacks;
+            }
+
+            if (request.LooseLootPercent.HasValue && request.ContainerLootPercent.HasValue)
+            {
+                ProAllContainers.SetAmounts(request.LooseLootPercent.Value, request.ContainerLootPercent.Value);
+            }
+
+            if (request.RollingLoot.HasValue)
+            {
+                ProPersistentLoot.RollingOn = request.RollingLoot.Value;
             }
 
             if (request.LootHours >= 1 && Math.Abs(Config.PersistentLootHours - request.LootHours) > 0.001)

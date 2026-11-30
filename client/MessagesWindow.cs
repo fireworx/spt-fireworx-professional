@@ -428,7 +428,9 @@ internal static class MessagesWindow
             }
         }
 
-        Plugin.Log("TEST messages window: take check, " + _senders.Count(s => s.Box != null) + " sender box(es), " + target.Count + " item(s) in the target, " + changes.Count + " to take off the messages - ok.");
+        var listed = _senders.Where(s => s.Box != null).SelectMany(s => s.Notes.SelectMany(n => n.Items).Where(i => s.Built.ContainsKey(i.Id)).Select(i => (Sender: s, Item: i))).ToList();
+        Plugin.Log("TEST messages window: take check, " + _senders.Count(s => s.Box != null) + " sender box(es), " + listed.Count + " message item(s) of which " + listed.Count(x => LiesIn(x.Item, x.Sender.Box)) + " lie in their box, "
+                   + target.Count + " item(s) in the target, " + changes.Count + " to take off the messages - ok.");
         if (changes.Count == 0)
         {
             return;
@@ -696,12 +698,47 @@ internal static class MessagesWindow
         }
     }
 
-    /// <summary>Every frame: Escape closes the window.</summary>
+    private static float _dropCheckAt;
+
+    /// <summary>
+    /// After every drop (the mouse button let go) the messages give up in the background what has left them, as a purchase or a move into the stash counts at once (author 2026-11-30: the
+    /// check at closing alone missed takes). The window is not built anew; nothing can be put back into a message, so nothing can get lost by it.
+    /// </summary>
+    private static async void DropCheck()
+    {
+        _dropCheckAt = 0f;
+        try
+        {
+            await TakeCheck();
+            var sender = _senders.FirstOrDefault(s => s.Id == _selected);
+            if (_canvas != null && !_closing && sender != null && sender.Box == null)
+            {
+                FillMiddle(); // a part split off stays with the message: its box is built again
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Messages window: check after a drop: " + e.Message);
+        }
+    }
+
+    /// <summary>Every frame: Escape closes the window; after a drop the take check runs.</summary>
     public static void Tick()
     {
         if (_canvas == null)
         {
+            _dropCheckAt = 0f;
             return;
+        }
+
+        if (_transfer && (_stash != null || _carried) && (Input.GetMouseButtonUp(0) || Input.GetMouseButtonUp(1)))
+        {
+            _dropCheckAt = Time.unscaledTime + 0.3f; // the move of the game is through by then
+        }
+
+        if (_dropCheckAt > 0f && Time.unscaledTime >= _dropCheckAt && !Input.GetMouseButton(0) && !_closing && !_taking && !_takingAll)
+        {
+            DropCheck();
         }
 
         if (GamePlayerOwner.MyPlayer == null)

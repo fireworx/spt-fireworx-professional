@@ -296,7 +296,7 @@ public static class StandsWindow
                 upd["StackObjectsCount"] = 1;
             }
 
-            if (!await LocalTrade.Take(player, item, count))
+            if (!await LocalTrade.TakeForServer(player, item, count))
             {
                 NotificationGate.Warn("Could not take " + name + " out of your inventory.");
                 return false;

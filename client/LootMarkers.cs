@@ -70,6 +70,7 @@ internal static class LootMarkers
             _fallbackDone = false;
             SeenPlayers.Clear();
             SearchedNow.Clear();
+            Renewed.Clear();
             ContainerState.Clear();
             ContainerBounds.Clear();
             Sight.Clear();
@@ -199,6 +200,67 @@ internal static class LootMarkers
         });
     }
 
+    // finding aid (author 2026-11-30): what makes a marker red, once per thing
+    private static readonly HashSet<int> RedTold = new HashSet<int>();
+
+    private static void TellRedBody(Player player, Player body)
+    {
+        try
+        {
+            var equipment = body.Profile.Inventory.Equipment;
+            var found = Enum.GetValues(typeof(EquipmentSlot)).Cast<EquipmentSlot>()
+                .Where(s => s != EquipmentSlot.SecuredContainer && s != EquipmentSlot.Scabbard)
+                .SelectMany(s => (equipment.GetSlot(s)?.ContainedItem?.GetAllItems() ?? Enumerable.Empty<Item>()).Where(i => i != null && Wished(player, i.TemplateId)).Select(i => i.ShortName.Localized() + " in " + s))
+                .Take(6);
+            Plugin.Log("TEST red marker: body of " + body.Profile.Nickname + ": " + string.Join(", ", found) + " - ok.");
+        }
+        catch (Exception e)
+        {
+            Plugin.Trace("Red marker: " + e.Message);
+        }
+    }
+
+    private static void TellRedLoose(Player player, Item item, Vector3 position)
+    {
+        try
+        {
+            var above = Physics.Raycast(position + Vector3.up * 1.5f, Vector3.down, out var hit, 3f, LayerMask.GetMask("HighPolyCollider", "LowPolyCollider", "Terrain")) ? hit.point.y - position.y : 0f;
+            var wished = string.Join(", ", item.GetAllItems().Where(i => Wished(player, i.TemplateId)).Select(i => i.ShortName.Localized()).Take(4));
+            Plugin.Log("TEST red marker: loose " + item.ShortName.Localized() + " (wished: " + wished + "), first floor from above lies " + above.ToString("0.00") + " m over it" + (above > 0.3f ? " (under the floor or covered)" : "") + " - ok.");
+        }
+        catch (Exception e)
+        {
+            Plugin.Trace("Red marker: " + e.Message);
+        }
+    }
+
+    /// <summary>A container got new things: it is yellow again.</summary>
+    internal static void Refilled(LootableContainer c)
+    {
+        SeenStore.Forget(c.Id);
+        SearchedNow.Remove(c.GetInstanceID());
+        ContainerState.Remove(c.GetInstanceID());
+        Renewed.Add(c.GetInstanceID());
+    }
+
+    private static readonly HashSet<int> Renewed = new HashSet<int>(); // filled up in this raid and not looked into since
+
+    // the game searches a container only once in a raid: a filled one counts as seen again when it is opened (author 2026-11-30: it stayed yellow)
+    internal static void Opened(Item root)
+    {
+        foreach (var c in Found.Values)
+        {
+            if (c != null && ReferenceEquals(c.ItemOwner?.RootItem, root) && Renewed.Remove(c.GetInstanceID()))
+            {
+                SeenStore.Add(c.Id);
+                SearchedNow.Add(c.GetInstanceID());
+                ContainerState.Remove(c.GetInstanceID());
+                Plugin.Log("TEST loot markers: a filled up container was looked into, white again - ok.");
+                return;
+            }
+        }
+    }
+
     private static void Scan(Player player)
     {
         var here = player.Position;
@@ -222,7 +284,7 @@ internal static class LootMarkers
         foreach (var p in SeenPlayers)
         {
             var health = p.HealthController;
-            if (health == null || health.IsAlive || p.Transform == null)
+            if (health == null || health.IsAlive || p.Transform == null || !p.gameObject.activeInHierarchy) // switched off: removed by the rolling loot
             {
                 continue;
             }
@@ -232,6 +294,11 @@ internal static class LootMarkers
             if (Vector3.Distance(here, position) > BodyDistance)
             {
                 continue;
+            }
+
+            if (WishOn(player, p) && RedTold.Add(p.GetInstanceID()))
+            {
+                TellRedBody(player, p);
             }
 
             marks.Add(new Mark { Id = p.GetInstanceID(), Point = position + Vector3.up * 0.6f, Color = WishOn(player, p) ? Red : SeenStore.Has("body:" + p.ProfileId) ? White : Yellow, Limit = BodyDistance });
@@ -290,7 +357,7 @@ internal static class LootMarkers
 
                 var position = li.transform.position;
                 var away = Vector3.Distance(here, position);
-                if (away > QuestItemDistance)
+                if (away > Mathf.Max(QuestItemDistance, BodyDistance))
                 {
                     continue;
                 }
@@ -310,6 +377,21 @@ internal static class LootMarkers
                     continue; // worn or carried by someone, or lying on a body
                 }
 
+                // a body restored from an earlier raid has no dead player behind it: it is marked like any body, not as loose loot (author 2026-11-30: red for what is in its secure container)
+                if (li is Corpse corpse)
+                {
+                    if (away <= BodyDistance)
+                    {
+                        var equipment = item as InventoryEquipment;
+                        var wished = equipment != null && WishedAnywhere(player, li.GetInstanceID(), () => Enum.GetValues(typeof(EquipmentSlot)).Cast<EquipmentSlot>()
+                            .Where(s => s != EquipmentSlot.SecuredContainer && s != EquipmentSlot.Scabbard)
+                            .SelectMany(s => equipment.GetSlot(s)?.ContainedItem?.GetAllItems() ?? Enumerable.Empty<Item>()));
+                        marks.Add(new Mark { Id = li.GetInstanceID(), Point = position + Vector3.up * 0.6f, Color = wished ? Red : SeenStore.Has("body:" + corpse.PlayerProfileID) ? White : Yellow, Limit = BodyDistance });
+                    }
+
+                    continue;
+                }
+
                 Color color;
                 var quest = item.QuestItem || _questTemplates.Contains(item.TemplateId);
                 if (!quest && away > LooseDistance)
@@ -327,6 +409,10 @@ internal static class LootMarkers
                 if (WishedAnywhere(player, li.GetInstanceID(), () => item.GetAllItems())) // also a wished part on a weapon
                 {
                     color = Red;
+                    if (RedTold.Add(li.GetInstanceID()))
+                    {
+                        TellRedLoose(player, item, position);
+                    }
                 }
                 else
                 {
@@ -609,11 +695,12 @@ internal static class LootMarkers
     private static void MarkBody(Corpse corpse)
     {
         var profileId = corpse.PlayerProfileID;
-        TouchedBodies.Add(corpse.transform.position); // the map may show it (setting Map Hides Strangers' Bodies)
         if (!SeenStore.Has("body:" + profileId))
         {
-            SeenStore.Add("body:" + profileId);
+            SeenStore.Add("body:" + profileId); // the map shows it from now on (setting Map Hides Strangers' Bodies)
+            ProMarkers.Refreshed();
             Plugin.Log("Loot markers: body searched: " + profileId);
+            RollingLoot.RememberBody(corpse);
         }
     }
 
@@ -675,6 +762,16 @@ internal static class SeenStore
     private static float _next;
 
     public static bool Has(string id) => !string.IsNullOrEmpty(id) && Known.Contains(id);
+
+    /// <summary>Not searched any more (new things in it).</summary>
+    public static void Forget(string id)
+    {
+        if (!string.IsNullOrEmpty(id) && Known.Remove(id))
+        {
+            Pending.Remove(id);
+            RequestHandler.PostJsonAsync("/pro/seen/remove", JsonConvert.SerializeObject(new { Map = _map, Ids = new[] { id } }));
+        }
+    }
 
     public static void Add(string id)
     {

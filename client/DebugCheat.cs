@@ -79,7 +79,7 @@ internal static class DebugCheat
         On = true;
         DebugGhost.Keep = true;
         DebugGhost.Begin(player);
-        NotificationGate.Message("Debug god mode ON: invisible, immortal, unlimited ammo.");
+        NotificationGate.Message("Debug god mode ON: invisible, immortal, unlimited ammo, no hunger or thirst.");
         Plugin.Log("TEST debug god mode: on (" + DebugGhost.Report + ") - ok.");
     }
 

@@ -14,7 +14,7 @@ namespace Professional;
 /// Addon for the Profi mod: trader exits no longer end the raid, they offer the trader screen;
 /// the hideout exit offers a menu. Profi itself is not modified, its exfil trigger is patched on top.
 /// </summary>
-[BepInPlugin("com.fireworx.professional", "FireWorx-PROFESSIONAL", "1.3.0")]
+[BepInPlugin("com.fireworx.professional", "FireWorx-PROFESSIONAL", "1.4.0")]
 [BepInDependency("com.egbog.openbarters", BepInDependency.DependencyFlags.SoftDependency)]
 public class Plugin : BaseUnityPlugin
 {
@@ -38,7 +38,8 @@ public class Plugin : BaseUnityPlugin
     private static ConfigEntry<int> _staminaDrain;
     private static ConfigEntry<string> _siphonMilitaryWords, _siphonHeavyWords;
     private static ConfigEntry<float> _siphonMilitaryFactor, _siphonHeavyFactor;
-    private static ConfigEntry<bool> _dropBackpack, _dropVest, _dropWeapons, _dropHeadgear, _hideUnknownDoors, _inventoryHandsFix, _manualMarkLoot, _autoHeal, _autoFood, _noModAnim, _needAllParts, _handbookKnown, _showCrosshair;
+    private static ConfigEntry<int> _drainPercent;
+    private static ConfigEntry<bool> _dropBackpack, _dropVest, _dropWeapons, _dropHeadgear, _dropPockets, _deathGearStays, _hideUnknownDoors, _inventoryHandsFix, _manualMarkLoot, _autoHeal, _autoFood, _noModAnim, _needAllParts, _handbookKnown, _showCrosshair;
     private static ConfigEntry<int> _searchTime;
     private static ConfigEntry<int> _ammoWeight;
     private static ConfigEntry<float> _limitFactor;
@@ -113,6 +114,9 @@ public class Plugin : BaseUnityPlugin
     public static bool DropVestOnDeath => _dropVest?.Value ?? true;
     public static bool DropWeaponsOnDeath => _dropWeapons?.Value ?? true;
     public static bool DropHeadgearOnDeath => _dropHeadgear?.Value ?? true;
+    public static bool DropPocketsOnDeath => _dropPockets?.Value ?? true;
+    public static int DrainPercent => _drainPercent?.Value ?? 100;
+    public static bool DeathGearStays => _deathGearStays?.Value ?? true;
 
     /// <summary>The locked doors of the DynamicMaps map whose key the player does not know yet are left out (author 2026-11-24; default on).</summary>
     public static bool HideUnknownDoors => _hideUnknownDoors?.Value ?? true;
@@ -171,11 +175,12 @@ public class Plugin : BaseUnityPlugin
     public static KeyboardShortcut DebugMenuKey => _debugMenuKey?.Value ?? new KeyboardShortcut(KeyCode.F2);
     public static KeyboardShortcut DebugTravelKey => _debugTravelKey?.Value ?? new KeyboardShortcut(KeyCode.F3, KeyCode.LeftControl);
     private static ConfigEntry<bool> _rolling;
-    private static ConfigEntry<int> _rollingMinutes, _rollingDistance, _rollingPercent, _looseAmount, _containerAmount;
+    private static ConfigEntry<int> _rollingHours, _containerHours, _rollingDistance, _rollingPercent, _looseAmount, _containerAmount;
     public static int LooseLootPercent => _looseAmount?.Value ?? 50;
     public static int ContainerLootPercent => _containerAmount?.Value ?? 50;
     public static bool RollingLootOn => _rolling?.Value ?? false;
-    public static int RollingLootMinutes => _rollingMinutes?.Value ?? 10;
+    public static int LooseRefillHours => _rollingHours?.Value ?? 36;
+    public static int ContainerRefillHours => _containerHours?.Value ?? 36;
     public static int RollingLootDistance => _rollingDistance?.Value ?? 80;
     public static int RollingLootPercent => _rollingPercent?.Value ?? 80;
     private static ConfigEntry<bool> _everyoneFights;
@@ -370,6 +375,9 @@ public class Plugin : BaseUnityPlugin
         _dropVest = Config.Bind("Immersion Settings", "Lose Vest On Death", true, "The tactical vest / rig." + loseNote);
         _dropWeapons = Config.Bind("Immersion Settings", "Lose Weapons On Death", true, "The weapons (primary, secondary, holster, melee)." + loseNote);
         _dropHeadgear = Config.Bind("Immersion Settings", "Lose Headgear On Death", true, "The helmet and the head gear (mask, glasses, headset)." + loseNote);
+        _deathGearStays = Config.Bind("Immersion Settings", "Gear Lost On Death Stays", true, "On = what falls from you when you die stays where it lies until you take it. Off = it counts like other things you threw away and is removed after 12 raid hours unless a Loot marker is near (Rolling Loot).");
+        _drainPercent = Config.Bind("Immersion Settings", "Hunger And Thirst Drain", 100, new ConfigDescription("How fast energy and water run down by themselves, in percent of the game's own drain (100 = as the game does it, 50 = half as fast). Stimulants, wounds and food are not changed. In the debug god mode (F1) nothing runs down.", new AcceptableValueRange<int>(1, 100)));
+        _dropPockets = Config.Bind("Immersion Settings", "Lose Pockets On Death", true, "What is in your pockets (not the special slots)." + loseNote);
         _inventoryHandsFix = Config.Bind("Safety Switches", "No Weapon Animation In Inventory", true, "On = no weapon animation when the inventory opens or closes, and no shot with the inventory open. Turn it OFF to test if a problem with the hands (weapon cannot be selected, empty hands) comes from this.");
         _autoHeal = Config.Bind("Safety Switches", "Auto Heal Order", true, "On = any medical item on a quick slot (or used from the inventory) is the trigger: the add-on picks the item and the body part itself (heavy bleeding, light bleeding, fracture, blacked-out part, pain; the emptiest item first; a blacked-out part waits while a bleeding is there). Off = the item you use is used as it is.");
         _autoFood = Config.Bind("Safety Switches", "Auto Food Order", true, "On = any food or drink on a quick slot (or used from the inventory) is the trigger: the add-on picks what is missing more, energy or water, and uses the items that are not on a quick slot first, so the slot and its key stay. Off = the item you use is used as it is.");
@@ -523,7 +531,7 @@ public class Plugin : BaseUnityPlugin
         _debugTravelKey = Config.Bind(DebugSection, "Debug Travel Key", new KeyboardShortcut(KeyCode.F3, KeyCode.LeftControl),
             "Opens and closes the debug fast travel list (only when Debug Travel is on).");
         _debugMenu = Config.Bind(DebugSection, "Debug Menu", false, "The debug menu (key below): the door in front of you and the ghost mode (invisible to the bots and immortal while the menu is open). Off by default.");
-        _cheatKey = Config.Bind(DebugSection, "Debug God Mode Key", new KeyboardShortcut(KeyCode.F1), "Key that switches the debug god mode on and off in a raid (needs Debug Menu): invisible to the bots, immortal and unlimited ammo in the weapon in your hands.");
+        _cheatKey = Config.Bind(DebugSection, "Debug God Mode Key", new KeyboardShortcut(KeyCode.F1), "Key that switches the debug god mode on and off in a raid (needs Debug Menu): invisible to the bots, immortal, unlimited ammo in the weapon in your hands and no hunger or thirst.");
         _debugMenuKey = Config.Bind(DebugSection, "Debug Menu Key", new KeyboardShortcut(KeyCode.F2), "Key that opens and closes the debug menu in a raid (needs Debug Menu).");
         _markTransits = Config.Bind("Z Debug Markers", "Transit Points", true, "Raid map (DynamicMaps), only with Debug Menu on: a star at every transit point of this map.");
         _markArrivals = Config.Bind("Z Debug Markers", "Transit Arrivals", true, "Raid map (DynamicMaps), only with Debug Menu on: a star where a way to this map ends (Arrival from).");
@@ -543,8 +551,9 @@ public class Plugin : BaseUnityPlugin
         _botDropPercent = Config.Bind("Bots", "Drop Reserve Percent", 10, new ConfigDescription("How far below the target the frame rate may fall (10 percent of 60 = 54 fps).", new AcceptableValueRange<int>(0, 30)));
         _botDropSeconds = Config.Bind("Bots", "Drop After Seconds", 3, new ConfigDescription("How long the frame rate must stay below that before the cap goes down by 1. After a change it waits a minute.", new AcceptableValueRange<int>(1, 30)));
         _rolling = Config.Bind("Rolling Loot", "Rolling Loot", true,
-            "The loot of a map is kept for good; in the running raid free loose loot places far from you get new items again and again, up to a share of a fresh map, searched containers far away are emptied and filled anew every second time (not those you put something into), and car fuel is rolled anew every 36 raid hours. Loose items you have seen (white marker) and left lying are removed after 12 raid hours (pro.json), like searched bodies; within 10 m of a Loot marker they stay. Loot you have not seen is never taken away. Rooms behind doors with a key get loot only 24 raid hours after the door was opened (pro.json), and the door is locked again first.");
-        _rollingMinutes = Config.Bind("Rolling Loot", "Rolling Loot Minutes", 10, new ConfigDescription("Every so many minutes of a raid.", new AcceptableValueRange<int>(1, 60)));
+            "The loot of a map is kept for good; in the running raid free loose loot places far from you get new items again and again, up to a share of a fresh map, searched containers far away are emptied and filled anew (not those you put something into), each after its own refill hours, and car fuel is rolled anew every 36 raid hours. Loose items you have seen (white marker) and left lying are removed after 12 raid hours (pro.json), like searched bodies; within 10 m of a Loot marker they stay. Loot you have not seen is never taken away. Rooms behind doors with a key get loot only 24 raid hours after the door was opened (pro.json), and the door is locked again first.");
+        _rollingHours = Config.Bind("Rolling Loot", "Loose Loot Refill Hours", 36, new ConfigDescription("Every so many raid hours of the world (sleeping counts) a map gets new loose loot. Checked in the raid.", new AcceptableValueRange<int>(1, 100)));
+        _containerHours = Config.Bind("Rolling Loot", "Container Refill Hours", 36, new ConfigDescription("Every so many raid hours of the world searched containers far away are emptied and filled anew (not those you put something into). Checked in the raid.", new AcceptableValueRange<int>(1, 100)));
         _rollingDistance = Config.Bind("Rolling Loot", "Rolling Loot Distance", 80, new ConfigDescription("Only farther than this many metres from you.", new AcceptableValueRange<int>(20, 300)));
         _looseAmount = Config.Bind("Loot Amount", "Loose Loot Percent", 50, new ConfigDescription("How much loose loot is generated, in percent of what the server would make (other mods included). Counts for newly generated maps and for what Rolling Loot lays down; what lies already stays.", new AcceptableValueRange<int>(10, 200)));
         _containerAmount = Config.Bind("Loot Amount", "Container Loot Percent", 50, new ConfigDescription("How much is generated inside containers, in percent of what the server would make. Counts for newly generated maps, added containers and containers filled anew.", new AcceptableValueRange<int>(10, 200)));
@@ -590,6 +599,9 @@ public class Plugin : BaseUnityPlugin
         EnablePatch(new TransitTimePatch(), "TransitTimePatch");
         EnablePatch(new StackedUsePatch(), "StackedUsePatch");
         EnablePatch(new ThrownLootPatch(), "ThrownLootPatch");
+        EnablePatch(new EnergyDrainPatch(), "EnergyDrainPatch");
+        EnablePatch(new HydrationDrainPatch(), "HydrationDrainPatch");
+        EnablePatch(new RaidTimeSidePatch(), "RaidTimeSidePatch");
         EnablePatch(new QuickSlotUsePatch(), "QuickSlotUsePatch");
         EnablePatch(new BotCapSettingsPatch(), "BotCapSettingsPatch");
         EnablePatch(new BotBossNightPatch(), "BotBossNightPatch");

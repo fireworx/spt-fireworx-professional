@@ -189,6 +189,25 @@
                                       "5c0647fdd443bc2504c2d371"
                                   ],
                       "Default":  false
+                  },
+                  {
+                      "Map":  "reserve",
+                      "Key":  "wio:door_Reserve_Base_VOHR_Camps_00001",
+                      "Title":  "door_Reserve_Base_VOHR_Camps_00001",
+                      "Middle":  {
+                                     "X":  171.12993,
+                                     "Y":  -5.801996,
+                                     "Z":  -240.1337
+                                 },
+                      "Front":  {
+                                    "X":  169.8892,
+                                    "Y":  -6.8526587,
+                                    "Z":  -239.00435
+                                },
+                      "Entries":  [
+                                      "6617beeaa9cfa777ca915b7c"
+                                  ],
+                      "Default":  false
                   }
               ]
 }

@@ -4,6 +4,8 @@
 inside the raid, at doors of the map that you bind to them.
 The core (exfils, transits, the state of the map) is based on code under the MIT license, see `LICENSE-MIT-oogabooga.dev`.
 
+**Requirements:** SPT 4.1.6 and **DynamicMaps** (world map, transit editor, persistence per map and the markers on the raid map need it).
+
 ## What it does
 
 **In a trader's zone** (a door that is bound to a trader):
@@ -83,11 +85,13 @@ Taking and sending items gives no Looting/Searching XP either.
 
 ## Living maps
 
-* **Rolling Loot** (on by default): the loot of a map is kept for good. In the raid loose loot comes back far from you, searched containers are emptied and filled anew (not those you put something into), car fuel is rolled anew every 36 raid hours.
+* **Rolling Loot** (on by default): the loot of a map is kept for good. Every 36 raid hours loose loot comes back far from you and searched containers are emptied and filled anew (not those you put something into); settings Loose Loot and Container Refill Hours, car fuel is rolled anew every 36 raid hours.
 * **What goes:** searched bodies, and loot you have seen and left lying, after 12 raid hours. Within 10 m of a Loot marker things stay.
 * **Loot amount:** `Loose Loot Percent` and `Container Loot Percent` (default 50 %). Every container stands on every map.
 * **Day Night Bot Cycle** (section Bots, on by default): the full bot cap at noon, only a few at midnight.
 * **Raid that never ends:** after a crash what you took out of the stash is back in it.
+* **Death:** what falls from you stays until you take it (`Gear Lost On Death Stays`); pockets are lost too (`Lose Pockets On Death`).
+* **Stash:** Fold, Unfold and Disassemble work in the stash screen.
 
 ## Quests by map
 
@@ -98,7 +102,7 @@ quests without a map under `Any map`. It is only a list: you accept quests at th
 
 ## Fast travel
 
-At a trader, `Fast travel` lists the maps you can reach with transits from the current map: the number of
+At a trader, `Fast travel` opens the world map (DynamicMaps) with the maps you can reach with transits from the current map: the number of
 transits, the price and the time. The raid goes on on the new map with your gear, no menu in between. Only maps
 you know (visited) and ways over used transits are shown and used.
 

@@ -27,6 +27,16 @@ internal class ThrownLootPatch : ModulePatch
             }
 
             SeenStore.Add("item:" + item.Id);
+            // lost by dying: stays (setting); thrown away by hand later: it is an ordinary thing again
+            if (DeathRevive.Dropping.Remove(item.Id) && Plugin.DeathGearStays)
+            {
+                SeenStore.Add("keep:" + item.Id);
+            }
+            else
+            {
+                SeenStore.Forget("keep:" + item.Id);
+            }
+
             if (__result != null)
             {
                 RollingLoot.NoteThrown(__result);

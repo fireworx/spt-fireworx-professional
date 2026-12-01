@@ -81,6 +81,25 @@ public static class RaidModify
         if (isInteractive != null)
         {
             harmony.Patch(isInteractive, postfix: new HarmonyMethod(typeof(RaidModify), nameof(InteractivePost)));
+            harmony.Patch(isInteractive, postfix: new HarmonyMethod(typeof(RaidModify), nameof(FoldInteractivePost)));
+        }
+
+        // disassemble in the stash (author 2026-12-01): the game offers it only for what its own inventory holds
+        var disassemble = AccessTools.Method(typeof(ItemUiContext), "Disassemble", new[] { typeof(ItemContext) });
+        if (disassemble != null)
+        {
+            harmony.Patch(disassemble, prefix: new HarmonyMethod(typeof(RaidModify), nameof(DisassemblePre)));
+        }
+        else
+        {
+            Plugin.LogError("Stash disassemble: ItemUiContext.Disassemble not found.");
+        }
+
+        // fold and unfold in the stash of the inventory (author 2026-12-01): as with pin and lock, the game would send it to the profile's inventory, which does not hold this stash
+        var fold = AccessTools.Method(typeof(ItemUiContext), "FoldItem");
+        if (fold != null)
+        {
+            harmony.Patch(fold, prefix: new HarmonyMethod(typeof(RaidModify), nameof(FoldPre)));
         }
 
         Plugin.Log("Raid Modify: Modify and Edit Build are offered in the inventory menu in a hideout zone, at a trader, and anywhere with the Leatherman Multitool and the #FireKlean gun lube.");
@@ -157,8 +176,160 @@ public static class RaidModify
         }
     }
 
+    private static bool IsFoldButton(EItemInfoButton button) => button == EItemInfoButton.Fold || button == EItemInfoButton.Unfold;
+
+    private static void FoldInteractivePost(object __instance, EItemInfoButton button, ref IResult __result)
+    {
+        try
+        {
+            if (button == EItemInfoButton.Disassemble && CanTakeApart(Traverse.Create(__instance).Field("_item").GetValue<Item>()))
+            {
+                __result = SuccessfulResult.New;
+                return;
+            }
+
+            if (!IsFoldButton(button))
+            {
+                return;
+            }
+
+            var item = Traverse.Create(__instance).Field("_item").GetValue<Item>();
+            if (item == null || !StashScreen.Holds(item) || !ItemManipulator.CanFold(item, out var foldable))
+            {
+                return;
+            }
+
+            var trial = ItemManipulator.Fold(foldable, !foldable.Folded, true);
+            if (trial.Succeeded)
+            {
+                __result = SuccessfulResult.New;
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Stash fold menu: " + e.Message);
+        }
+    }
+
+    private static bool FoldPre(ItemUiContext __instance, Item item)
+    {
+        try
+        {
+            if (!StashScreen.Holds(item) || !ItemManipulator.CanFold(item, out var foldable))
+            {
+                return true;
+            }
+
+            var controller = Traverse.Create(__instance).Field("_itemController").GetValue<ItemController>()
+                             ?? Traverse.Create(__instance).Field("_inventoryController").GetValue<InventoryController>();
+            var result = ItemManipulator.Fold(foldable, !foldable.Folded, false);
+            if (result.Failed)
+            {
+                NotificationGate.Warn("Could not fold it: " + result.Error);
+            }
+            else
+            {
+                result.Value.RaiseEvents(controller, CommandStatus.Begin);
+                result.Value.RaiseEvents(controller, CommandStatus.Succeed);
+                Plugin.Log("TEST stash fold: " + item.ShortName.Localized() + " is now " + (foldable.Folded ? "folded" : "unfolded") + " - ok.");
+            }
+
+            return false;
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Stash fold failed: " + e.Message);
+            return true;
+        }
+    }
+
+    private static bool CanTakeApart(Item item) => item is Weapon weapon && StashScreen.Holds(item) && weapon.Mods.Any();
+
+    // the parts go loose into the stash, one by one; what the game does not let off (or what finds no room) stays on the weapon
+    private static bool DisassemblePre(ItemContext itemContext, ref System.Threading.Tasks.Task __result)
+    {
+        try
+        {
+            var item = itemContext?.Item;
+            var stash = StashScreen.Shown;
+            if (stash == null || !CanTakeApart(item))
+            {
+                return true;
+            }
+
+            int moved = 0, left = 0;
+            foreach (var mod in ((Weapon)item).Mods.ToList())
+            {
+                var place = stash.Grid.FindFreeSpace(mod);
+                if (place == null)
+                {
+                    left++;
+                    continue;
+                }
+
+                var result = ItemManipulator.Move(mod, stash.Grid.CreateItemAddress(place), StashScreen.Controller, false);
+                if (result.Failed)
+                {
+                    left++;
+                    continue;
+                }
+
+                result.Value.RaiseEvents(StashScreen.Controller, CommandStatus.Begin);
+                result.Value.RaiseEvents(StashScreen.Controller, CommandStatus.Succeed);
+                moved++;
+            }
+
+            Plugin.Log("TEST stash disassemble: " + item.ShortName.Localized() + ", " + moved + " part(s) taken off, " + left + " stayed on it - ok.");
+            if (left > 0)
+            {
+                NotificationGate.Message(moved + " part(s) taken off, " + left + " stayed on the weapon.");
+            }
+
+            __result = System.Threading.Tasks.Task.CompletedTask;
+            return false;
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Stash disassemble failed: " + e);
+            return true;
+        }
+    }
+
     private static bool AskPre(object __instance, EItemInfoButton button, ref bool __result)
     {
+        if (button == EItemInfoButton.Disassemble)
+        {
+            try
+            {
+                if (CanTakeApart(Traverse.Create(__instance).Field("_item").GetValue<Item>()))
+                {
+                    __result = true;
+                    return false;
+                }
+            }
+            catch (Exception e)
+            {
+                Plugin.LogError("Stash disassemble menu: " + e.Message);
+            }
+        }
+
+        if (IsFoldButton(button))
+        {
+            try
+            {
+                var held = Traverse.Create(__instance).Field("_item").GetValue<Item>();
+                if (held != null && StashScreen.Holds(held) && ItemManipulator.CanFold(held, out var part))
+                {
+                    __result = button == EItemInfoButton.Unfold ? part.Folded : !part.Folded;
+                    return false;
+                }
+            }
+            catch (Exception e)
+            {
+                Plugin.LogError("Stash fold menu: " + e.Message);
+            }
+        }
+
         if (IsPinLockButton(button))
         {
             try

@@ -322,8 +322,7 @@ public static class Keyring
             _unlocking = true;
             locked = true;
             NotificationGate.Message("Unlocking ...");
-            GamePlayerOwner.SetIgnoreInputInNPCDialog(true);
-            MessagesPanel.IgnoreGameInput(true);
+            MessagesPanel.LockInput(true);
             await Task.Delay(UnlockMilliseconds);
             if (door == null || owner?.Player == null || !Plugin.IsInRaid())
             {
@@ -352,8 +351,7 @@ public static class Keyring
         {
             if (locked)
             {
-                GamePlayerOwner.SetIgnoreInputInNPCDialog(false);
-                MessagesPanel.IgnoreGameInput(false);
+                MessagesPanel.LockInput(false);
                 _unlocking = false;
             }
         }

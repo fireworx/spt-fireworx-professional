@@ -276,6 +276,47 @@ public static class ProDoorBinds
         return WithDefault(result);
     }
 
+    private static string _absentTold = "";
+
+    /// <summary>
+    /// A trader of a mod that is not installed any more is not shown at his door (author 2026-12-01: else the door offered a visit to a bare id). Only what is sent to the game is cut: the
+    /// binding stays saved and shows again when the trader is back.
+    /// </summary>
+    private static List<DoorBind> Present(List<DoorBind> doors, SPTarkov.Server.Core.Models.Spt.Tables.TradersTable table)
+    {
+        try
+        {
+            var here = table.Select(pair => pair.Key.ToString()).ToHashSet();
+            if (here.Count == 0)
+            {
+                return doors;
+            }
+
+            var absent = new SortedSet<string>();
+            foreach (var door in doors)
+            {
+                foreach (var gone in door.Entries.Where(e => e.Length == 24 && !here.Contains(e)).ToList())
+                {
+                    door.Entries.Remove(gone);
+                    absent.Add(gone);
+                }
+            }
+
+            var told = string.Join(", ", absent);
+            if (told != _absentTold)
+            {
+                _absentTold = told;
+                ProLog.Info("TEST door binds: " + absent.Count + " bound trader(s) are not installed and are not shown (" + told + "), the binding stays - ok.");
+            }
+        }
+        catch (Exception e)
+        {
+            ProLog.Error("door binds (absent traders)", e);
+        }
+
+        return doors;
+    }
+
     private static DoorBindFile Read(MongoId sessionId)
     {
         try
@@ -374,7 +415,7 @@ public static class ProDoorBinds
     public static DoorBindResponse Info(MongoId sessionId, SPTarkov.Server.Core.Models.Spt.Tables.TradersTable table, ProfileHelper profiles)
     {
         var response = new DoorBindResponse { Ok = true, Admin = ProAdmin.Allowed(sessionId, profiles) };
-        response.Doors = Merged(sessionId);
+        response.Doors = Present(Merged(sessionId), table);
         SyncProfi(sessionId, response.Doors);
         response.Traders = Traders(table);
         return response;
@@ -442,7 +483,7 @@ public static class ProDoorBinds
 
             ProLog.Info("TEST door bind: " + request.Entry + (request.On ? " bound to " : " taken off ") + request.Key + " on " + request.Map + " (" + door.Entries.Count + " entry(ies) on the door now) - ok.");
             response.Ok = true;
-            response.Doors = Merged(sessionId);
+            response.Doors = Present(Merged(sessionId), table);
             SyncProfi(sessionId, response.Doors);
             response.Traders = Traders(table);
         }

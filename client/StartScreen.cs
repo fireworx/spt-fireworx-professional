@@ -888,6 +888,13 @@ internal static class StartScreenGui
             return;
         }
 
+        // DynamicMaps is needed (author 2026-12-01): without it there is no world map and no transit editor; a warning, START stays on
+        if (!WorldMap.Available)
+        {
+            GUI.Label(new Rect(0f, h - Mathf.Max(90f, h / 10f), w, Mathf.Max(48f, h / 18f)), "DynamicMaps is not installed. It is needed: no world map, no transit editor, no markers on the raid map.",
+                new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, wordWrap = true, fontSize = Mathf.Max(14, h / 50), font = font, normal = { textColor = new Color32(255, 120, 90, 255) } });
+        }
+
         GUI.enabled = blocked.Count == 0;
         if (GUI.Button(new Rect(x, y, bw, bh), "START", button))
         {

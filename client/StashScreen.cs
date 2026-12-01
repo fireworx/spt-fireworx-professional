@@ -98,6 +98,9 @@ public static class StashScreen
     private static readonly Dictionary<string, string> Alias = new Dictionary<string, string>();
     private static bool _syncing;
 
+    /// <summary>The stash of the inventory screen, null when none is open.</summary>
+    internal static Stash Shown => _stash;
+
     /// <summary>The controller of the stash that was loaded last (the message window shows its grid with it).</summary>
     internal static ItemController Controller;
 
@@ -883,6 +886,7 @@ public static class StashScreen
                 one = unchecked(one * 31 + (address?.Container?.ID?.GetHashCode() ?? 0));
                 one = unchecked(one * 31 + (address?.Container?.ParentItem is { } parent ? ((string)parent.Id).GetHashCode() : 0));
                 one = unchecked(one * 31 + item.StackObjectsCount);
+                one = unchecked(one * 31 + (item.GetItemComponent<FoldableComponent>()?.Folded == true ? 1 : 0));
                 if (address is GridItemAddress grid)
                 {
                     var at = grid.LocationInGrid;

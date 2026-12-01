@@ -71,8 +71,13 @@ internal static class DeathRevive
         Plugin.Log("Death: " + type + " would have killed the player, cancelled; health, energy and water restored.");
         CountDeath(player);
         _ = Settle(health);
-        _ = DropGear(player);
-        DeathFade.Start(() => ToHideout(player));
+        var dropped = DropGear(player);
+        // the move only when the gear lies on the ground: moved in the middle of it, the weapon stayed in the hands although the inventory no longer had it (author 2026-12-01)
+        DeathFade.Start(async () =>
+        {
+            await Task.WhenAny(dropped, Task.Delay(12000));
+            return await ToHideout(player);
+        });
     }
 
     /// <summary>
@@ -96,6 +101,9 @@ internal static class DeathRevive
     /// <summary>A faked death happened in this raid and is not yet entered as an exit status (KIA) in the statistics, see <see cref="DeathStatsPatch"/>.</summary>
     internal static bool DiedThisRaid;
 
+    /// <summary>The ids of what the death is throwing down right now (see <see cref="ThrownLootPatch"/>).</summary>
+    internal static readonly HashSet<string> Dropping = new HashSet<string>();
+
     /// <summary>What the player left behind (shown when the screen is clear again); null when nothing.</summary>
     internal static string LostNote;
 
@@ -110,13 +118,18 @@ internal static class DeathRevive
         if (Plugin.DropVestOnDeath) { groups.Add(new[] { EquipmentSlot.TacticalVest, EquipmentSlot.ArmorVest }); }
         if (Plugin.DropWeaponsOnDeath) { groups.Add(new[] { EquipmentSlot.FirstPrimaryWeapon, EquipmentSlot.SecondPrimaryWeapon, EquipmentSlot.Holster, EquipmentSlot.Scabbard }); }
         if (Plugin.DropHeadgearOnDeath) { groups.Add(new[] { EquipmentSlot.Headwear, EquipmentSlot.FaceCover, EquipmentSlot.Eyewear, EquipmentSlot.Earpiece }); }
-        if (groups.Count == 0)
+        if (groups.Count == 0 && !Plugin.DropPocketsOnDeath)
         {
             return;
         }
 
         var lost = new List<string>();
         var equipment = player.Profile.Inventory.Equipment;
+        if (Plugin.DropWeaponsOnDeath)
+        {
+            await EmptyHands(player, "before the weapons are dropped"); // first put away, then thrown
+        }
+
         foreach (var slot in groups.SelectMany(g => g))
         {
             try
@@ -128,10 +141,23 @@ internal static class DeathRevive
                 }
 
                 var name = item.ShortName.Localized();
+                Dropping.Add(item.Id);
                 player.InventoryController.TryThrowItem(item);
+                await Task.Delay(800);
+                if (ReferenceEquals(equipment.GetSlot(slot).ContainedItem, item))
+                {
+                    player.InventoryController.TryThrowItem(item); // the game was busy: once more
+                    await Task.Delay(800);
+                }
+
+                if (ReferenceEquals(equipment.GetSlot(slot).ContainedItem, item))
+                {
+                    Plugin.LogError("Death: " + name + " (" + slot + ") could not be thrown, it stays with you.");
+                    continue;
+                }
+
                 lost.Add(name);
-                Plugin.Log("Death: " + name + " (" + slot + ") thrown to the ground.");
-                await Task.Delay(300);
+                Plugin.Log("TEST death drop: " + name + " (" + slot + ") thrown to the ground - ok.");
             }
             catch (Exception e)
             {
@@ -139,7 +165,50 @@ internal static class DeathRevive
             }
         }
 
+        // the pockets themselves stay, what is in them goes; the special slots are not grids and are left alone
+        if (Plugin.DropPocketsOnDeath && equipment.GetSlot(EquipmentSlot.Pockets).ContainedItem is CompoundItem pockets)
+        {
+            foreach (var item in pockets.Grids.SelectMany(g => g.Items).ToList())
+            {
+                try
+                {
+                    var name = item.ShortName.Localized();
+                    Dropping.Add(item.Id);
+                    player.InventoryController.TryThrowItem(item);
+                    await Task.Delay(500);
+                    lost.Add(name);
+                    Plugin.Log("TEST death drop: " + name + " (pockets) thrown to the ground - ok.");
+                }
+                catch (Exception e)
+                {
+                    Plugin.LogError("Death: dropping from the pockets failed: " + e.Message);
+                }
+            }
+        }
+
+        // still something in the hands that the character no longer has: put the hands empty
+        var held = player.HandsController?.Item;
+        if (held != null && Plugin.DropWeaponsOnDeath && !equipment.GetAllItems().Contains(held))
+        {
+            await EmptyHands(player, "the hands still held " + held.ShortName.Localized());
+        }
+
         LostNote = lost.Count > 0 ? "You left behind: " + string.Join(", ", lost) + "." : null;
+    }
+
+    private static async Task EmptyHands(Player player, string why)
+    {
+        try
+        {
+            var done = new TaskCompletionSource<bool>();
+            player.SetEmptyHands(_ => done.TrySetResult(true));
+            await Task.WhenAny(done.Task, Task.Delay(2500));
+            Plugin.Log("TEST death drop: hands emptied (" + why + "), " + (done.Task.IsCompleted ? "done" : "no answer after 2.5 s") + " - ok.");
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Death: the hands could not be emptied: " + e.Message);
+        }
     }
 
     /// <summary>

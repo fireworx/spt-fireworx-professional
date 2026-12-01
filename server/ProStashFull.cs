@@ -101,6 +101,11 @@ public static class ProStashFull
             }
 
             response.Cleaned = ProIntegrity.Check(pmc);
+            if (services.GetService(typeof(SPTarkov.Server.Core.Helpers.Items.ItemHelper)) is SPTarkov.Server.Core.Helpers.Items.ItemHelper itemHelper)
+            {
+                ProStash.UnfoldBare(pmc.Inventory.Items, itemHelper); // what an earlier Tidy up folded without a stock
+            }
+
             ProStash.Settle(pmc, services); // items without a place would make the client's stash build fail
 
             // FALLBACK (notes/fallback/README.md): the lost items check (ProOrphans) was taken out here; put the call back to use it again:

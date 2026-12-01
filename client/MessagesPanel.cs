@@ -262,8 +262,7 @@ public static class MessagesPanel
         MenuStack.Push((Embedded ? "view " : "window ") + title, RefreshNow);
         if (!Embedded)
         {
-            GamePlayerOwner.SetIgnoreInputInNPCDialog(true);
-            IgnoreGameInput(true);
+            LockInput(true);
             Listen(true);
         }
     }
@@ -286,8 +285,7 @@ public static class MessagesPanel
             _canvas = null;
             if (!Embedded)
             {
-                GamePlayerOwner.SetIgnoreInputInNPCDialog(false);
-                IgnoreGameInput(false);
+                LockInput(false);
                 Listen(false);
             }
         }
@@ -315,12 +313,27 @@ public static class MessagesPanel
     /// <summary>The game's keys and movement are ignored (or not) without a window.</summary>
     internal static void LockInput(bool on)
     {
-        GamePlayerOwner.SetIgnoreInputInNPCDialog(on);
+        // both only with a character (see IgnoreGameInput); what was switched on is switched off again
+        if (on ? GamePlayerOwner.MyPlayer != null : _dialogIgnored)
+        {
+            _dialogIgnored = on;
+            GamePlayerOwner.SetIgnoreInputInNPCDialog(on);
+        }
+
         IgnoreGameInput(on);
     }
 
+    private static bool _inputIgnored, _dialogIgnored;
+
     internal static void IgnoreGameInput(bool on)
     {
+        // in the main menu there is no character whose keys could be held back, and the switches then throw in every frame (456 errors while the mod settings were open, 2026-12-01)
+        if (on ? GamePlayerOwner.MyPlayer == null : !_inputIgnored)
+        {
+            return;
+        }
+
+        _inputIgnored = on;
         try
         {
             foreach (var method in typeof(GamePlayerOwner).GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static))

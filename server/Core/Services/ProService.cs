@@ -35,6 +35,7 @@ internal static class ProService
     /// </summary>
     public static void BackToHideoutAtStart(MongoId sessionId)
     {
+        EnsureState(sessionId);
         try
         {
             StateService.WithState(sessionId, state =>
@@ -57,6 +58,37 @@ internal static class ProService
         catch (Exception e)
         {
             Professional.Server.ProLog.Error("start at the hideout", e);
+        }
+    }
+
+    /// <summary>
+    /// A character that was there before the mod has no state of it: without one every map is open and the start by itself cannot pick one (author 2026-12-01). It gets what a new character gets,
+    /// the hideout on Customs; nothing of the character or the gear is touched.
+    /// </summary>
+    public static void EnsureState(MongoId sessionId)
+    {
+        try
+        {
+            if (!ShouldApplyProfiRules(sessionId) || string.IsNullOrEmpty(GetPmcProfile(sessionId)?.CharacterData?.PmcData?.Info?.Nickname))
+            {
+                return; // no character yet: it gets its state when it is created
+            }
+
+            StateService.WithState(sessionId, state =>
+            {
+                if (!string.IsNullOrEmpty(state.CurrentMap))
+                {
+                    return;
+                }
+
+                ApplyFreshStart(state);
+                StateService.SaveState(sessionId, state);
+                Professional.Server.ProLog.Info("TEST existing character: " + sessionId + " had no state of the mod, it starts on " + state.CurrentMap + " at the hideout - ok.");
+            });
+        }
+        catch (Exception e)
+        {
+            Professional.Server.ProLog.Error("state of an existing character", e);
         }
     }
 

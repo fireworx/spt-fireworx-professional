@@ -255,7 +255,7 @@ public static class ProPersistentLoot
 
                 File.Delete(meta);
                 File.Delete(lootFile);
-                foreach (var extra in new[] { ".doors.json", ".cars.json", ".markers.json", ".bodyitems.json", ".fueltime", ".loosetimes.json" })
+                foreach (var extra in new[] { ".doors.json", ".cars.json", ".markers.json", ".bodyitems.json", ".fueltime", ".loosetimes.json", ".loosefill", ".containerfill" })
                 {
                     var old = System.IO.Path.Combine(Dir(profile), Safe(map) + extra);
                     if (File.Exists(old))
@@ -545,6 +545,21 @@ public static class ProPersistentLoot
         File.WriteAllText(KeyDoorFile(profile, map), System.Text.Json.JsonSerializer.Serialize(opened));
     }
 
+    // is the refill of this kind due on this map? Notes the time then; the first look only notes it
+    private static bool FillDue(string profile, string map, string kind, double every, double now)
+    {
+        var file = System.IO.Path.Combine(Dir(profile), Safe(map) + kind);
+        var known = File.Exists(file) && double.TryParse(File.ReadAllText(file), System.Globalization.CultureInfo.InvariantCulture, out var last);
+        var due = known && now - double.Parse(File.ReadAllText(file), System.Globalization.CultureInfo.InvariantCulture) >= every;
+        if (!known || due)
+        {
+            Directory.CreateDirectory(Dir(profile));
+            File.WriteAllText(file, now.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        return due;
+    }
+
     /// <summary>The client has rolling loot on (default, until it says otherwise): the kept loot then never expires.</summary>
     internal static bool RollingOn { get; set; } = true;
 
@@ -563,17 +578,31 @@ public static class ProPersistentLoot
                 return new RollingResponse { Error = "No loot generator or no map." };
             }
 
-            var fresh = generator.GenerateLocationLoot(request.Map.ToLowerInvariant()) ?? [];
-            response.Loot = fresh.Where(e => e.IsContainer != true && !PersistentLootGeneratePatch.IsQuest(e)).ToList();
-            response.Count = response.Loot.Count;
-            var wanted = new HashSet<string>(request.Containers ?? []);
-            response.Containers = fresh.Where(e => e.IsContainer == true && e.Id != null && wanted.Contains(e.Id)).ToList();
-            if (wanted.Count > 0)
-            {
-                ProLog.Info("TEST rolling loot: " + response.Containers.Count + " of " + wanted.Count + " asked container(s) in the fresh map (" + fresh.Count(e => e.IsContainer == true) + " containers there) - ok.");
-            }
             var profile = sessionId.ToString();
             var now = Hours(profile) + Math.Clamp(request.RaidHours, 0, 240);
+            // loose loot and containers are refilled every so many world hours, each by its own setting (author 2026-12-01); the client asks often, the map is generated only when one is due
+            var hours = Math.Clamp(request.RefillHours, 1, 100);
+            response.Refill = FillDue(profile, request.Map, ".loosefill", hours, now);
+            var containerHours = Math.Clamp(request.ContainerHours, 1, 100);
+            response.ContainerRefill = FillDue(profile, request.Map, ".containerfill", containerHours, now);
+            var fresh = new List<SpawnpointTemplate>();
+            if (response.Refill || response.ContainerRefill)
+            {
+                fresh = generator.GenerateLocationLoot(request.Map.ToLowerInvariant()) ?? [];
+            }
+
+            if (response.Refill)
+            {
+                response.Loot = fresh.Where(e => e.IsContainer != true && !PersistentLootGeneratePatch.IsQuest(e)).ToList();
+                response.Count = response.Loot.Count;
+            }
+
+            if (response.ContainerRefill)
+            {
+                var wanted = new HashSet<string>(request.Containers ?? []);
+                response.Containers = fresh.Where(e => e.IsContainer == true && e.Id != null && wanted.Contains(e.Id)).ToList();
+                ProLog.Info("TEST rolling loot: container refill, " + response.Containers.Count + " of " + wanted.Count + " asked container(s) in the fresh map - ok.");
+            }
             // the bodies the client names (own, searched, not marked): which have had their time and go now
             var hoursToGo = ProRules.Config.PersistentSearchedBodyHours;
             var times = BodyTimes(profile, request.Map);
@@ -624,8 +653,11 @@ public static class ProPersistentLoot
 
             WriteLooseTimes(profile, request.Map, loose);
 
-            response.Due = KeyDoors(profile, request.Map).Where(d => now - d.Value >= ProRules.Config.PersistentLockedRoomHours).Select(d => d.Key).ToList();
-            ProLog.Info("TEST rolling loot: fresh generation of " + request.Map + " with " + response.Count + " loose place(s), " + response.Due.Count + " locked room(s) due, " + response.Gone.Count + " of " + request.Searched.Count + " searched bod(ies) over their time - ok.");
+            if (response.Refill || response.ContainerRefill)
+            {
+                response.Due = KeyDoors(profile, request.Map).Where(d => now - d.Value >= ProRules.Config.PersistentLockedRoomHours).Select(d => d.Key).ToList(); // a room is only locked again when it also gets loot
+            }
+            ProLog.Info("TEST rolling loot: round on " + request.Map + " at world hour " + Math.Round(now, 1) + ", refill every " + hours + " h (containers " + containerHours + " h): loose " + (response.Refill ? "due (" + response.Count + " place(s))" : "not due") + ", containers " + (response.ContainerRefill ? "due" : "not due") + ", " + response.Due.Count + " locked room(s) due, " + response.Gone.Count + " of " + request.Searched.Count + " searched bod(ies) over their time - ok.");
         }
         catch (Exception e)
         {
@@ -696,7 +728,7 @@ public static class ProPersistentLoot
             var removed = 0;
             foreach (var key in keys)
             {
-                foreach (var extra in new[] { ".meta", ".loot.json", ".doors.json", ".cars.json", ".markers.json" })
+                foreach (var extra in new[] { ".meta", ".loot.json", ".doors.json", ".cars.json", ".markers.json", ".bodyitems.json", ".fueltime", ".loosetimes.json", ".loosefill", ".containerfill" })
                 {
                     var file = System.IO.Path.Combine(Dir(profile), key + extra);
                     if (File.Exists(file))
@@ -913,6 +945,10 @@ public sealed class RollingRequest : SPTarkov.Server.Core.Models.Utils.IRequestD
     public List<string>? Containers { get; set; }
     /// <summary>The ids of the loose things that are white (seen) and not near a Loot marker.</summary>
     public List<string>? Loose { get; set; }
+    /// <summary>The setting Rolling Loot Hours.</summary>
+    public int RefillHours { get; set; } = 36;
+    /// <summary>The setting Container Refill Hours.</summary>
+    public int ContainerHours { get; set; } = 36;
 }
 
 public sealed class RollingResponse
@@ -930,6 +966,8 @@ public sealed class RollingResponse
     public List<SpawnpointTemplate> Containers { get; set; } = [];
     /// <summary>The cars are to be rolled anew.</summary>
     public bool Fuel { get; set; }
+    public bool Refill { get; set; }
+    public bool ContainerRefill { get; set; }
     public List<string> LooseGone { get; set; } = [];
 }
 

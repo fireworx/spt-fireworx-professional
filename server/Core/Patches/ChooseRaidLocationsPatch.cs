@@ -39,6 +39,8 @@ public sealed class ChooseRaidLocationsPatch : AbstractPatch
             return;
         }
 
+        ProService.EnsureState(sessionId); // a character from before the mod gets its start here, before the maps are chosen
+
         // Copy what we need under the session state lock; the response rewrite runs on the copies.
         var stateSnapshot = StateService.WithState(sessionId, state => ((string, string?, Dictionary<string, List<string>>)?)(state.CurrentMap, state.TransitState?.ToMap, QuestService.BuildExfilList(state)));
 

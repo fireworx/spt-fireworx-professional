@@ -80,6 +80,42 @@
       "Z": -780.1,
       "R": 0,
       "Size": 0
+    },
+    {
+      "Id": "SPOT_5D26F9",
+      "Map": "customs",
+      "X": 652.24,
+      "Y": 1.0049999,
+      "Z": -27.120003,
+      "R": 0,
+      "Size": 0
+    },
+    {
+      "Id": "SPOT_DBE198",
+      "Map": "shoreline",
+      "X": -214.3,
+      "Y": -1,
+      "Z": -361.8,
+      "R": 0,
+      "Size": 0
+    },
+    {
+      "Id": "SPOT_794DF5",
+      "Map": "reserve",
+      "X": -12.8,
+      "Y": 20.93,
+      "Z": 206.78,
+      "R": 0,
+      "Size": 0
+    },
+    {
+      "Id": "SPOT_9051D9",
+      "Map": "reserve",
+      "X": -15.044873,
+      "Y": 18.4615,
+      "Z": 202.38629,
+      "R": 331.17947,
+      "Size": 2
     }
   ],
   "Transits": [
@@ -716,7 +752,7 @@
       "Z": -361.8,
       "R": 0,
       "TwoWay": true,
-      "Deleted": false,
+      "Deleted": true,
       "Size": 0,
       "Needs": null
     },
@@ -729,7 +765,7 @@
       "Z": 206.78,
       "R": 0,
       "TwoWay": true,
-      "Deleted": false,
+      "Deleted": true,
       "Size": 0,
       "Needs": null
     },
@@ -794,7 +830,7 @@
       "Z": -27.120003,
       "R": 0,
       "TwoWay": true,
-      "Deleted": false,
+      "Deleted": true,
       "Size": 0,
       "Needs": null
     },
@@ -802,11 +838,11 @@
       "Id": "PRO_CT_E3E180",
       "Map": "Woods",
       "Dest": "Customs",
-      "X": -730.43,
-      "Y": 8.7,
-      "Z": 129.32,
+      "X": -153.05,
+      "Y": 1.07,
+      "Z": 402.13,
       "R": 0,
-      "TwoWay": false,
+      "TwoWay": true,
       "Deleted": false,
       "Size": 0,
       "Needs": null
@@ -1084,6 +1120,45 @@
       "TwoWay": true,
       "Deleted": false,
       "Size": 0,
+      "Needs": null
+    },
+    {
+      "Id": "PRO_CT_1BCCC0",
+      "Map": "Customs",
+      "Dest": "Woods",
+      "X": 652.24,
+      "Y": 1.0049999,
+      "Z": -27.120003,
+      "R": 0,
+      "TwoWay": true,
+      "Deleted": false,
+      "Size": 0,
+      "Needs": null
+    },
+    {
+      "Id": "PRO_CT_09BC76",
+      "Map": "Reserve",
+      "Dest": "Shoreline",
+      "X": -12.8,
+      "Y": 20.93,
+      "Z": 206.78,
+      "R": 0,
+      "TwoWay": false,
+      "Deleted": true,
+      "Size": 0,
+      "Needs": []
+    },
+    {
+      "Id": "PRO_CT_08E7BA",
+      "Map": "Reserve",
+      "Dest": "Shoreline",
+      "X": -15.044873,
+      "Y": 18.4615,
+      "Z": 202.38629,
+      "R": 331.17947,
+      "TwoWay": false,
+      "Deleted": false,
+      "Size": 2,
       "Needs": null
     }
   ],
@@ -1401,9 +1476,9 @@
     {
       "From": "Woods",
       "To": "Customs",
-      "X": 139.59271,
-      "Y": 3.800012,
-      "Z": -324.7145,
+      "X": 652.24,
+      "Y": 1.0049999,
+      "Z": -27.120003,
       "R": 0,
       "Auto": false,
       "Random": false

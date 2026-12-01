@@ -148,7 +148,7 @@ public static class PocketMenu
         new Entry { Label = "Mod handbook", Picture = "5c1d0c5f86f7744bb2683cf0", Open = ModHelp.OpenAll },
         WorldMap.Available
             ? new Entry { Label = "World map", Picture = "62a0a124de7ac81993580542", Verb = "OPEN", Direct = () => WorldMap.Toggle(PanelLocator.Screen, PanelLocator.Screen.GetComponentInChildren<TMPro.TMP_Text>(true)) }
-            : new Entry { Label = "World map", Picture = "62a0a124de7ac81993580542", Open = () => { FastTravel.OpenMap(); return Task.CompletedTask; } },
+            : new Entry { Label = "World map", Picture = "62a0a124de7ac81993580542", Open = () => { NotificationGate.Warn("DynamicMaps is not installed: no world map."); return Task.CompletedTask; } },
         new Entry { Label = "Messages", Picture = "5448ba0b4bdc2d02308b456c", Verb = "OPEN", Direct = () => MessagesWindow.Open() },
         new Entry { Label = "Cases", Picture = "59fafd4b86f7745ca07e1232", Picture2 = "5798a2832459774b53341029", Open = () => { MapCase.Open(); return Task.CompletedTask; } }, // key tool and plan map on a diagonal
         new Entry { Label = "Mod settings", Picture = "5c1d0c5f86f7744bb2683cf0", Verb = "OPEN", Direct = ModSettings.Open },

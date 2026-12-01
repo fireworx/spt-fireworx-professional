@@ -998,6 +998,43 @@ public static class ProStash
         return response;
     }
 
+    // folds in a slot (the stock) and nothing is in that slot
+    private static bool Bare(Item item, List<Item> items, SPTarkov.Server.Core.Helpers.Items.ItemHelper itemHelper)
+    {
+        dynamic props = itemHelper.GetItem(item.Template).Value.Properties;
+        string slot = props?.FoldedSlot?.ToString() ?? "";
+        var id = item.Id.ToString();
+        return slot.Length > 0 && !items.Any(other => other.ParentId == id && other.SlotId == slot);
+    }
+
+    /// <summary>Weapons that are marked folded without the part that folds are unfolded again; returns how many.</summary>
+    internal static int UnfoldBare(List<Item> items, SPTarkov.Server.Core.Helpers.Items.ItemHelper itemHelper)
+    {
+        var count = 0;
+        foreach (var item in items.Where(i => i.Upd?.Foldable?.Folded == true).ToList())
+        {
+            try
+            {
+                if (itemHelper.IsOfBaseclass(item.Template, BaseClasses.WEAPON) && Bare(item, items, itemHelper))
+                {
+                    item.Upd!.Foldable!.Folded = false;
+                    count++;
+                }
+            }
+            catch (Exception e)
+            {
+                ProLog.Error("unfold a bare weapon", e);
+            }
+        }
+
+        if (count > 0)
+        {
+            ProLog.Info("TEST stash fold: " + count + " weapon(s) folded without their stock are unfolded again - ok.");
+        }
+
+        return count;
+    }
+
     /// <summary>
     /// Folds what can be folded and is worth it: empty backpacks and vests (only those the Foldables mod made foldable)
     /// and weapons that the game lets fold. Returns how many were folded.
@@ -1360,6 +1397,12 @@ public static class ProStash
                 }
 
                 bool weapon = itemHelper.IsOfBaseclass(tpl, BaseClasses.WEAPON);
+                // a weapon whose folding part is not on it is not folded (author 2026-12-01: an AKS-74U without a stock was folded; no Unfold then, and no stock could be put on)
+                if (weapon && Bare(item, items, itemHelper))
+                {
+                    continue;
+                }
+
                 if (!weapon)
                 {
                     // a backpack or vest: only the ones the Foldables mod prepared, and only when nothing is inside

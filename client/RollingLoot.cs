@@ -24,12 +24,13 @@ internal static class RollingLoot
     private const float RoomReach = 8f;     // loot this near to a door with a key counts as behind it (no better knowledge of rooms)
     private const float RoomHeight = 3f;
     private const float MarkerReach = 10f;  // around a Loot marker nothing is laid down
-    private const int MostAtOnce = 30;
+    private const int MostAtOnce = 400;      // one refill, laid down over many frames
+    private const float PollSeconds = 120f;  // how often the server is asked whether something is due
+    private const float FirstPollSeconds = 60f;
 
     private static GameWorld _world;
     private static float _next, _start;
     private static bool _busy;
-    private static int _sum, _rounds;
     private static List<Door> _doors = new List<Door>();
 
     private static IEnumerable<LootItem> Registered(GameWorld world)
@@ -133,6 +134,7 @@ internal static class RollingLoot
                 break;
             }
 
+            await Task.Yield(); // one container a frame
             try
             {
                 var at = c.transform.position;
@@ -202,7 +204,7 @@ internal static class RollingLoot
     internal static bool IsRemoved(GameObject body) => Removed.Contains(body);
 
     /// <summary>A loose thing that goes after some hours: seen (white), no quest item, not near a Loot marker (author 2026-11-30).</summary>
-    internal static bool Passing(LootItem thing) => !(thing is Corpse) && thing.Item != null && !thing.Item.QuestItem && SeenStore.Has("item:" + thing.Item.Id)
+    internal static bool Passing(LootItem thing) => !(thing is Corpse) && thing.Item != null && !thing.Item.QuestItem && SeenStore.Has("item:" + thing.Item.Id) && !SeenStore.Has("keep:" + thing.Item.Id)
                                                   && !ProMarkers.User.Any(m => m.IsLoot && Vector3.Distance(m.Position, thing.transform.position) <= MarkerReach);
 
     // containers and doors once per raid, but not at its first moment: there the search found none (2026-11-30); the ones the game has switched off by distance count too
@@ -240,8 +242,7 @@ internal static class RollingLoot
         {
             _world = world;
             _start = Time.unscaledTime;
-            _next = Time.unscaledTime + Plugin.RollingLootMinutes * 60f;
-            _sum = _rounds = 0;
+            _next = Time.unscaledTime + FirstPollSeconds;
             Removed.Clear();
             Thrown.Clear();
             Containers = new List<LootableContainer>();
@@ -251,7 +252,7 @@ internal static class RollingLoot
             return;
         }
 
-        _next = Time.unscaledTime + Plugin.RollingLootMinutes * 60f;
+        _next = Time.unscaledTime + PollSeconds;
         Roll(world);
     }
 
@@ -268,15 +269,13 @@ internal static class RollingLoot
                             && !ProMarkers.User.Any(m => m.IsLoot && Vector3.Distance(m.Position, b.transform.position) <= ProMarkers.BodyReach))
                 .ToList();
             var ask = new JObject { ["Map"] = world.LocationId, ["RaidHours"] = hours, ["Searched"] = new JArray(searched.Select(b => b.PlayerProfileID)) };
-            // containers every second round (author 2026-11-30: Rolling Loot Minutes x 2): the searched ones far away that hold nothing of the player
-            var due2 = (_rounds + 1) % 2 == 0 && world.MainPlayer != null
+            // the searched containers far away that hold nothing of the player: filled anew when their refill is due
+            var due2 = world.MainPlayer != null
                 ? Containers.Where(c => c != null && SeenStore.Has(c.Id) && !SeenStore.Has("own:" + c.Id) && Vector3.Distance(c.transform.position, world.MainPlayer.Position) > Plugin.RollingLootDistance).ToList()
                 : new List<LootableContainer>();
             ask["Containers"] = new JArray(due2.Select(c => c.Id));
-            if ((_rounds + 1) % 2 == 0)
-            {
-                Plugin.Log("TEST rolling loot: container round, " + Containers.Count + " container(s) of the raid, " + Containers.Count(c => c != null && SeenStore.Has(c.Id)) + " searched, " + Containers.Count(c => c != null && SeenStore.Has("own:" + c.Id)) + " with own things, " + due2.Count + " searched far away - ok.");
-            }
+            ask["RefillHours"] = Plugin.LooseRefillHours;
+            ask["ContainerHours"] = Plugin.ContainerRefillHours;
             var white = Registered(world).Where(Passing).ToList();
             ask["Loose"] = new JArray(white.Select(l => (string)l.Item.Id));
             var answer = await RequestHandler.PostJsonAsync("/pro/rolling/pool", ask.ToString(Newtonsoft.Json.Formatting.None));
@@ -314,11 +313,9 @@ internal static class RollingLoot
 
             var here = player.Position;
             var far = (float)Plugin.RollingLootDistance;
-            // the generations differ a lot from one to the next (200 to 500 loose places): their average of this raid is the mark
-            var spots = (int?)reply["Count"] ?? 0;
-            _sum += spots;
-            _rounds++;
-            var count = _sum / _rounds;
+            var refill = (bool?)reply["Refill"] ?? false;
+            var containerRefill = (bool?)reply["ContainerRefill"] ?? false;
+            var count = (int?)reply["Count"] ?? 0; // the loose places of the fresh map; 0 while no refill is due
             var watch = System.Diagnostics.Stopwatch.StartNew();
             var due = new HashSet<string>((reply["Due"] as JArray ?? new JArray()).Select(x => (string)x));
 
@@ -382,7 +379,11 @@ internal static class RollingLoot
                 Plugin.Log("TEST rolling loot: " + removed + " body(ies) removed in the raid (" + gone.Count + " over their time), " + drops + " loose thing(s) of theirs with them - ok.");
             }
 
-            await Refill(world, due2, reply["Containers"] as JArray, doors, locked);
+            if (containerRefill)
+            {
+                Plugin.Log("TEST rolling loot: container refill, " + Containers.Count + " container(s) of the raid, " + due2.Count + " searched far away - ok.");
+                await Refill(world, due2, reply["Containers"] as JArray, doors, locked);
+            }
 
             // how much of it is wished: to see whether the wishlist boost of the generation is too strong (author 2026-11-30)
             var wishlist = player.Profile?.WishlistManager;
@@ -405,11 +406,17 @@ internal static class RollingLoot
                     loose.Add(place); // two places of the fresh map can lie close together
                     laid++;
                     wished += Wished(entry) ? 1 : 0;
+                    await Task.Yield(); // one a frame
                 }
             }
 
+            if (!refill)
+            {
+                return;
+            }
+
             Plugin.Log("TEST rolling loot: " + laid + " item(s) laid down (loose " + loose.Count + " of " + count + " fresh, wanted " + Math.Max(0, need) + ", free places " + free.Count + "), " + locked.Count + " locked door(s) closed again, "
-                       + due.Count + " due, wished: " + wished + " of the laid, " + offered + " of " + count + " places of the fresh map, " + Mathf.RoundToInt((Time.unscaledTime - _start) / 60f) + " min in the raid, " + spent + " ms in one frame - ok.");
+                       + due.Count + " due, wished: " + wished + " of the laid, " + offered + " of " + count + " places of the fresh map, " + Mathf.RoundToInt((Time.unscaledTime - _start) / 60f) + " min in the raid, " + spent + " ms to prepare - ok.");
         }
         catch (Exception e)
         {

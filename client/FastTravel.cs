@@ -232,7 +232,6 @@ internal static class FastTravel
         return LocalTrade.CarriedItems(player).Where(x => x.TemplateId == Roubles).Sum(x => x.StackObjectsCount);
     }
 
-    private static bool _viewOnly;
 
     /// <summary>The price of one transit: the cells of the vest and the backpack worn times the roubles per slot.</summary>
     internal static long PerTransit()
@@ -271,9 +270,9 @@ internal static class FastTravel
     /// <summary>The transit of the route chosen on the world map: pays for its transits and goes straight to the end of it.</summary>
     internal static Task<bool> TravelRoute(string target, int jumps, long price) => Travel(target, jumps, price);
 
-    public static async void Open()
+    /// <summary>Fast travel at a trader: the world map with the route to click (DynamicMaps is needed for it).</summary>
+    public static void Open()
     {
-        // at a trader (author 2026-11-26): the world map with the route to click, when DynamicMaps and the inventory screen are there
         var screen = PanelLocator.Screen;
         if (WorldMap.Available && screen != null && Discovery.KnownMaps != null)
         {
@@ -281,36 +280,9 @@ internal static class FastTravel
             return;
         }
 
-        _viewOnly = false;
-        var groups = await Load();
-        if (groups == null)
-        {
-            return;
-        }
-
-        MessagesPanel.Open("FAST TRAVEL", "MAPS", "TRAVEL", groups, Load, false);
+        Plugin.Log("Fast travel: no world map (DynamicMaps " + WorldMap.Available + ", screen " + (screen != null) + ").");
+        NotificationGate.Warn(WorldMap.Available ? "The world map could not be opened." : "DynamicMaps is not installed: no world map.");
     }
-
-    /// <summary>The map alone (pocket menu): what the player has found, no prices and no travelling.</summary>
-    public static async void OpenMap()
-    {
-        _viewOnly = true;
-        var groups = await Load();
-        if (groups == null)
-        {
-            return;
-        }
-
-        MessagesPanel.Open("MAP", "MAP", "", groups, Load, false);
-    }
-
-    /// <summary>The traders the player has met on a map, as a new line of the tile's text.</summary>
-    private static string MetTraders(string map)
-    {
-        var names = Discovery.TradersOn(map).Select(ZoneService.TraderName).ToList();
-        return names.Count == 0 ? "" : "\n" + string.Join(", ", names);
-    }
-
     /// <summary>Parses "map:row,column/row,column;map:..." (field of 5 rows 0 to 4 and 4 columns 0 to 3, counted from 0). A zone may cover several cells.</summary>
     internal static Dictionary<string, List<(int Row, int Col)>> Layout()
     {
@@ -341,151 +313,6 @@ internal static class FastTravel
         }
 
         return result;
-    }
-
-    private static async Task<List<MessagesPanel.Group>> Load()
-    {
-        var player = GamePlayerOwner.MyPlayer;
-        var here = Key(Singleton<GameWorld>.Instance?.LocationId);
-        await Discovery.Note(here);
-        // only the maps the player has been on exist for him
-        var known = new HashSet<string>(Discovery.KnownMaps, StringComparer.OrdinalIgnoreCase) { here };
-        var network = KnownNetwork(here);
-        var (vest, backpack) = player == null ? (0, 0) : Slots(player);
-        var slots = vest + backpack;
-        var perTransit = (long)slots * Plugin.RublesPerSlot;
-        var money = player == null ? 0 : CarriedRoubles(player);
-        Plugin.Trace("Fast travel price: " + slots + " slots x " + Plugin.RublesPerSlot + " roubles.");
-
-        var info = new MessagesPanel.Group { Name = "Price", Key = "0" };
-        info.Rows.Add(new MessagesPanel.Row
-        {
-            Label = "You carry " + slots + " slots (vest " + vest + ", backpack " + backpack + "). One transit costs "
-                + perTransit.ToString("N0", CultureInfo.InvariantCulture) + " roubles (" + Plugin.RublesPerSlot.ToString("N0", CultureInfo.InvariantCulture)
-                + " per slot) and takes " + Plugin.HoursPerTransit.ToString("0.#", CultureInfo.InvariantCulture) + " h."
-        });
-        info.Rows.Add(new MessagesPanel.Row { Label = "Roubles you carry: " + money.ToString("N0", CultureInfo.InvariantCulture) });
-
-        var groups = new List<MessagesPanel.Group> { info };
-        var distances = Distances(here, network);
-        var board = new MessagesPanel.Group { Name = "Map", Key = "m", Tiles = new List<MessagesPanel.Tile>() };
-        var red = new Color32(229, 115, 115, 255);
-        var named = new HashSet<string>(Discovery.NamedMaps, StringComparer.OrdinalIgnoreCase) { here };
-        foreach (var pair in Layout().Where(p => named.Contains(p.Key)))
-        {
-            var key = pair.Key;
-            var name = Names.TryGetValue(key, out var shown) ? shown : key;
-            var tile = new MessagesPanel.Tile { Id = key, Title = name, Cells = pair.Value };
-            if (string.Equals(key, here, StringComparison.OrdinalIgnoreCase))
-            {
-                tile.Sub = "YOU ARE HERE" + MetTraders(key);
-                tile.Frame = new Color32(197, 160, 72, 255);
-            }
-            else if (!known.Contains(key))
-            {
-                // the name is known from a transit zone, but nobody has been there
-                tile.Sub = "not visited yet";
-                tile.Tint = new Color32(231, 229, 212, 90);
-            }
-            else if (_viewOnly)
-            {
-                tile.Sub = MetTraders(key).TrimStart('\n');
-            }
-            else if (distances.TryGetValue(key, out var jumps))
-            {
-                var price = perTransit * jumps;
-                tile.Sub = jumps + (jumps == 1 ? " transit" : " transits") + "\n" + price.ToString("N0", CultureInfo.InvariantCulture) + " roubles" + MetTraders(key);
-                if (money >= price)
-                {
-                    tile.Act = () => Travel(key, jumps, price);
-                }
-                else
-                {
-                    tile.Tint = red;
-                }
-            }
-            else
-            {
-                tile.Sub = "no transit" + MetTraders(key);
-                tile.Tint = new Color32(231, 229, 212, 90);
-            }
-
-            board.Tiles.Add(tile);
-        }
-
-        // unknown maps: an empty tile with a grey dashed outline, nothing written on it
-        foreach (var pair in Layout().Where(p => !named.Contains(p.Key)))
-        {
-            board.Tiles.Add(new MessagesPanel.Tile { Id = pair.Key, Title = "", Cells = pair.Value, Dashed = true });
-        }
-
-        // green: both maps visited and the way known (travel works); red: the way is known from a transit zone, the map behind it not visited yet
-        var green = new Color32(129, 199, 132, 255);
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var source in Network())
-        {
-            foreach (var to in source.Value)
-            {
-                if (!named.Contains(source.Key) || !named.Contains(to)
-                    || !seen.Add(string.CompareOrdinal(source.Key, to) < 0 ? source.Key + "|" + to : to + "|" + source.Key))
-                {
-                    continue;
-                }
-
-                if (!Discovery.KnowsLink(source.Key, to))
-                {
-                    // a way exists, nobody has seen its transit yet: dashed; yellow when both maps are visited (reached another way), else weak grey
-                    var both = known.Contains(source.Key) && known.Contains(to);
-                    board.Links.Add(new MessagesPanel.Link { A = source.Key, B = to, Dashed = true, Tint = both ? new Color32(255, 213, 79, 200) : new Color32(231, 229, 212, 60) });
-                    continue;
-                }
-
-                var visited = known.Contains(source.Key) && known.Contains(to);
-                board.Links.Add(new MessagesPanel.Link
-                {
-                    A = source.Key, B = to,
-                    Tint = visited ? green : red,
-                    Hot = string.Equals(source.Key, here, StringComparison.OrdinalIgnoreCase) || string.Equals(to, here, StringComparison.OrdinalIgnoreCase)
-                });
-            }
-        }
-
-        if (_viewOnly)
-        {
-            return new List<MessagesPanel.Group> { board };
-        }
-
-        groups.Insert(0, board);
-        if (!network.ContainsKey(here))
-        {
-            groups.Add(new MessagesPanel.Group
-            {
-                Name = "Destinations", Key = "1",
-                Rows = { new MessagesPanel.Row { Label = "This map (" + here + ") is not part of the transit network.", Good = false } }
-            });
-            return groups;
-        }
-
-        var destinations = new MessagesPanel.Group { Name = "Destinations", Key = "1" };
-        foreach (var pair in Distances(here, network).Where(p => p.Value > 0).OrderBy(p => p.Value).ThenBy(p => p.Key))
-        {
-            var jumps = pair.Value;
-            var price = perTransit * jumps;
-            var hours = jumps * Plugin.HoursPerTransit;
-            var name = Names.TryGetValue(pair.Key, out var shown) ? shown : pair.Key;
-            var affordable = money >= price;
-            var target = pair.Key;
-            destinations.Rows.Add(new MessagesPanel.Row
-            {
-                Label = name + "   " + jumps + (jumps == 1 ? " transit" : " transits") + ", " + hours.ToString("0.#", CultureInfo.InvariantCulture) + " h, "
-                    + price.ToString("N0", CultureInfo.InvariantCulture) + " roubles" + (affordable ? "" : "   (not enough roubles)"),
-                Good = affordable,
-                Act = affordable ? () => Travel(target, jumps, price) : (Func<Task<bool>>)null
-            });
-        }
-
-        groups.Add(destinations);
-        return groups;
     }
 
     private static readonly Dictionary<string, string> LocationIds = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)

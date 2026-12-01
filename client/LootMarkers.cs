@@ -69,6 +69,7 @@ internal static class LootMarkers
             ByCollider.Clear();
             _fallbackDone = false;
             SeenPlayers.Clear();
+            Bones.Clear();
             SearchedNow.Clear();
             Renewed.Clear();
             ContainerState.Clear();
@@ -261,6 +262,25 @@ internal static class LootMarkers
         }
     }
 
+    // the figure's own point stays where it died while the body falls and slides away from it (author 2026-12-01: the marker lay a metre beside the body): the marker sits on a bone of the body
+    private static readonly Dictionary<int, Transform> Bones = new Dictionary<int, Transform>();
+
+    private static Vector3 OnBody(GameObject body, Vector3 root)
+    {
+        var key = body.GetInstanceID();
+        if (!Bones.TryGetValue(key, out var bone) || bone == null)
+        {
+            var all = body.GetComponentsInChildren<Transform>(true);
+            bone = all.FirstOrDefault(t => t.name.EndsWith("HumanSpine2", StringComparison.OrdinalIgnoreCase))
+                   ?? all.FirstOrDefault(t => t.name.EndsWith("HumanPelvis", StringComparison.OrdinalIgnoreCase));
+            Bones[key] = bone;
+            Plugin.Log("TEST body marker: " + (bone == null ? "no bone found, at the figure's point" : "on " + bone.name + ", " + Vector3.Distance(bone.position, root).ToString("0.0") + " m from the figure's point") + " - ok.");
+        }
+
+        // a bone far from the figure's point is not believed (a body that is not set up yet)
+        return bone != null && Vector3.Distance(bone.position, root) < 6f ? bone.position + Vector3.up * 0.35f : root + Vector3.up * 0.6f;
+    }
+
     private static void Scan(Player player)
     {
         var here = player.Position;
@@ -301,7 +321,7 @@ internal static class LootMarkers
                 TellRedBody(player, p);
             }
 
-            marks.Add(new Mark { Id = p.GetInstanceID(), Point = position + Vector3.up * 0.6f, Color = WishOn(player, p) ? Red : SeenStore.Has("body:" + p.ProfileId) ? White : Yellow, Limit = BodyDistance });
+            marks.Add(new Mark { Id = p.GetInstanceID(), Point = OnBody(p.gameObject, position), Color = WishOn(player, p) ? Red : SeenStore.Has("body:" + p.ProfileId) ? White : Yellow, Limit = BodyDistance });
         }
 
         // containers
@@ -386,7 +406,7 @@ internal static class LootMarkers
                         var wished = equipment != null && WishedAnywhere(player, li.GetInstanceID(), () => Enum.GetValues(typeof(EquipmentSlot)).Cast<EquipmentSlot>()
                             .Where(s => s != EquipmentSlot.SecuredContainer && s != EquipmentSlot.Scabbard)
                             .SelectMany(s => equipment.GetSlot(s)?.ContainedItem?.GetAllItems() ?? Enumerable.Empty<Item>()));
-                        marks.Add(new Mark { Id = li.GetInstanceID(), Point = position + Vector3.up * 0.6f, Color = wished ? Red : SeenStore.Has("body:" + corpse.PlayerProfileID) ? White : Yellow, Limit = BodyDistance });
+                        marks.Add(new Mark { Id = li.GetInstanceID(), Point = OnBody(li.gameObject, position), Color = wished ? Red : SeenStore.Has("body:" + corpse.PlayerProfileID) ? White : Yellow, Limit = BodyDistance });
                     }
 
                     continue;

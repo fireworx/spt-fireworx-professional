@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.4.0
+
+**Note when updating:** **DynamicMaps is required** now. `Lose Pockets On Death` is new and on by default. The
+refill of Rolling Loot is set in raid hours now (`Loose Loot Refill Hours` and `Container Refill Hours`, 36
+each). The default trader doors and transit network changed: your own stay, RESET TO DEFAULT gives the new
+ones. `pro.json` is overwritten by the update, back up your changes first.
+
+### New
+- Own refill times for loose loot and for containers (1 to 100 raid hours).
+- `Lose Pockets On Death` (on) and `Gear Lost On Death Stays` (on).
+- `Hunger And Thirst Drain` (1 to 100 %); in the debug god mode (F1) nothing runs down.
+- Fold, Unfold and Disassemble in the stash screen.
+- New default trader doors and transit network.
+
+### Changed
+- DynamicMaps is a requirement; the start screen warns without it. The map view for installs without it is gone.
+- Loot markers of bodies sit on the body.
+- Traders of mods that are not installed any more are not shown at their door (the binding stays).
+
+### Fixed
+- `Error handling request: /singleplayer/settings/getRaidTime` broke off the raid start after creating a
+  character.
+- A weapon stayed visible in the hands after dying although the inventory no longer had it.
+- Tidy up folded weapons without a stock: no Unfold then, and no stock could be put on. Such weapons are
+  unfolded again.
+- A character that existed before the mod was installed had no start: every map was open and the raid did
+  not start.
+- Error flood while the mod settings were open in the main menu.
+
 ## 1.3.0
 
 **Note when updating:** new settings are on by default and change how raids feel: `Rolling Loot` (the loot of a

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using BepInEx;
 using BepInEx.Configuration;
@@ -14,8 +14,7 @@ namespace Professional;
 /// Addon for the Profi mod: trader exits no longer end the raid, they offer the trader screen;
 /// the hideout exit offers a menu. Profi itself is not modified, its exfil trigger is patched on top.
 /// </summary>
-[BepInPlugin("com.fireworx.professional", "FireWorx-PROFESSIONAL", "1.4.0")]
-[BepInDependency("com.egbog.openbarters", BepInDependency.DependencyFlags.SoftDependency)]
+[BepInPlugin("com.fireworx.professional", "FireWorx-PROFESSIONAL", "2.0.0")]
 public class Plugin : BaseUnityPlugin
 {
     public static Plugin Instance { get; private set; }
@@ -39,7 +38,7 @@ public class Plugin : BaseUnityPlugin
     private static ConfigEntry<string> _siphonMilitaryWords, _siphonHeavyWords;
     private static ConfigEntry<float> _siphonMilitaryFactor, _siphonHeavyFactor;
     private static ConfigEntry<int> _drainPercent;
-    private static ConfigEntry<bool> _dropBackpack, _dropVest, _dropWeapons, _dropHeadgear, _dropPockets, _deathGearStays, _hideUnknownDoors, _inventoryHandsFix, _manualMarkLoot, _autoHeal, _autoFood, _noModAnim, _needAllParts, _handbookKnown, _showCrosshair;
+    private static ConfigEntry<bool> _dropBackpack, _dropVest, _dropWeapons, _dropHeadgear, _dropPockets, _deathGearStays, _hideUnknownDoors, _manualMarkLoot, _autoHeal, _autoFood, _handbookKnown, _showCrosshair;
     private static ConfigEntry<int> _searchTime;
     private static ConfigEntry<int> _ammoWeight;
     private static ConfigEntry<float> _limitFactor;
@@ -55,7 +54,9 @@ public class Plugin : BaseUnityPlugin
     private static ConfigEntry<bool> _surgeryLock;
     public static bool BlockMovementDuringSurgery => _surgeryLock?.Value ?? false;
     private static ConfigEntry<int> _barterStacks;
-    private static ConfigEntry<bool> _regenOn;
+    private static ConfigEntry<bool> _regenOn, _noWalkBob, _botNeeds, _noBushSlow;
+    private static ConfigEntry<int> _swayRemoval, _inertiaRemoval, _instantAim;
+    private static ConfigEntry<bool> _zoneProtect;
     private static ConfigEntry<int> _regenFactor;
     private static ConfigEntry<float> _regenBlackHours;
     private static ConfigEntry<float> _gymEnergy;
@@ -88,8 +89,12 @@ public class Plugin : BaseUnityPlugin
     private static ConfigEntry<int> _siphonEmpty;
     private static ConfigEntry<int> _siphonMin;
     private static ConfigEntry<int> _siphonMax;
-    private static ConfigEntry<float> _waterSeconds;
-    private static ConfigEntry<float> _bitcoinSeconds;
+    private static ConfigEntry<int> _waterHours;
+
+    private static ConfigEntry<int> _craftPercent;
+    private static ConfigEntry<float> _barterMultiplier;
+    private static ConfigEntry<int> _barterMinimum;
+    private static ConfigEntry<int> _bitcoinHours;
     // sorts after all other sections in the BepInEx menu (it lists them by name)
     private const string DebugSection = "Z Debug";
     private static string _logPath;
@@ -101,6 +106,7 @@ public class Plugin : BaseUnityPlugin
     public static float RepairPriceFactor => _repairFactor?.Value ?? 0.35f;
     public static float KitDurabilityPerUnit => _kitUnit?.Value ?? 1f;
     private static ConfigEntry<bool> _zoneWindow;
+    private static ConfigEntry<bool> _zonePrompt;
     private static ConfigEntry<bool> _debugTravel, _debugMenu, _markTransits, _markArrivals;
     private static ConfigEntry<KeyboardShortcut> _debugMenuKey;
     private static ConfigEntry<KeyboardShortcut> _cheatKey;
@@ -147,15 +153,25 @@ public class Plugin : BaseUnityPlugin
     /// <summary>Safety switch: on = a weapon with a vital part, the grip or the stock missing does not fire (author 2026-11-28).</summary>
     /// <summary>Immersion setting (off by default): the handbook window shows only what the profile has examined (author 2026-11-28).</summary>
     public static bool HandbookOnlyKnown => _handbookKnown?.Value ?? false;
-    public static bool NeedAllParts => _needAllParts?.Value ?? true;
-    public static bool NoModAnimation => _noModAnim?.Value ?? true;
-    public static bool NoInventoryWeaponAnimation => _inventoryHandsFix?.Value ?? true;
+    // the switch Weapon Needs All Parts is archived (author 2026-12-03): an unusable weapon cannot be put into a weapon slot any more; the ban on shooting stays as a safety
+    public static bool NeedAllParts => true;
+    // the two safety switches of the hand animations are archived (author 2026-12-03): both stay on for good, see notes/archiv/SAFETY-SWITCHES-animations.md
+    public static bool NoModAnimation => true;
+    public static bool NoInventoryWeaponAnimation => true;
     /// <summary>Immersion (author 2026-11-25): how long filling and emptying a magazine takes in percent of the game's own time; 100 = as the game does it, 0 = at once.</summary>
     public static int MagazineLoadTimePercent => _magazineSpeed?.Value ?? 100;
     /// <summary>Immersion (author 2026-11-26): how much stamina walking, sprinting, jumping, climbing, aiming and holding the breath use, in percent of the game's own drain; 100 = as the game does it, 0 = none.</summary>
     public static int StaminaDrainPercent => _staminaDrain?.Value ?? 100;
     public static bool InstantEating => _instantEating?.Value ?? false;
     public static bool InstantHealing => _instantHealing?.Value ?? false;
+    public static int WeaponSwayRemoval => _swayRemoval?.Value ?? 0;
+    public static int WeaponInertiaRemoval => _inertiaRemoval?.Value ?? 0;
+    /// <summary>The pace of the hunger and thirst of the bots, fixed at ten times the pace of the player (author 2026-12-03: for the time bots live in a raid).</summary>
+    public const int BotNeedsSpeed = 10;
+    public static bool BotNeedsOn => _botNeeds?.Value ?? false;
+    public static bool NoBushSlowdown => _noBushSlow?.Value ?? false;
+    public static bool NoWeaponWalkBob => _noWalkBob?.Value ?? false;
+    public static int InstantAimingPercent => _instantAim?.Value ?? 0;
     public static int HealTimePercent => _healTime?.Value ?? 100;
     public static int RaidTimeFactor => _timeSpeed?.Value ?? 7;
     public static int KeepRatePercent => _keepRate?.Value ?? 50;
@@ -163,6 +179,8 @@ public class Plugin : BaseUnityPlugin
     public static bool MessagesNeverExpire => _mailForever?.Value ?? true;
     public static KeyCode HealCancelKey => _waitCancel?.Value ?? KeyCode.R;
     public static bool ZoneMenuWindow => _zoneWindow?.Value ?? true;
+    /// <summary>The prompt of a zone or of a door (hideout, traders) that hangs at the crosshair; off by default: the HIDEOUT / TRADER tab of the PRO window has everything (author 2026-12-02).</summary>
+    public static bool ShowZonePrompt => _zonePrompt?.Value ?? false;
     public static bool AutoWishlist => _autoWishlist?.Value ?? true;
     private static ConfigEntry<bool> _startScreen;
     public static bool StartScreenOn => _startScreen?.Value ?? true;
@@ -203,7 +221,7 @@ public class Plugin : BaseUnityPlugin
     {
         try
         {
-            var body = Newtonsoft.Json.JsonConvert.SerializeObject(new { WaterSeconds = _waterSeconds?.Value ?? 0f, BitcoinSeconds = _bitcoinSeconds?.Value ?? 0f, LootHours = (double)LootHours, RollingLoot = RollingLootOn, LooseLootPercent = LooseLootPercent, ContainerLootPercent = ContainerLootPercent, AmmoStacks = AmmoStackMultiplier, BarterStacks = BarterStackMultiplier, FoodStacks = FoodStackMultiplier, MedStacks = MedicalStackMultiplier, TraderLevelRequired = TraderLevelRequired, SkillLevelRequired = SkillLevelRequired, QuestWaitOriginal = QuestWaitOriginal, KeyUses = KeyUsesSetting });
+            var body = Newtonsoft.Json.JsonConvert.SerializeObject(new { WaterSeconds = (_waterHours?.Value ?? 8) * 3600f, BitcoinSeconds = (_bitcoinHours?.Value ?? 40) * 3600f, CraftPercent = (double)(_craftPercent?.Value ?? 100), BarterMultiplier = (double)(_barterMultiplier?.Value ?? 1f), BarterMinPercent = (double)(_barterMinimum?.Value ?? 75), LootHours = (double)LootHours, RaidTimeFactor = (double)RaidTimeFactor, RollingLoot = RollingLootOn, LooseLootPercent = LooseLootPercent, ContainerLootPercent = ContainerLootPercent, AmmoStacks = AmmoStackMultiplier, BarterStacks = BarterStackMultiplier, FoodStacks = FoodStackMultiplier, MedStacks = MedicalStackMultiplier, TraderLevelRequired = TraderLevelRequired, SkillLevelRequired = SkillLevelRequired, QuestWaitOriginal = QuestWaitOriginal, KeyUses = KeyUsesSetting });
             SPT.Common.Http.RequestHandler.PostJson("/pro/rules", body);
         }
         catch (Exception e)
@@ -289,6 +307,8 @@ public class Plugin : BaseUnityPlugin
     public static bool SkillLevelRequired => _skillLevel?.Value ?? true;
     public static int LootHours => _lootHours?.Value ?? 48;
     public static bool RegenOn => _regenOn?.Value ?? true;
+    /// <summary>In a hideout or trader zone: immortal, invisible to the bots, no hunger or thirst.</summary>
+    public static bool ZoneProtectOn => _zoneProtect?.Value ?? true;
     public static int RegenFactor => _regenFactor?.Value ?? 100;
     public static float RegenBlackHours => _regenBlackHours?.Value ?? 2f;
     public static float SleepHydration => _sleepHydration?.Value ?? 6f;
@@ -366,6 +386,7 @@ public class Plugin : BaseUnityPlugin
     {
         Instance = this;
         _log = Logger;
+        StartTimes.Mark("plugin loaded");
         gameObject.AddComponent<Professional.Core.ProCore>();
 
         _repairFactor = Config.Bind("Repair", "Repair Shop Price Factor", 0.35f, new ConfigDescription("Price at the trader zones: item price x missing durability share x this factor.", new AcceptableValueRange<float>(0f, 5f)));
@@ -378,12 +399,9 @@ public class Plugin : BaseUnityPlugin
         _deathGearStays = Config.Bind("Immersion Settings", "Gear Lost On Death Stays", true, "On = what falls from you when you die stays where it lies until you take it. Off = it counts like other things you threw away and is removed after 12 raid hours unless a Loot marker is near (Rolling Loot).");
         _drainPercent = Config.Bind("Immersion Settings", "Hunger And Thirst Drain", 100, new ConfigDescription("How fast energy and water run down by themselves, in percent of the game's own drain (100 = as the game does it, 50 = half as fast). Stimulants, wounds and food are not changed. In the debug god mode (F1) nothing runs down.", new AcceptableValueRange<int>(1, 100)));
         _dropPockets = Config.Bind("Immersion Settings", "Lose Pockets On Death", true, "What is in your pockets (not the special slots)." + loseNote);
-        _inventoryHandsFix = Config.Bind("Safety Switches", "No Weapon Animation In Inventory", true, "On = no weapon animation when the inventory opens or closes, and no shot with the inventory open. Turn it OFF to test if a problem with the hands (weapon cannot be selected, empty hands) comes from this.");
         _autoHeal = Config.Bind("Safety Switches", "Auto Heal Order", true, "On = any medical item on a quick slot (or used from the inventory) is the trigger: the add-on picks the item and the body part itself (heavy bleeding, light bleeding, fracture, blacked-out part, pain; the emptiest item first; a blacked-out part waits while a bleeding is there). Off = the item you use is used as it is.");
         _autoFood = Config.Bind("Safety Switches", "Auto Food Order", true, "On = any food or drink on a quick slot (or used from the inventory) is the trigger: the add-on picks what is missing more, energy or water, and uses the items that are not on a quick slot first, so the slot and its key stay. Off = the item you use is used as it is.");
         _autoFoodLimit = Config.Bind("Safety Switches", "Auto Food Limit", 80, new ConfigDescription("The eat key fills energy and water up to this percentage: above it nothing more is eaten or drunk. Using an item from the inventory is not limited.", new AcceptableValueRange<int>(1, 100)));
-        _noModAnim = Config.Bind("Safety Switches", "No Modding Animation", true, "On = the hands play no animation when a part is attached to or taken off the weapon in the Modify of the add-on (the part is there at once). Off = the animation of the game.");
-        _needAllParts = Config.Bind("Safety Switches", "Weapon Needs All Parts", true, "On = a weapon does not fire while a vital part, the grip or the stock is missing (modding in a raid is free, so parts can be taken off). Off = it fires as it is.");
         _handbookKnown = Config.Bind("Immersion Settings", "Handbook Shows Only Known", false, "On = the handbook window (menu Anywhere) shows only the items you have examined, as the handbook of the game does for items you have not seen. Off = every item.");
         _searchTime = Config.Bind("Immersion Settings", "Search Time", 100, new ConfigDescription("How long it takes until the items of a container or a body show when you open it (the search), in percent of the game's own time (it includes your Attention skill). 100 = as the game does it, 50 = half the time, 0 = at once.", new AcceptableValueRange<int>(0, 100)));
         _showCrosshair = Config.Bind("Immersion Settings", "Show Crosshair", true, "On = the add-on draws a crosshair in the middle of the screen (hidden in menus, while healing and reloading, aiming, sprinting, at doors and anything you can use, in free look, and without a weapon, knife or grenade in the hands). Off = no crosshair.");
@@ -397,6 +415,12 @@ public class Plugin : BaseUnityPlugin
         _magazineSpeed = Config.Bind("Immersion Settings", "Magazine Load Time", 100, new ConfigDescription("How long it takes to fill and empty a magazine in the inventory (round by round), in percent of the game's own time (it includes your Mag Drills skill). 100 = as the game does it, 50 = half the time, 0 = at once. The reload animation of the weapon in your hand stays as the game plays it.", new AcceptableValueRange<int>(0, 100)));
         _staminaDrain = Config.Bind("Immersion Settings", "Stamina Drain", 100, new ConfigDescription("How much stamina the character uses up when walking, crouching, sprinting, jumping, vaulting, climbing, standing up, aiming and holding the breath, in percent of the game's own drain (the weight you carry counts as before). 100 = as the game does it, 50 = half as much, 0 = no drain. The recovery of stamina stays as the game has it.", new AcceptableValueRange<int>(0, 100)));
         _instantEating = BindRenamed("Immersion Settings", "Instant Eating", "Auto Progress Meal", false, "Food and drink are used up at once, without hands, animation or sound. Works like Instant Healing, for eating and drinking.");
+        _swayRemoval = Config.Bind("Immersion Settings", "Weapon Sway Removal", 0, new ConfigDescription("How much of the weapon sway (the breathing sway of the aim) is taken away, in percent. 100 = none at all, 0 = as the game does it. Recoil stays as it is.", new AcceptableValueRange<int>(0, 100)));
+        _inertiaRemoval = Config.Bind("Immersion Settings", "Weapon Inertia Removal", 0, new ConfigDescription("How much of the inertia is taken away, in percent: the weapon lagging behind when you turn or move, and the weight that makes starting, stopping, turning and the sprint brake sluggish. 100 = none at all, 0 = as the game does it. Recoil stays as it is.", new AcceptableValueRange<int>(0, 100)));
+        _botNeeds = Config.Bind("Immersion Settings", "Bot Hunger And Thirst", false, "On = scavs and PMCs (not bosses, followers, cultists or event fighters) get hungry and thirsty, ten times as fast as you (they live long in a raid). They eat and drink what they carry, and they are slower when they are hungry or thirsty.");
+        _noBushSlow = Config.Bind("Immersion Settings", "No Bush Slowdown", false, "On = bushes and other foliage no longer slow you down or throw you from running into walking when you push through them. Off (default) = as the game does it.");
+        _noWalkBob = Config.Bind("Immersion Settings", "No Weapon Walk Bob", false, "On = the weapon does not swing up and down while you walk. Recoil stays as it is.");
+        _instantAim = Config.Bind("Immersion Settings", "Instant Aiming", 0, new ConfigDescription("How fast the weapon comes up to the sights and drops back, in percent. 100 = at once, 0 = as the game does it (with the slow-down by weight).", new AcceptableValueRange<int>(0, 100)));
         _instantHealing = BindRenamed("Immersion Settings", "Instant Healing", "Auto Progress Healing", false, "A medical item is used at once, without hands, animation or sound: bleeds, fractures and blacked-out parts are treated and the item is used up by the game's own rules (costs as in the game).");
         _healTime = Config.Bind("Immersion Settings", "Heal Time", 100, new ConfigDescription("How long an instantly used medical item takes (progress bar, no shooting meanwhile), in percent of the use time the game gives that item. 100 = as the game does it, 50 = half the time, 0 = at once.", new AcceptableValueRange<int>(0, 100)));
         _timeSpeed = Config.Bind("Immersion Settings", "Raid Time Speed", 7, new ConfigDescription("How fast the clock of a raid runs compared with real time (1 = real time, 7 = the game's own speed, 14 = twice as fast). It also sets how fast the seasons and the loot clock pass in real time. Takes effect when the next raid starts.", new AcceptableValueRange<int>(1, 14)));
@@ -404,6 +428,7 @@ public class Plugin : BaseUnityPlugin
         _moveHideout = Config.Bind("Immersion Settings", "Move Your Hideout", 3, new ConfigDescription("How often you may move your hideout to another door (Move your hideout to this door in the pocket menu): the days of the world clock that must pass between two moves. 0 = whenever you want, 7 = once a week. The debug menu can always bind the hideout to a door.", new AcceptableValueRange<int>(0, 7)));
         _mailForever = Config.Bind("Immersion Settings", "Messages Never Expire", true, "Messages with items (the loot of an unpack, deliveries, finished crafts and items that did not fit into the stash) wait for you for good. Off: they are removed after 30 days.");
         _waitCancel = Config.Bind("Immersion Settings", "Heal Cancel Key", KeyCode.R, "Pressing this key stops the waiting; the item is not used up then.");
+        _zonePrompt = Config.Bind("General", "Show Zone Prompt At Crosshair", false, "The menu of a zone or of a door of the hideout or a trader (Open trader, Exit and save, ...) that hangs at the crosshair. Off: it is not shown, everything is in the HIDEOUT / TRADER tab of the PRO window (Tab key).");
         _zoneWindow = Config.Bind("General", "Zone Menu As Window", true,
             "In a zone the menu opens as a window with the mouse (key below) and a note at the bottom right tells that the zone was entered. Off: the entries are shown as the game's interaction prompt.");
         _autoWishlist = Config.Bind("General", "Auto Wishlist", true, "Keeps the wishlist (group Hideout) up to date with what the hideout still needs: material of the next levels, tools, a water filter and a fuel tank in the stash. Entries you add yourself stay.");
@@ -423,12 +448,22 @@ public class Plugin : BaseUnityPlugin
         _promptOffset = Config.Bind("General", "Prompt Offset", 150f,
             "How far the zone menu (Open trader, Build hideout, ...) is moved down on the screen, in UI units. 0 leaves it where the game puts it.");
 
-        _waterSeconds = Config.Bind("Hideout", "Pure Water Seconds", 0f,
-            new ConfigDescription("How many seconds the water collector needs for one pure water. 0 takes the value from the server data.",
-                new AcceptableValueRange<float>(0f, 100000f)));
-        _bitcoinSeconds = Config.Bind("Hideout", "Bitcoin Seconds", 0f,
-            new ConfigDescription("How many seconds the bitcoin farm needs for one bitcoin with one graphics card (more cards are faster). 0 takes the value from the server data.",
-                new AcceptableValueRange<float>(0f, 1000000f)));
+        // the hideout runs on raid time: these are hours of the raid clock (the hours of the raids and of sleeping), not real hours
+        _waterHours = Config.Bind("Hideout", "Pure Water Hours", 8,
+            new ConfigDescription("How many hours of raid time the water collector needs for one pure water (1 to 336, 336 hours are 14 days). The game's own value is about 8.",
+                new AcceptableValueRange<int>(1, 336)));
+        _barterMultiplier = Config.Bind("Trader", "Barter Substitute Multiplier", 1f,
+            new ConfigDescription("A barter at a trader can be paid with other items than the ones it asks for (the right click on an item: OFFER FOR). The part that is paid with other items counts this much more: 1 = no markup, 1.5 = 50 % markup.",
+                new AcceptableValueRange<float>(1f, 5f)));
+        _barterMinimum = Config.Bind("Trader", "Barter Minimum Value Percent", 75,
+            new ConfigDescription("A barter is worth at least this share of the handbook value of what it gives (0 = no minimum). Keeps barters from being cheap when the asked items are worth little.",
+                new AcceptableValueRange<int>(0, 100)));
+        _craftPercent = Config.Bind("Immersion Settings", "Craft Time Percent", 100,
+            new ConfigDescription("The time of every craft in percent of the original time (1 to 100). 100 = the original time of the game (on raid time), 1 = almost at once. Takes effect when the server is told (main menu).",
+                new AcceptableValueRange<int>(1, 100)));
+        _bitcoinHours = Config.Bind("Hideout", "Bitcoin Hours", 40,
+            new ConfigDescription("How many hours of raid time the bitcoin farm needs for one bitcoin with one graphics card (more cards are faster; 1 to 336, 336 hours are 14 days). The game's own value is about 40.",
+                new AcceptableValueRange<int>(1, 336)));
 
         _skipRaidSettings = Config.Bind("General", "Skip Raid Settings Screen", true,
             "Skip the pre-raid settings screen: from the map selection straight on, with the server's defaults. Do not run RaidSettingsSkipper at the same time.");
@@ -469,6 +504,7 @@ public class Plugin : BaseUnityPlugin
             WishlistSync.Request(); // the number of copies wanted changes
         };
         _surgeryLock = Config.Bind("Immersion Settings", "Block Movement While Surgery", false, "On = while you use the CMS kit or the Surv12 field surgical kit you cannot move (you are busy with the operation). Off (default) = you can walk meanwhile, as in the game.");
+        _zoneProtect = Config.Bind("Hideout", "Safe Zones", true, "On = while you stand in a hideout zone or in the zone of a trader you are immortal, invisible to the bots and have no hunger and no thirst. Off = the zones are as dangerous as the rest of the map.");
         _regenOn = Config.Bind("Hideout", "Hideout Regeneration", true, "On = while you are in a hideout zone, health, energy and hydration come back by the bonuses of the stations you built (the rates the game shows in the station windows, per hour of game time). Sleeping adds the hours slept. Off = no regeneration here.");
         _regenFactor = Config.Bind("Hideout", "Hideout Regeneration Factor", 100, new ConfigDescription("How fast the stations regenerate, in percent of the rates the game gives (100 = as the game does it, 200 = twice as fast).", new AcceptableValueRange<int>(0, 1000)));
         _regenBlackHours = Config.Bind("Hideout", "Blacked Part Restore Hours", 2f, new ConfigDescription("Game hours you have to stay in the hideout zone (or sleep there) until one blacked-out body part is restored (stomach, legs, arms, one after the other). It comes back with 1 HP and then regenerates. 0 = at once.", new AcceptableValueRange<float>(0f, 24f)));
@@ -615,6 +651,9 @@ public class Plugin : BaseUnityPlugin
         EnablePatch(new RaidModdableFlagPatch(), "RaidModdableFlagPatch");
         EnablePatch(new RaidSlotAcceptPatch(), "RaidSlotAcceptPatch");
         EnablePatch(new RaidArmorSlotAcceptPatch(), "RaidArmorSlotAcceptPatch");
+        EnablePatch(new RaidSlotRemovePatch(), "RaidSlotRemovePatch");
+        EnablePatch(new FoldableComponentPatch(), "FoldableComponentPatch");
+        EnablePatch(new FoldedHeightPatch(), "FoldedHeightPatch");
         EnablePatch(new RaidMovePathCheckPatch(), "RaidMovePathCheckPatch");
         EnablePatch(new DirectStartSidePatch(), "DirectStartSidePatch");
         EnablePatch(new DirectStartMapPatch(), "DirectStartMapPatch");
@@ -646,7 +685,6 @@ public class Plugin : BaseUnityPlugin
         try { RaidModify.Install(); } catch (Exception e) { LogError("Raid Modify could not be installed: " + e.Message); }
         try { NoDeployCharacter.Install(); } catch (Exception e) { LogError("Deploy character hiding could not be installed: " + e.Message); }
         try { Briefing.Install(); } catch (Exception e) { LogError("Briefing could not be installed: " + e.Message); }
-        EnablePatch(new BarterDealPatch(), "BarterDealPatch");
         EnablePatch(new WishlistCompat.RequestPatch(), "WishlistCompat.RequestPatch");
         EnablePatch(new DeathRevivePatch(), "DeathRevivePatch");
         EnablePatch(new DeathStatsPatch(), "DeathStatsPatch");
@@ -678,6 +716,7 @@ public class Plugin : BaseUnityPlugin
         EnablePatch(new SoftcoreDirectProceedFoodPatch(), "SoftcoreDirectProceedFoodPatch");
         EnablePatch(new SoftcoreMedsDoPatch(), "SoftcoreMedsDoPatch");
         EnablePatch(new SoftcoreMedsStartedPatch(), "SoftcoreMedsStartedPatch");
+        EnablePatch(new KeyUnbindPatch(), "KeyUnbindPatch");
         Log("Loaded, version " + Info.Metadata.Version + " (zone menu window: " + ZoneMenuWindow + ").");
     }
 
@@ -743,6 +782,11 @@ public class Plugin : BaseUnityPlugin
         Perf.Mark("DebugMenu"); DebugMenu.Tick();
         Perf.Mark("DebugCheat"); DebugCheat.Tick();
         Perf.Mark("DebugGhost"); DebugGhost.Tick();
+        Perf.Mark("ZoneProtect"); ZoneProtect.Tick();
+        Perf.Mark("WorldRefs"); WorldRefs.Tick();
+        Perf.Mark("WeaponSway"); WeaponSway.Tick(); BushWalk.Tick();
+        Perf.Mark("BotNeeds"); BotNeeds.Tick();
+        Perf.Mark("KeyDoors"); KeyDoors.Tick();
         Perf.Mark("MedsLock"); MedsLock.Tick();
         Perf.Mark("HideoutCraft"); HideoutCraft.AutoTick();
         Perf.Mark("PoiNotice"); PoiNotice.Tick();
@@ -760,6 +804,9 @@ public class Plugin : BaseUnityPlugin
         Perf.Mark("LabyrinthKey"); LabyrinthKey.Tick();
         Perf.Mark("RollingLoot"); RollingLoot.Tick();
         Perf.Mark("StashDrop"); StashScreen.DropTick();
+        Perf.Mark("VStash"); VStash.Tick();
+        StartTimes.Tick();
+        Toasts.Tick();
         Perf.Mark("SoftcoreWait"); SoftcoreWait.Tick();
         Perf.Mark("UseSpeed"); UseSpeed.Tick();
         Perf.Mark("Crosshair"); Crosshair.Tick();

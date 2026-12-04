@@ -142,15 +142,7 @@ internal static class DeathRevive
 
                 var name = item.ShortName.Localized();
                 Dropping.Add(item.Id);
-                player.InventoryController.TryThrowItem(item);
-                await Task.Delay(800);
-                if (ReferenceEquals(equipment.GetSlot(slot).ContainedItem, item))
-                {
-                    player.InventoryController.TryThrowItem(item); // the game was busy: once more
-                    await Task.Delay(800);
-                }
-
-                if (ReferenceEquals(equipment.GetSlot(slot).ContainedItem, item))
+                if (!await ItemMove.Throw(player.InventoryController, item, () => !ReferenceEquals(equipment.GetSlot(slot).ContainedItem, item)))
                 {
                     Plugin.LogError("Death: " + name + " (" + slot + ") could not be thrown, it stays with you.");
                     continue;

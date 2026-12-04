@@ -97,3 +97,7 @@ The core of this mod (exfils, transits, the state of the map, the trader screens
 ## Ko-fi logo
 
 The small Ko-fi logo on the start screen (client/Assets/kofi.png) is the logo of Ko-fi (https://ko-fi.com), shown only as the link to the author's page (https://ko-fi.com/fireworx). It is a trademark of its owner and is not covered by the license of this mod.
+
+## Gunsmith builds (server/Core/Config/gunsmith_presets.json)
+
+The proven part lists of the Gunsmith quests come from "SPTushonka-Gunsmith-Trader-Mod-4.1.x" by vortexlg12-debug (https://github.com/vortexlg12-debug/SPTushonka-Gunsmith-Trader-Mod-4.1.x), MIT License, Copyright (c) 2026 vortexlg12-debug.

@@ -23,7 +23,7 @@ internal static class Metabolism
                 return;
             }
 
-            damage *= DebugCheat.On ? 0f : Plugin.DrainPercent / 100f;
+            damage *= DebugCheat.On || ZoneProtect.Active ? 0f : Plugin.DrainPercent / 100f;
         }
         catch (Exception e)
         {

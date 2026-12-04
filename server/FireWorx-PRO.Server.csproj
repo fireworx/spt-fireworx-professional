@@ -7,7 +7,7 @@
         <Nullable>enable</Nullable>
         <OutputType>Library</OutputType>
         <LangVersion>latest</LangVersion>
-        <Version>1.4.0</Version>
+        <Version>2.0.0</Version>
         <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
         <OutputPath>bin\$(Configuration)\</OutputPath>
     </PropertyGroup>
@@ -31,6 +31,7 @@
         <None Include="Core\Config\trader_locations.json" Link="config\trader_locations.json" CopyToOutputDirectory="Always" />
         <None Include="Core\Config\static_transitions.json" Link="config\static_transitions.json" CopyToOutputDirectory="Always" />
         <None Include="Core\Config\network_default.json" Link="config\network_default.json" CopyToOutputDirectory="Always" />
+        <None Include="Core\Config\gunsmith_presets.json" Link="config\gunsmith_presets.json" CopyToOutputDirectory="Always" />
         <None Include="Core\Config\traders_default.json" Link="config\traders_default.json" CopyToOutputDirectory="Always" />
         <None Include="Core\Config\exfils\*.json" Link="config\exfils\%(Filename)%(Extension)" CopyToOutputDirectory="Always" />
         <None Include="Core\Config\settingprofiles\*.json" Link="config\settingprofiles\%(Filename)%(Extension)" CopyToOutputDirectory="Always" />

@@ -111,7 +111,7 @@ public static class RaidModify
     private static readonly string[] ToolTemplates = { "544fb5454bdc2df8738b456a", "5bc9b355d4351e6d1509862a" };
 
     /// <summary>The player carries both tools (anywhere on him, the secure container included).</summary>
-    private static bool HasTools()
+    internal static bool HasTools()
     {
         var player = GamePlayerOwner.MyPlayer;
         if (player == null)
@@ -154,15 +154,12 @@ public static class RaidModify
             }
 
             var controller = Traverse.Create(__instance).Field("_inventoryController").GetValue<InventoryController>();
-            var result = ItemManipulator.SetPinLockState(controller, item, state, false);
-            if (result.Failed)
+            if (!ItemMove.ApplyNow(ItemManipulator.SetPinLockState(controller, item, state, false), controller, "Stash pin/lock", out var error))
             {
-                NotificationGate.Warn("Could not change it: " + result.Error);
+                NotificationGate.Warn("Could not change it: " + error);
             }
             else
             {
-                result.Value.RaiseEvents(controller, CommandStatus.Begin);
-                result.Value.RaiseEvents(controller, CommandStatus.Succeed);
                 Plugin.Log("Stash: " + item.ShortName.Localized() + " is now " + state + ".");
             }
 
@@ -222,15 +219,12 @@ public static class RaidModify
 
             var controller = Traverse.Create(__instance).Field("_itemController").GetValue<ItemController>()
                              ?? Traverse.Create(__instance).Field("_inventoryController").GetValue<InventoryController>();
-            var result = ItemManipulator.Fold(foldable, !foldable.Folded, false);
-            if (result.Failed)
+            if (!ItemMove.ApplyNow(ItemManipulator.Fold(foldable, !foldable.Folded, false), controller, "Stash fold", out var error))
             {
-                NotificationGate.Warn("Could not fold it: " + result.Error);
+                NotificationGate.Warn("Could not fold it: " + error);
             }
             else
             {
-                result.Value.RaiseEvents(controller, CommandStatus.Begin);
-                result.Value.RaiseEvents(controller, CommandStatus.Succeed);
                 Plugin.Log("TEST stash fold: " + item.ShortName.Localized() + " is now " + (foldable.Folded ? "folded" : "unfolded") + " - ok.");
             }
 
@@ -267,15 +261,12 @@ public static class RaidModify
                     continue;
                 }
 
-                var result = ItemManipulator.Move(mod, stash.Grid.CreateItemAddress(place), StashScreen.Controller, false);
-                if (result.Failed)
+                if (!ItemMove.ApplyNow(ItemManipulator.Move(mod, stash.Grid.CreateItemAddress(place), StashScreen.Controller, false), StashScreen.Controller, "Stash disassemble", out _))
                 {
                     left++;
                     continue;
                 }
 
-                result.Value.RaiseEvents(StashScreen.Controller, CommandStatus.Begin);
-                result.Value.RaiseEvents(StashScreen.Controller, CommandStatus.Succeed);
                 moved++;
             }
 

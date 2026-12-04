@@ -67,28 +67,38 @@ internal class NoFireInInventoryPatch : ModulePatch
                 return "";
             }
 
-            var names = new System.Collections.Generic.List<string>();
-            foreach (var slot in weapon.AllSlots)
-            {
-                if (slot.ContainedItem != null)
-                {
-                    continue;
-                }
-
-                var id = slot.ID ?? "";
-                if (slot.Required || id.StartsWith("mod_stock", StringComparison.OrdinalIgnoreCase) || id.StartsWith("mod_pistol_grip", StringComparison.OrdinalIgnoreCase))
-                {
-                    names.Add(id.StartsWith("mod_", StringComparison.OrdinalIgnoreCase) ? id.Substring(4).Replace("_", " ") : id);
-                }
-            }
-
-            return string.Join(", ", names.Distinct());
+            return MissingPartsOf(weapon);
         }
         catch (Exception e)
         {
             Plugin.Trace("Missing parts: " + e.Message);
             return "";
         }
+    }
+
+    /// <summary>A slot whose part the weapon cannot do without: a required slot, the grip and the stock.</summary>
+    internal static bool IsVitalSlot(EFT.InventoryLogic.Slot slot)
+    {
+        var id = slot?.ID ?? "";
+        return slot != null && (slot.Required || id.StartsWith("mod_stock", StringComparison.OrdinalIgnoreCase) || id.StartsWith("mod_pistol_grip", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The names of the vital parts a weapon lacks; empty when it is complete.</summary>
+    internal static string MissingPartsOf(EFT.InventoryLogic.Weapon weapon)
+    {
+        var names = new System.Collections.Generic.List<string>();
+        foreach (var slot in weapon.AllSlots)
+        {
+            if (slot.ContainedItem != null || !IsVitalSlot(slot))
+            {
+                continue;
+            }
+
+            var id = slot.ID ?? "";
+            names.Add(id.StartsWith("mod_", StringComparison.OrdinalIgnoreCase) ? id.Substring(4).Replace("_", " ") : id);
+        }
+
+        return string.Join(", ", names.Distinct());
     }
 
     private static float _logged, _loggedHeal;

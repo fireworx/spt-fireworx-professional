@@ -81,7 +81,7 @@ public static class CultistCircle
             {
                 var cultistSince = UnityEngine.Time.realtimeSinceStartup;
                 var cultistLeft = left;
-                group.Rows.Add(new MessagesPanel.Row { Label = "The sacrifice is being answered: " + Time(left) + " left", LiveLeft = () => LiveText.Left(cultistLeft, cultistSince), Live = () => "The sacrifice is being answered: " + Time(LiveText.Left(cultistLeft, cultistSince)) + " left", Good = false });
+                group.Rows.Add(new MessagesPanel.Row { Label = "The sacrifice is being answered: " + RealTime.Countdown(RealTime.LeftNow(cultistLeft, cultistSince)), LiveLeft = () => RealTime.LeftNow(cultistLeft, cultistSince), Live = () => "The sacrifice is being answered: " + RealTime.Countdown(RealTime.LeftNow(cultistLeft, cultistSince)), Good = false });
                 return new List<MessagesPanel.Group> { group };
             }
 

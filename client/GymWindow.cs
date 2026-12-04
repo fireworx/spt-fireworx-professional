@@ -387,7 +387,7 @@ public static class GymWindow
             });
             if (_cooldown > 0f)
             {
-                group.Rows.Add(new MessagesPanel.Row { Label = "Next training possible in " + Days(_cooldown) + (_sore > 0f ? " (sore muscles for " + Days(_sore) + ")" : "") + ".", Good = false });
+                group.Rows.Add(new MessagesPanel.Row { Label = "Next training possible in " + Days(_cooldown) + RealTime.Note(_cooldown * 3600d) + (_sore > 0f ? " (sore muscles for " + Days(_sore) + RealTime.Note(_sore * 3600d).Trim().Replace("  ", " ") + ")" : "") + ".", Good = false });
             }
             else
             {

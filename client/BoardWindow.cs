@@ -158,7 +158,7 @@ public static class BoardWindow
         if (offers.Count == 0)
         {
             var wait = Math.Max(0d, (double)slot["ReadyAt"] - _hours);
-            group.Rows.Add(new MessagesPanel.Row { Label = "Next quest in " + (wait >= 1d ? Math.Ceiling(wait) + " h" : "under 1 h") + " (raid time)", Verb = "WAIT", Good = false, NoBulk = true });
+            group.Rows.Add(new MessagesPanel.Row { Label = "Next quest in " + (wait >= 1d ? Math.Ceiling(wait) + " h" : "under 1 h") + " (raid time)" + RealTime.Note(wait * 3600d), Verb = "WAIT", Good = false, NoBulk = true });
             return;
         }
 

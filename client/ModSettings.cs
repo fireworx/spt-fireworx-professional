@@ -33,7 +33,13 @@ internal static class ModSettings
     private static Action _captureDone;
     private static bool _inRaid;
 
-    internal static bool Visible => _canvas != null;
+    private static bool _embedded;
+
+    /// <summary>The window of its own is open (a part inside another window does not count: that window takes the keys).</summary>
+    internal static bool Visible => _canvas != null && !_embedded;
+
+    /// <summary>Shown as a part of another window right now.</summary>
+    internal static bool IsEmbedded => _canvas != null && _embedded;
 
     internal static void Open()
     {
@@ -42,6 +48,41 @@ internal static class ModSettings
             return;
         }
 
+        Prepare();
+        Build();
+        MenuStack.Push("mod settings", null);
+        try
+        {
+            MessagesPanel.LockInput(true);
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Mod settings: could not switch the game's input: " + e.Message);
+        }
+
+        Plugin.Log("TEST mod settings: window opened with " + _entries.Count + " settings in " + Sections().Count + " sections - ok.");
+    }
+
+    /// <summary>The settings as a part of another window (the SETTINGS tab of the PRO window): they fill the place; the file is written when it is closed.</summary>
+    internal static void OpenEmbedded(RectTransform host)
+    {
+        if (_canvas != null || Plugin.Instance == null)
+        {
+            return;
+        }
+
+        Prepare();
+        _embedded = true;
+        var root = MessagesPanel.Node(host, "mod settings");
+        MessagesPanel.Stretch(root);
+        MessagesPanel.Vertical(root, 8f, new RectOffset(0, 0, 0, 0));
+        _canvas = root.gameObject;
+        BuildBody(root);
+        Plugin.Log("TEST mod settings: shown in the tab with " + _entries.Count + " settings in " + Sections().Count + " sections - ok.");
+    }
+
+    private static void Prepare()
+    {
         var config = Plugin.Instance.Config;
         _entries = config.Keys.Select(k => config[k]).Where(e => e.Description?.Tags == null || !e.Description.Tags.Contains("Hidden")).ToList();
         SaveOnSet.Clear();
@@ -70,18 +111,6 @@ internal static class ModSettings
             _section = Sections().FirstOrDefault();
         }
 
-        Build();
-        MenuStack.Push("mod settings", null);
-        try
-        {
-            MessagesPanel.LockInput(true);
-        }
-        catch (Exception e)
-        {
-            Plugin.LogError("Mod settings: could not switch the game's input: " + e.Message);
-        }
-
-        Plugin.Log("TEST mod settings: window opened with " + _entries.Count + " settings in " + Sections().Count + " sections - ok.");
     }
 
     internal static void Close()
@@ -92,7 +121,13 @@ internal static class ModSettings
         }
 
         _capture = null;
-        MenuStack.Pop("mod settings");
+        var wasEmbedded = _embedded;
+        _embedded = false;
+        if (!wasEmbedded)
+        {
+            MenuStack.Pop("mod settings");
+        }
+
         UnityEngine.Object.Destroy(_canvas);
         _canvas = null;
         try
@@ -103,7 +138,10 @@ internal static class ModSettings
                 pair.Key.Save();
             }
 
-            MessagesPanel.LockInput(false);
+            if (!wasEmbedded)
+            {
+                MessagesPanel.LockInput(false);
+            }
         }
         catch (Exception e)
         {
@@ -115,9 +153,9 @@ internal static class ModSettings
 
     internal static void Tick()
     {
-        if (_canvas == null || ModHelp.IsOpen)
+        if (_canvas == null || _embedded || ModHelp.IsOpen)
         {
-            return; // the help over the window takes Escape
+            return; // the help over the window takes Escape (a part inside another window: that one does)
         }
 
         if (_capture != null)
@@ -468,7 +506,7 @@ internal static class ModSettings
                 var key = (string)entry["Map"];
                 var kept = (bool?)entry["Kept"] ?? false;
                 var text = (MapTitles.TryGetValue(key, out var title) ? title : key) + ":   "
-                    + (!enabled ? "not kept" : kept ? "wiped in " + Span((double?)entry["Left"] ?? 0) + "   (kept " + Span((double?)entry["Age"] ?? 0) + " ago)" : "no kept loot, the next raid generates the map");
+                    + (!enabled ? "not kept" : kept ? "wiped in " + Span((double?)entry["Left"] ?? 0) + RealTime.Note(((double?)entry["Left"] ?? 0) * 3600) + "   (kept " + Span((double?)entry["Age"] ?? 0) + " ago)" : "no kept loot, the next raid generates the map");
                 WipeRow(list, text, key, kept);
             }
 
@@ -535,6 +573,11 @@ internal static class ModSettings
         MessagesPanel.Button(head, "BUG REPORT", () => { BugReport.Create(); }, true, 220f, false); // the logs of this run in one zip, to attach to an issue on GitHub (author 2026-11-27)
         MessagesPanel.Button(head, "CLOSE  [ESC]", Close, true, 190f, false);
 
+        BuildBody(column);
+    }
+
+    private static void BuildBody(RectTransform column)
+    {
         var body = MessagesPanel.Node(column, "body");
         MessagesPanel.Horizontal(body, 28f).childAlignment = TextAnchor.UpperLeft;
         MessagesPanel.Flexible(body.gameObject, 1f, 1f);

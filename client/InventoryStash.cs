@@ -25,8 +25,32 @@ internal class InventoryStashPatch : ModulePatch
     [PatchPrefix]
     private static bool Prefix(EftGamePlayerOwner __instance, Action exitAction, CompoundItem lootItem, EInventoryTab tab)
     {
+        if (_bypass)
+        {
+            return true;
+        }
+
+        // the setting switches the window in a raid off (the game's own screens)
+        if (!VStash.RaidWindowOn && !VStash.IsOpen)
+        {
+            return true;
+        }
+
+        // our own window is open (or opening): a second key press opens nothing
+        if (VStash.IsOpen)
+        {
+            return false;
+        }
+
+        // a body or a container that is searched (not the screens of the stash and of the rented stash, which pass a container too): our window shows it on the right
+        if (lootItem != null && !StashScreen.Active && !RentStashScreen.Active && GamePlayerOwner.MyPlayer != null && !_opening)
+        {
+            VStash.OpenRaid(exitAction, lootItem);
+            return false;
+        }
+
         // only the plain key (no container, tab unchanged); the stash screen itself and everything else that passes a container goes through
-        if (_bypass || lootItem != null || tab != EInventoryTab.Unchanged)
+        if (lootItem != null || tab != EInventoryTab.Unchanged)
         {
             return true;
         }
@@ -44,7 +68,8 @@ internal class InventoryStashPatch : ModulePatch
 
         if (ZoneService.PlayerInHideoutZone(player))
         {
-            Open(__instance, exitAction, tab, () => StashScreen.TryShow(), "Inventory: in the hideout zone, the stash is shown next to the gear.");
+            Plugin.Log("Inventory: in the hideout zone, our window shows the stash next to the gear.");
+            VStash.OpenFromGame(exitAction);
             return false;
         }
 
@@ -53,7 +78,24 @@ internal class InventoryStashPatch : ModulePatch
             var trader = traders[0];
             _ = Discovery.Note(FastTravel.CurrentMap(), traders.ToList()); // a trader you stand at is known (the black board needs it)
             KnownQuests.Visit(trader); // and what he offers
-            Open(__instance, exitAction, tab, () => RentStashScreen.TryShow(trader), "Inventory: at a trader (" + ZoneService.TraderName(trader) + "), his rented stash is shown next to the gear.");
+            // at a trader our window opens on the TRADER tab (author 2026-12-02: the original screen is not wanted); the rented stash of the trader follows in that tab
+            Plugin.Log("Inventory: at a trader (" + ZoneService.TraderName(trader) + "), our window opens on the TRADER tab.");
+            VStash.OpenRaid(exitAction, null, VStash.ZoneTabIndex);
+            return false;
+        }
+
+        // a raid starts in the hideout or at a trader: from the start (and while the player is near it) the stash is free, whatever the zone check says yet
+        if (VStash.StashReachable())
+        {
+            Plugin.Log("Inventory: near the start of the raid, our window shows the stash next to the gear.");
+            VStash.OpenFromGame(exitAction);
+            return false;
+        }
+
+        // anywhere else in a raid: the inventory alone, in our window
+        if (Plugin.IsInRaid())
+        {
+            VStash.OpenRaid(exitAction, null);
             return false;
         }
 

@@ -336,6 +336,7 @@ public static class ZoneService
             {
                 MessagesPanel.Close();
                 StartScreen.ContinueAfterRaid = continueAfter;
+                SaveWatch.QuietAfterZoneExit = !continueAfter;
                 LeaveRaid(point, collider);
                 return System.Threading.Tasks.Task.FromResult(false);
             },
@@ -384,6 +385,7 @@ public static class ZoneService
         MessagesPanel.Close();
         _resumeDoor = door;
         StartScreen.ContinueAfterRaid = false;
+        SaveWatch.QuietAfterZoneExit = true;
         Plugin.Log("TEST exit and save: left the raid straight from the door of a trader - ok.");
         LeaveRaid(point, collider);
     }
@@ -403,12 +405,30 @@ public static class ZoneService
         NotificationGate.Warn("Press Exit and save once more within 6 seconds to leave the raid.");
     }
 
+    /// <summary>The exit of the window at a trader (author 2026-12-03: saving at a trader must not end in the hideout): the place where the player stands is the place of the next raid, like at the door of a trader; null when no trader is here.</summary>
+    internal static System.Action ExitAtTrader()
+    {
+        var player = GamePlayerOwner.MyPlayer;
+        if (player == null || !TraderZoneAt(player, out var traders) || traders == null || !traders.Any())
+        {
+            return null;
+        }
+
+        return () =>
+        {
+            var now = GamePlayerOwner.MyPlayer;
+            var spot = now != null ? now.Position : player.Position; // where the player stands at the second press
+            ExitAtDoorArmed(new DoorBinds.Bound { Map = FastTravel.CurrentMap(), Title = TraderName(traders.First()), Middle = spot, Front = spot });
+        };
+    }
+
     /// <summary>"Exit and save" from the hideout menu: the raid is left at once, without the page that asks again (author 2026-11-28).</summary>
     private static void ExitNow(ExfiltrationPoint point, Collider collider)
     {
         MessagesPanel.Close();
         _resumeDoor = null; // the next raid goes on at the hideout
         StartScreen.ContinueAfterRaid = false;
+        SaveWatch.QuietAfterZoneExit = true;
         Plugin.Log("TEST exit and save: left the raid straight from the hideout menu - ok.");
         LeaveRaid(point, collider);
     }
@@ -959,6 +979,7 @@ public static class ZoneService
         MessagesPanel.LateTick();
         MessagesWindow.LateTick();
         ModSettings.LateTick();
+        VStash.LateTick();
         LowerPrompt();
 
         if (!_traderScreenOpen && !_buildsOpen)
@@ -1419,7 +1440,34 @@ public static class ZoneService
     /// triggers, so it is right after a teleport or when the hideout point was moved (Ctrl+P) too.
     /// </summary>
     /// <summary>The player stands inside the zone of a trader's point (the exfil's collider): the traders of that point. Asked on demand, like the hideout zone.</summary>
+    private static float _traderAtTime = -100f;
+    private static Vector3 _traderAtPos;
+    private static bool _traderAtResult;
+    private static List<string> _traderAtIds;
+    private static object _traderAtPlayer;
+
+    /// <summary>
+    /// Where the player stands is looked at at most five times a second and only again when he moved (author 2026-12-03: "the zone should notice when someone comes in, not be asked all the time"):
+    /// the window, the exit button, the sync and the markers all ask, and each question went through the doors and the exit points.
+    /// </summary>
     internal static bool TraderZoneAt(Player player, out List<string> traderIds)
+    {
+        if (player != null && ReferenceEquals(player, _traderAtPlayer) && Time.unscaledTime - _traderAtTime < 0.2f && (player.Position - _traderAtPos).sqrMagnitude < 0.25f)
+        {
+            traderIds = _traderAtIds;
+            return _traderAtResult;
+        }
+
+        var result = TraderZoneAtNow(player, out traderIds);
+        _traderAtPlayer = player;
+        _traderAtTime = Time.unscaledTime;
+        _traderAtPos = player != null ? player.Position : Vector3.zero;
+        _traderAtResult = result;
+        _traderAtIds = traderIds;
+        return result;
+    }
+
+    private static bool TraderZoneAtNow(Player player, out List<string> traderIds)
     {
         traderIds = null;
         if (player == null)
@@ -1438,7 +1486,7 @@ public static class ZoneService
         try
         {
             var position = player.Position;
-            foreach (var point in UnityEngine.Object.FindObjectsOfType<ExfiltrationPoint>())
+            foreach (var point in AllExitPoints())
             {
                 if (point == null || !ZoneLookup.TryGetTraderExfil(point.Settings, out var ids) || ids == null || ids.Count == 0)
                 {
@@ -1492,7 +1540,44 @@ public static class ZoneService
     private static float _hideoutPointsBuilt;
 
     /// <summary>The exits of the raid changed (a live update): the hideout points are looked for again (author 2026-11-28: the list stayed empty, the hideout menu had no Exit and save).</summary>
-    internal static void InvalidateHideoutPoints() => _hideoutPoints = null;
+    internal static void InvalidateHideoutPoints()
+    {
+        _hideoutPoints = null;
+        _allPoints = null;
+    }
+
+    /// <summary>The raid is over: what was remembered of its exit points, its zones and its player is let go.</summary>
+    internal static void ResetWorldCaches()
+    {
+        _hideoutPoints = null;
+        _hideoutPointsWorld = null;
+        _allPoints = null;
+        _allPointsWorld = null;
+        _traderAtPlayer = null;
+        _traderAtIds = null;
+        _hideoutAtPlayer = null;
+        _currentPoint = null;
+    }
+
+    private static List<ExfiltrationPoint> _allPoints;
+    private static object _allPointsWorld;
+    private static float _allPointsRetry;
+
+    /// <summary>All exit points of the map, looked up once per raid: the search over the whole scene took 250 to 800 ms and ran at every opening of the window (the trader zone check asks for it many times).</summary>
+    internal static List<ExfiltrationPoint> AllExitPoints()
+    {
+        var world = Singleton<GameWorld>.Instantiated ? (object)Singleton<GameWorld>.Instance : null;
+        var stale = _allPoints == null || !ReferenceEquals(world, _allPointsWorld);
+        var retry = !stale && Time.unscaledTime > _allPointsRetry && (_allPoints.Count == 0 || _allPoints.Any(p => p == null));
+        if (stale || retry)
+        {
+            _allPointsRetry = Time.unscaledTime + 5f;
+            _allPoints = UnityEngine.Object.FindObjectsOfType<ExfiltrationPoint>().Where(p => p != null).ToList();
+            _allPointsWorld = world;
+        }
+
+        return _allPoints;
+    }
 
     private static List<ExfiltrationPoint> HideoutPoints()
     {
@@ -1530,7 +1615,31 @@ public static class ZoneService
         return world == null || player == null ? null : world.PlayersColliders.FirstOrDefault(pair => ReferenceEquals(pair.Value, player)).Key;
     }
 
+    /// <summary>The player stands in a hideout or a trader zone (what the quest data needs to be asked for again, author 2026-12-03: "the quest sync is enough in the zones").</summary>
+    internal static bool InZoneNow(Player player) => PlayerInHideoutZone(player) || TraderZoneAt(player, out _);
+
+    private static float _hideoutAtTime = -100f;
+    private static Vector3 _hideoutAtPos;
+    private static bool _hideoutAtResult;
+    private static object _hideoutAtPlayer;
+
+    /// <summary>Like TraderZoneAt: looked at at most five times a second, and again when the player moved.</summary>
     internal static bool PlayerInHideoutZone(Player player)
+    {
+        if (player != null && ReferenceEquals(player, _hideoutAtPlayer) && Time.unscaledTime - _hideoutAtTime < 0.2f && (player.Position - _hideoutAtPos).sqrMagnitude < 0.25f)
+        {
+            return _hideoutAtResult;
+        }
+
+        var result = PlayerInHideoutZoneNow(player);
+        _hideoutAtPlayer = player;
+        _hideoutAtTime = Time.unscaledTime;
+        _hideoutAtPos = player != null ? player.Position : Vector3.zero;
+        _hideoutAtResult = result;
+        return result;
+    }
+
+    private static bool PlayerInHideoutZoneNow(Player player)
     {
         if (player == null)
         {
@@ -2477,7 +2586,7 @@ public static class ZoneService
     private static ExfiltrationPoint NearestExitPoint()
     {
         var position = GamePlayerOwner.MyPlayer?.Position ?? Vector3.zero;
-        var all = UnityEngine.Object.FindObjectsOfType<ExfiltrationPoint>().Where(p => p != null).OrderBy(p => Vector3.Distance(p.transform.position, position)).ToList();
+        var all = AllExitPoints().Where(p => p != null).OrderBy(p => Vector3.Distance(p.transform.position, position)).ToList();
         return all.FirstOrDefault(p => { Classify(p, out var kind, out _); return kind != ZoneKind.None; }) ?? all.FirstOrDefault();
     }
 
@@ -2592,7 +2701,7 @@ public static class ZoneService
     private static void ApplyPrompt(bool force)
     {
         // the zone menu window replaces the prompt in zones; at a trader crate the prompt is shown anyway (it is what you look at)
-        if (_promptBroken || (Plugin.ZoneMenuWindow && !_viaCrate))
+        if (!Plugin.ShowZonePrompt || _promptBroken || (Plugin.ZoneMenuWindow && !_viaCrate))
         {
             return;
         }
@@ -2735,6 +2844,12 @@ public static class ZoneService
 
     internal static void ShowDoorPrompt(string key, List<(string Label, System.Action Action)> entries)
     {
+        if (!Plugin.ShowZonePrompt)
+        {
+            ClearDoorPrompt(); // the tab of the PRO window has the entries (setting Show Zone Prompt At Crosshair)
+            return;
+        }
+
         if (_doorPromptBroken)
         {
             return;

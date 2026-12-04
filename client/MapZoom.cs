@@ -12,13 +12,76 @@ internal sealed class MapZoom : MonoBehaviour
     internal RectTransform View;
 
     private Vector3 _last;
+    private bool _leftDrag;
+
+    private static bool OverButton(Vector3 mouse)
+    {
+        var system = UnityEngine.EventSystems.EventSystem.current;
+        if (system == null)
+        {
+            return false;
+        }
+
+        var hits = new System.Collections.Generic.List<UnityEngine.EventSystems.RaycastResult>();
+        system.RaycastAll(new UnityEngine.EventSystems.PointerEventData(system) { position = mouse }, hits);
+        foreach (var hit in hits)
+        {
+            if (hit.gameObject != null && hit.gameObject.GetComponentInParent<UnityEngine.UI.Selectable>() != null)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>How far the world map is zoomed (1 = not): the dots keep their size on the screen by it.</summary>
     internal static float Factor = 1f;
 
+    /// <summary>
+    /// Zoom and place of the map are kept when it is built again after an edit (author 2026-12-03: a new way reset the view): the state is saved while the map is used, and taken again when the
+    /// next build asks for it (<see cref="KeepOnRebuild"/>); a map opened anew starts at 1.
+    /// </summary>
+    internal static bool KeepOnRebuild;
+    private static float _savedScale = 1f;
+    private static Vector2 _savedPos;
+
+    internal static void ForgetView()
+    {
+        _savedScale = 1f;
+        _savedPos = Vector2.zero;
+    }
+
     private void Awake() => Factor = 1f;
 
     private void OnDestroy() => Factor = 1f;
+
+    /// <summary>After the layout: the saved zoom and place are put back when the build asked for it.</summary>
+    internal void RestoreIfAsked()
+    {
+        if (!KeepOnRebuild)
+        {
+            ForgetView();
+            return;
+        }
+
+        KeepOnRebuild = false;
+        if (Grid == null || _savedScale <= 1.001f)
+        {
+            return;
+        }
+
+        Grid.localScale = new Vector3(_savedScale, _savedScale, 1f);
+        Grid.anchoredPosition = _savedPos;
+        Factor = _savedScale;
+        Clamp();
+    }
+
+    private void Save()
+    {
+        _savedScale = Grid.localScale.x;
+        _savedPos = Grid.anchoredPosition;
+    }
 
     private void Update()
     {
@@ -44,6 +107,7 @@ internal sealed class MapZoom : MonoBehaviour
             Grid.localScale = new Vector3(next, next, 1f);
             Factor = next;
             Clamp();
+            Save();
         }
 
         if (inside && Input.GetMouseButtonDown(2))
@@ -51,11 +115,24 @@ internal sealed class MapZoom : MonoBehaviour
             _last = mouse;
         }
 
-        if (Input.GetMouseButton(2) && Grid.localScale.x > 1.001f)
+        // the left button moves the map as well (author 2026-12-04), when it was pressed on no button (a dot or a line)
+        if (inside && Input.GetMouseButtonDown(0))
+        {
+            _last = mouse;
+            _leftDrag = !OverButton(mouse);
+        }
+
+        if (!Input.GetMouseButton(0))
+        {
+            _leftDrag = false;
+        }
+
+        if ((Input.GetMouseButton(2) || _leftDrag) && Grid.localScale.x > 1.001f)
         {
             Grid.anchoredPosition += new Vector2(mouse.x - _last.x, mouse.y - _last.y);
             _last = mouse;
             Clamp();
+            Save();
         }
     }
 

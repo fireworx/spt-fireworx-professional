@@ -42,6 +42,13 @@ public sealed class WeaponWishRequest : SPTarkov.Server.Core.Models.Utils.IReque
     public bool On { get; set; }
 }
 
+public sealed class StoreProposalRequest : SPTarkov.Server.Core.Models.Utils.IRequestData
+{
+    public string Quest { get; set; } = "";
+    public string Weapon { get; set; } = "";
+    public List<ProposalGroup> Groups { get; set; } = [];
+}
+
 public sealed class StoredProposal
 {
     public string Weapon { get; set; } = "";
@@ -241,7 +248,7 @@ public static class ProBuildSolver
 
     private sealed class Stats
     {
-        public double Ergo, Recoil, Weight, Width, Height, Capacity;
+        public double Ergo, Recoil, Weight, Width, Height, Capacity, EmptyTactical;
     }
 
     private static Stats Measure(Items itemHelper, string root, Tree tree)
@@ -268,6 +275,8 @@ public static class ProBuildSolver
             }
         }
 
+        // the tactical slots (flashlight, laser) that are left empty
+        s.EmptyTactical = tree.Parts.Count(p => string.IsNullOrEmpty(p.Tpl) && (p.Path.Split('/').Last().StartsWith("mod_tactical", StringComparison.OrdinalIgnoreCase)));
         s.Recoil = rootInfo.RecoilUp * (1 + recoilPct / 100d);
         if (s.Capacity <= 0)
         {
@@ -428,6 +437,88 @@ public static class ProBuildSolver
         return response;
     }
 
+    /// <summary>The plan the add-on has made final (improved with the game's own values) replaces the stored proposal of the quest: the parts list, where the parts lie and the wishlist follow it.</summary>
+    public static ProposalResponse Store(MongoId sessionId, StoreProposalRequest request, ProfileHelper profiles)
+    {
+        var response = new ProposalResponse { Weapon = request.Weapon };
+        try
+        {
+            var pmc = profiles.GetPmcProfile(sessionId);
+            if (pmc == null || string.IsNullOrEmpty(request.Quest) || request.Groups.Count == 0)
+            {
+                response.Error = "Nothing to store.";
+                return response;
+            }
+
+            var all = Load(pmc);
+            var wish = all.TryGetValue(request.Quest, out var old) ? old.WishWeapon : true;
+            all[request.Quest] = new StoredProposal { Weapon = request.Weapon, WishWeapon = wish, Groups = request.Groups.Select(g => new ProposalGroup { Slot = g.Slot, Options = g.Options.Take(1).ToList() }).ToList() };
+            Save(pmc, all);
+            ProLog.Info("TEST build proposal: the plan of " + request.Quest + " for " + request.Weapon + " stored with " + request.Groups.Count + " part(s) (as improved by the game's values) - ok.");
+            response.Ok = true;
+        }
+        catch (Exception e)
+        {
+            ProLog.Error("build store", e);
+            response.Error = e.GetType().Name + ": " + e.Message;
+        }
+
+        return response;
+    }
+
+    private static List<System.Text.Json.JsonElement>? _presets;
+
+    /// <summary>The parts (slot path, template) of the proven build of a Gunsmith quest when the weapon is the one of the build; null when there is none.</summary>
+    private static List<(string Path, string Tpl)>? GunsmithPreset(string questName, string weapon)
+    {
+        try
+        {
+            if (_presets == null)
+            {
+                var file = System.IO.Path.Combine(ProLog.Folder, "config", "gunsmith_presets.json");
+                _presets = File.Exists(file) ? System.Text.Json.JsonDocument.Parse(File.ReadAllText(file)).RootElement.EnumerateArray().ToList() : [];
+            }
+
+            foreach (var entry in _presets)
+            {
+                var name = entry.GetProperty("quest").GetString() ?? "";
+                if (name.Length == 0 || !questName.Contains(name, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var items = entry.GetProperty("items").EnumerateArray().ToList();
+                var root = items.FirstOrDefault(i => !i.TryGetProperty("parentId", out var p) || p.ValueKind == System.Text.Json.JsonValueKind.Null);
+                if (root.ValueKind == System.Text.Json.JsonValueKind.Undefined || root.GetProperty("_tpl").GetString() != weapon)
+                {
+                    continue;
+                }
+
+                var byId = items.ToDictionary(i => i.GetProperty("_id").GetString()!);
+                string PathOf(System.Text.Json.JsonElement i)
+                {
+                    var parts = new List<string>();
+                    var cur = i;
+                    while (cur.TryGetProperty("parentId", out var pid) && pid.ValueKind == System.Text.Json.JsonValueKind.String && byId.TryGetValue(pid.GetString()!, out var parent))
+                    {
+                        parts.Insert(0, cur.GetProperty("slotId").GetString()!);
+                        cur = parent;
+                    }
+
+                    return string.Join("/", parts);
+                }
+
+                return items.Where(i => i.TryGetProperty("slotId", out _)).Select(i => (PathOf(i), i.GetProperty("_tpl").GetString()!)).ToList();
+            }
+        }
+        catch (Exception e)
+        {
+            ProLog.Error("gunsmith preset", e);
+        }
+
+        return null;
+    }
+
     public static ProposalResponse Propose(MongoId sessionId, ProposeRequest request, ProfileHelper profiles, SPTarkov.Server.Core.Helpers.Quest.QuestHelper quests, IServiceProvider services)
     {
         var response = new ProposalResponse { Weapon = request.Weapon };
@@ -444,10 +535,12 @@ public static class ProBuildSolver
 
             // the condition of the quest
             QuestCondition? condition = null;
+            var questName = "";
             foreach (var (quest, state, _) in ProQuests.AllQuests(sessionId, pmc, quests))
             {
                 if (quest.Id.ToString() == request.Quest && state == "Started")
                 {
+                    questName = ProQuests.NameOf(quests, quest);
                     condition = quest.Conditions?.AvailableForFinish?.FirstOrDefault(c => c.ConditionType == "WeaponAssembly");
                 }
             }
@@ -478,6 +571,25 @@ public static class ProBuildSolver
                 return response;
             }
 
+            // a Gunsmith quest with a proven build (the list of the Gunsmith trader mod, MIT): when the weapon is the one of the build, its parts are the plan
+            var preset = GunsmithPreset(questName, request.Weapon);
+            if (preset != null)
+            {
+                response.Valid = true;
+                response.Stats.Add("The parts of a proven build for " + questName + " (checked against the quest by its author).");
+                foreach (var (path, tpl) in preset)
+                {
+                    response.Groups.Add(new ProposalGroup { Slot = path, Options = [tpl] });
+                }
+
+                var kept = Load(pmc);
+                kept[request.Quest] = new StoredProposal { Weapon = request.Weapon, Groups = response.Groups };
+                Save(pmc, kept);
+                ProLog.Info("TEST build proposal: " + questName + " for " + request.Weapon + ": " + response.Groups.Count + " part(s) of the proven build - ok.");
+                response.Ok = true;
+                return response;
+            }
+
             var limits = new List<Limit>();
             void AddLimit(string name, ValueCompare? compare, Func<Stats, double> get)
             {
@@ -493,8 +605,9 @@ public static class ProBuildSolver
             AddLimit("Width (cells)", condition.Width, s => s.Width);
             AddLimit("Height (cells)", condition.Height, s => s.Height);
             AddLimit("Magazine capacity", condition.MagazineCapacity, s => s.Capacity);
+            AddLimit("Empty tactical slots", condition.EmptyTacticalSlot, s => s.EmptyTactical);
             // width and height of 1 or more are limits too (a zero is no limit)
-            foreach (var name in new[] { "Durability", "Effective distance", "Muzzle velocity", "Base accuracy", "Empty tactical slots" })
+            foreach (var name in new[] { "Durability", "Effective distance", "Muzzle velocity", "Base accuracy" })
             {
                 response.NotChecked.Add(name);
             }

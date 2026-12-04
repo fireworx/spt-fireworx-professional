@@ -41,6 +41,11 @@ internal static class Crosshair
             return "no player";
         }
 
+        if (VStash.IsOpen || MessagesPanel.IsOpen || MessagesWindow.Visible || HideoutHub.Visible || ModSettings.Visible)
+        {
+            return "window";
+        }
+
         if (Cursor.visible)
         {
             return "menu";

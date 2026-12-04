@@ -169,6 +169,21 @@ public static class ProNeeds
         return response;
     }
 
+    /// <summary>The templates that the quests in progress still ask for (hand in, find, place): for the loot boost of the wishlist.</summary>
+    internal static HashSet<string> QuestItemTemplates(MongoId sessionId, SPTarkov.Server.Core.Models.Eft.Common.PmcData pmc, SPTarkov.Server.Core.Helpers.Quest.QuestHelper quests)
+    {
+        try
+        {
+            var stash = ProHideout.StashItems(pmc);
+            return QuestHandovers(sessionId, pmc, stash, quests, []).Select(e => e.Tpl).Where(t => !string.IsNullOrEmpty(t)).ToHashSet();
+        }
+        catch (Exception e)
+        {
+            ProLog.Error("quest item templates", e);
+            return [];
+        }
+    }
+
     /// <summary>The zones that the quests in progress still ask for: visit a place, place or leave an item, be in a zone (to kill there).</summary>
     public static QuestZonesResponse QuestZones(MongoId sessionId, ProfileHelper profiles, SPTarkov.Server.Core.Helpers.Quest.QuestHelper quests)
     {

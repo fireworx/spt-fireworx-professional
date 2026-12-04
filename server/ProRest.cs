@@ -42,10 +42,20 @@ public static class ProRest
     /// <summary>Lets the hideout run for the given hours (used by sleeping and by the gym). Returns how many productions were moved.</summary>
     internal static int Advance(MongoId sessionId, SPTarkov.Server.Core.Models.Eft.Common.PmcData pmc, double hours, IServiceProvider services)
     {
-        var seconds = (long)Math.Round(hours * 3600);
-        // bring the hideout up to the real time first, so the slept time is added to a current state
-        ProCraft.RefreshHideout(sessionId, pmc, services);
+        ProProduction.Attach(pmc);
+        try
+        {
+            return AdvanceInner(sessionId, pmc, hours, services);
+        }
+        finally
+        {
+            ProProduction.Detach(pmc);
+        }
+    }
 
+    private static int AdvanceInner(MongoId sessionId, SPTarkov.Server.Core.Models.Eft.Common.PmcData pmc, double hours, IServiceProvider services)
+    {
+        var seconds = (long)Math.Round(hours * 3600);
         var moved = 0;
         if (ProHideout.Prop(pmc.Hideout, "Production") is IDictionary dict)
         {
@@ -65,15 +75,11 @@ public static class ProRest
             }
         }
 
-        var last = Convert.ToInt64(ProHideout.Prop(pmc.Hideout, "SptUpdateLastRunTimestamp") ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-        ProCraft.Set(pmc.Hideout, "SptUpdateLastRunTimestamp", last - seconds);
+        ProGameClock.Credit(sessionId.ToString(), seconds); // the hideout update below (and every later one) advances by exactly these game seconds
+        ProGameClock.Slept(sessionId.ToString(), seconds); // in a raid the end of it must not credit them again
         ProCraft.RefreshHideout(sessionId, pmc, services);
 
-        if (services.GetService(typeof(SPTarkov.Server.Core.Utils.JsonUtil)) is SPTarkov.Server.Core.Utils.JsonUtil json)
-        {
-            ProRentStash.Shift(pmc, seconds, json);
-        }
-
+        // (the rented stashes count on the game clock, which the credit above moved: nothing to shift)
         return moved;
     }
 
@@ -104,7 +110,7 @@ public static class ProRest
             }
 
             var moved = Advance(sessionId, pmc, hours, services);
-            ProPersistentLoot.AddHours(sessionId.ToString(), (double)hours); // the loot ages with the hours slept
+            ProPersistentLoot.AddHours(sessionId.ToString(), (double)hours, false); // the loot ages with the hours slept (the hideout was advanced above)
             ProLog.Info("Slept " + hours + " hours: " + moved + " production start time(s) moved back, hideout update run for the slept time.");
             response.Ok = true;
         }

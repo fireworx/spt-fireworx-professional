@@ -154,6 +154,9 @@ public static class MapCase
         }
     }
 
+    /// <summary>The case was read from the server at least once (see Keyring.Loaded).</summary>
+    internal static bool Loaded;
+
     public static async Task<JObject> Refresh()
     {
         try
@@ -173,6 +176,7 @@ public static class MapCase
                     WorldMap.Invalidate(); // a map went into the case or out of it: the world map is made again (author 2026-11-26)
                 }
 
+                Loaded = true;
                 Plugin.Log("Map case: " + Maps.Count + " map(s).");
                 return reply;
             }
@@ -334,7 +338,7 @@ public static class MapCase
         }
     }
 
-    private static async Task<bool> PutIn(Player player, Item carried, string stashId, string tpl)
+    internal static async Task<bool> PutIn(Player player, Item carried, string stashId, string tpl)
     {
         var guarded = false;
         try

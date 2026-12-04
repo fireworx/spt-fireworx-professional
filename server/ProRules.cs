@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using System.Text.Json;
 using SPTarkov.DI.Annotations;
 using SPTarkov.Server.Core.DI;
@@ -63,8 +63,15 @@ public sealed class RulesRequest : SPTarkov.Server.Core.Models.Utils.IRequestDat
     public double WaterSeconds { get; set; }
     /// <summary>Seconds for one bitcoin with one graphics card; 0 uses the server data.</summary>
     public double BitcoinSeconds { get; set; }
+    /// <summary>The time of every craft in percent of the original (1 to 100, the setting Craft Time Percent of the client); 0 keeps the last value.</summary>
+    public double CraftPercent { get; set; }
+    /// <summary>Open Barters substitute: the part of a barter paid with other items counts this much more (1 to 5); 0 keeps the last value.</summary>
+    public double BarterMultiplier { get; set; }
+    /// <summary>Open Barters substitute: a barter is worth at least this percentage of the handbook value of what it gives (0 to 100); negative keeps the last value.</summary>
+    public double BarterMinPercent { get; set; } = -1;
     /// <summary>Hours of raid time the kept loot of a map stays (the setting Loot Stays Hours of the client); 0 uses pro.json.</summary>
     public double LootHours { get; set; }
+    public double RaidTimeFactor { get; set; }
     /// <summary>The setting Rolling Loot of the client (null keeps the last value).</summary>
     public bool? RollingLoot { get; set; }
     /// <summary>The settings Loose and Container Loot Percent of the client (null keeps the last value).</summary>
@@ -100,6 +107,11 @@ public sealed class RulesResponse
 public class ProRules(HideoutTable table) : IOnLoad
 {
     private static readonly Dictionary<string, double> OriginalTimes = new();
+
+    /// <summary>The craft times in percent of the original (author 2026-12-02: the original times again, with an immersion slider of 1 to 100 %).</summary>
+    private static double _craftPercent = 100;
+
+    private static double Scaled(double original) => Math.Max(1, Math.Round(original * _craftPercent / 100.0));
     private static ProRulesConfig? _config;
 
     public static ProRulesConfig Config => _config ??= Read();
@@ -224,6 +236,39 @@ public class ProRules(HideoutTable table) : IOnLoad
                 ProLog.Info("Persistent loot: the kept loot of a map now stays " + request.LootHours + " hours (setting of the client).");
             }
 
+            if (request.RaidTimeFactor >= 1)
+            {
+                ProGameClock.Factor = request.RaidTimeFactor;
+            }
+
+            if (request.BarterMultiplier >= 1)
+            {
+                ProTrader.BarterMultiplier = Math.Min(5, request.BarterMultiplier);
+            }
+
+            if (request.BarterMinPercent >= 0)
+            {
+                ProTrader.BarterMinPercent = Math.Min(100, request.BarterMinPercent);
+            }
+
+            if (request.CraftPercent >= 1 && Math.Abs(_craftPercent - Math.Min(100, request.CraftPercent)) > 0.001)
+            {
+                _craftPercent = Math.Min(100, request.CraftPercent);
+                var all = ProHideout.Prop(ProHideout.Prop(hideout, "Production"), "Recipes") as IEnumerable;
+                var changed = 0;
+                foreach (var recipe in all?.Cast<object>() ?? [])
+                {
+                    var key = ProHideout.Prop(recipe, "Id")?.ToString();
+                    if (key != null && OriginalTimes.TryGetValue(key, out var original) && !(bool)(ProHideout.Prop(recipe, "Continuous") ?? false))
+                    {
+                        ProCraft.Set(recipe, "ProductionTime", Scaled(original));
+                        changed++;
+                    }
+                }
+
+                ProLog.Info("Craft times: " + _craftPercent + " % of the original, " + changed + " recipe(s) set.");
+            }
+
             var recipes = ProHideout.Prop(ProHideout.Prop(hideout, "Production"), "Recipes") as IEnumerable;
             foreach (var recipe in recipes?.Cast<object>() ?? [])
             {
@@ -323,7 +368,6 @@ public class ProRules(HideoutTable table) : IOnLoad
                 }
             }
 
-            if (config.InstantCrafts)
             {
                 var recipes = ProHideout.Prop(ProHideout.Prop(table, "Production"), "Recipes") as IEnumerable;
                 foreach (var recipe in recipes?.Cast<object>() ?? [])
@@ -338,14 +382,14 @@ public class ProRules(HideoutTable table) : IOnLoad
                     if (id != null && seconds > 0)
                     {
                         OriginalTimes[id] = seconds;
-                        ProCraft.Set(recipe, "ProductionTime", config.CraftSeconds);
+                        ProCraft.Set(recipe, "ProductionTime", Scaled(seconds));
                         crafts++;
                     }
                 }
             }
 
             Console.WriteLine("[FireWorx-PRO] Hideout rules: " + stages + " station levels checked, " + dropped + " requirements dropped, " + kept + " kept (stations " + string.Join(",", config.KeepRequirementsFor ?? []) + "), "
-                + crafts + " crafts set to " + (config.CraftSeconds + " s") + (config.CraftsCostFuel ? ", crafts in the raid menu cost generator fuel." : "."));
+                + crafts + " craft times noted (the original times, scaled by the setting of the client) " + (config.CraftsCostFuel ? ", crafts in the raid menu cost generator fuel." : "."));
         }
         catch (Exception e)
         {

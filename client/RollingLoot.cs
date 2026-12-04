@@ -161,10 +161,17 @@ internal static class RollingLoot
                 _filling = true;
                 // emptied first (author 2026-11-30): what was left in it goes, the fresh content takes its place
                 var emptied = 0;
+                var kept = 0;
                 foreach (var grid in target.Grids)
                 {
                     foreach (var old in grid.Items.ToList())
                     {
+                        if (WishKept(old))
+                        {
+                            kept++; // what is on the wishlist stays in the container (author 2026-12-03)
+                            continue;
+                        }
+
                         grid.Remove(old, false);
                         emptied++;
                     }
@@ -195,7 +202,37 @@ internal static class RollingLoot
             }
         }
 
-        Plugin.Log("TEST rolling loot: " + filled + " container(s) emptied and filled anew with " + items + " item(s) (" + asked.Count + " searched far away) - ok.");
+        Plugin.Log("TEST rolling loot: " + filled + " container(s) emptied and filled anew with " + items + " item(s) (" + asked.Count + " searched far away), " + _wishKept + " wished item(s) stayed - ok.");
+    }
+
+    private static int _wishKept;
+
+    /// <summary>The item, or something in it, is on the wishlist: the renewal of the loot does not take it away.</summary>
+    private static bool WishKept(Item item)
+    {
+        try
+        {
+            var manager = GamePlayerOwner.MyPlayer?.Profile?.WishlistManager;
+            if (manager == null || item == null)
+            {
+                return false;
+            }
+
+            foreach (var part in item.GetAllItems())
+            {
+                if (manager.IsInWishlist(part.TemplateId.ToString(), false, out _))
+                {
+                    _wishKept++;
+                    return true;
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // not wished
+        }
+
+        return false;
     }
 
     private static bool _setUp;
@@ -300,7 +337,7 @@ internal static class RollingLoot
             // seen things left lying whose time is over, only far from the player
             var old = new HashSet<string>((reply["LooseGone"] as JArray ?? new JArray()).Select(x => (string)x));
             var thrownAway = 0;
-            foreach (var thing in white.Where(l => l != null && l.Item != null && old.Contains(l.Item.Id) && Passing(l) && Vector3.Distance(l.transform.position, player.Position) > Plugin.RollingLootDistance))
+            foreach (var thing in white.Where(l => l != null && l.Item != null && old.Contains(l.Item.Id) && Passing(l) && !WishKept(l.Item) && Vector3.Distance(l.transform.position, player.Position) > Plugin.RollingLootDistance))
             {
                 world.DestroyLoot(thing);
                 thrownAway++;
@@ -355,7 +392,7 @@ internal static class RollingLoot
             var gone = new HashSet<string>((reply["Gone"] as JArray ?? new JArray()).Select(x => (string)x));
             var removed = 0;
             var drops = 0;
-            foreach (var body in searched.Where(b => b != null && gone.Contains(b.PlayerProfileID) && Vector3.Distance(b.transform.position, here) > far))
+            foreach (var body in searched.Where(b => b != null && gone.Contains(b.PlayerProfileID) && !WishKept(b.Item) && Vector3.Distance(b.transform.position, here) > far))
             {
                 ProMarkers.Bodies.RemoveAll(m => Vector3.Distance(m.Position, body.transform.position) <= ProMarkers.BodyReach);
                 body.gameObject.SetActive(false);
@@ -363,7 +400,7 @@ internal static class RollingLoot
                 removed++;
                 // what came out of this body and lies next to it goes with it
                 var held = new HashSet<string>((reply["Dropped"]?[body.PlayerProfileID] as JArray ?? new JArray()).Select(x => (string)x));
-                var matches = Registered(world).Concat(Thrown.Where(t => t != null)).Distinct().Where(l => !(l is Corpse) && l.Item != null && held.Contains(l.Item.Id)).ToList();
+                var matches = Registered(world).Concat(Thrown.Where(t => t != null)).Distinct().Where(l => !(l is Corpse) && l.Item != null && held.Contains(l.Item.Id) && !WishKept(l.Item)).ToList();
                 foreach (var thing in matches.Where(l => Vector3.Distance(l.transform.position, body.transform.position) <= DropReach))
                 {
                     world.DestroyLoot(thing); // really gone: a thing only switched off could be switched on again by the culling of the game

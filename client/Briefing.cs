@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -116,8 +116,14 @@ internal static class Briefing
                 var clock = RaidClock.Saved.HasValue ? RaidClock.Saved.Value.ToString("00") + ":" + RaidClock.SavedMinute.ToString("00") : "";
                 var days = (double)info["HoursToNextSeason"] / 24d;
                 dayLines.Add("# THE DAY");
-                dayLines.Add((clock.Length > 0 ? "Time " + clock + "     " : "") + "Day " + (int)info["Day"] + "     " + (string)info["Season"]
+                dayLines.Add((clock.Length > 0 ? "Time " + clock + "     " : "") + (string.IsNullOrEmpty((string)info["Date"]) ? "Day " + (int)info["Day"] : (string)info["Date"]) + "     " + (string)info["Season"]
                           + "   (" + (days >= 1 ? Math.Round(days, 1) + " days" : Math.Round(days * 24d) + " hours") + " to " + ((string)info["NextSeason"]).ToLowerInvariant() + ")");
+                var weather = (string)info["Weather"];
+                if (!string.IsNullOrEmpty(weather))
+                {
+                    dayLines.Add("Weather  " + weather);
+                }
+
                 var needs = (info["Needs"] as JArray ?? new JArray()).Select(n => (string)n).ToList();
                 if (needs.Count > 0)
                 {

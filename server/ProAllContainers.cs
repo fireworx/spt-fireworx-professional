@@ -21,6 +21,7 @@ public class ProAllContainers(SPTarkov.Server.Core.Models.Spt.Config.LocationCon
         {
             _loosePercent = Math.Clamp(loose, 10, 200);
             _staticPercent = Math.Clamp(containers, 10, 200);
+            Remember();
             if (_config == null || _loose == null || _static == null)
             {
                 return;
@@ -44,10 +45,47 @@ public class ProAllContainers(SPTarkov.Server.Core.Models.Spt.Config.LocationCon
         }
     }
 
+    private static string AmountFile => System.IO.Path.Combine(ProLog.Folder, "lootamount.txt");
+
+    /// <summary>The percentages the client sent last are kept in a file: the first raid after a server start generates its loot before the client has sent them again, and used the default of 50 % (author 2026-12-03: 200 % set, little loot).</summary>
+    private static void Remember()
+    {
+        try
+        {
+            File.WriteAllText(AmountFile, _loosePercent + "," + _staticPercent);
+        }
+        catch (Exception e)
+        {
+            ProLog.Error("loot amount (writing)", e);
+        }
+    }
+
+    private static void Recall()
+    {
+        try
+        {
+            if (File.Exists(AmountFile))
+            {
+                var parts = File.ReadAllText(AmountFile).Trim().Split(',');
+                if (parts.Length == 2 && int.TryParse(parts[0], out var loose) && int.TryParse(parts[1], out var containers))
+                {
+                    _loosePercent = Math.Clamp(loose, 10, 200);
+                    _staticPercent = Math.Clamp(containers, 10, 200);
+                    ProLog.Info("TEST loot amount: the percentages of the last time are in force from the start: loose " + _loosePercent + " %, containers " + _staticPercent + " % - ok.");
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            ProLog.Error("loot amount (reading)", e);
+        }
+    }
+
     public Task OnLoadAsync(CancellationToken cancellationToken)
     {
         try
         {
+            Recall();
             _config = locationConfig;
             _loose = new Dictionary<string, double>(locationConfig.LooseLootMultiplier);
             _static = new Dictionary<string, double>(locationConfig.StaticLootMultiplier);

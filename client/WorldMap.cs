@@ -31,7 +31,16 @@ internal static class WorldMap
         }
 
         _panel = null;
+        _host = null;
         ModHelp.Close();
+    }
+
+    /// <summary>The map is thrown away and made again in the same place: the window of the PRO tab (the host) stays (without it the new map had no place and DEBUG TRANSITS did not open there).</summary>
+    private static void RemoveKeepHost()
+    {
+        var host = _host;
+        Remove();
+        _host = host;
     }
 
     internal static void Close()
@@ -50,6 +59,7 @@ internal static class WorldMap
     private static float _deleteAt;
     private static int _buildId;
     private static InventoryScreen _lastScreen;
+    private static RectTransform _host; // set when the map is a part of another window (the tab of the PRO window): it fills this place instead of lying over the inventory screen
     private static TMP_Text _lastFont;
 
     /// <summary>The maps in the map case changed: an open world map is made again at once, a closed one is thrown away so it is made again when it opens.</summary>
@@ -63,6 +73,7 @@ internal static class WorldMap
         if (Visible && _lastScreen != null)
         {
             var again = _panelTravel;
+            MapZoom.KeepOnRebuild = true;
             Remove();
             _travel = again;
             Plugin.Instance.StartCoroutine(Build(_lastScreen, _lastFont));
@@ -81,7 +92,7 @@ internal static class WorldMap
     internal static async void OpenDebug(InventoryScreen screen, TMP_Text font)
     {
         PocketTabPatch.ClosePanel();
-        Remove();
+        RemoveKeepHost();
         try
         {
             await TransitEdit.Refresh();
@@ -110,10 +121,31 @@ internal static class WorldMap
             Plugin.LogError("World map debug: " + e.Message);
         }
 
-        Remove();
+        MapZoom.KeepOnRebuild = true;
+        RemoveKeepHost();
         _travel = false;
         _debug = true;
         Plugin.Instance.StartCoroutine(Build(screen, font));
+    }
+
+    /// <summary>The plain world map inside a place of another window (the MAP tab); no inventory screen is needed.</summary>
+    internal static void OpenEmbedded(RectTransform host, TMP_Text font)
+    {
+        Remove();
+        _host = host;
+        _travel = false;
+        _debug = false;
+        Plugin.Instance.StartCoroutine(Build(null, font));
+    }
+
+    /// <summary>The map of the fast travel inside a place of another window (the SERVICES page of the TRADER tab); no inventory screen is needed.</summary>
+    internal static void OpenTravelEmbedded(RectTransform host, TMP_Text font)
+    {
+        Remove();
+        _host = host;
+        _debug = false;
+        _travel = true;
+        Plugin.Instance.StartCoroutine(Build(null, font));
     }
 
     internal static void OpenTravel(InventoryScreen screen, TMP_Text font)
@@ -197,15 +229,23 @@ internal static class WorldMap
         var myId = ++_buildId;
         var travel = _travel;
         var debug = _debug;
+        // the traders at their doors (author 2026-12-04; setting Only Met Traders)
+        var doorTask = DoorBinds.Load();
+        for (var doorWait = 0; !doorTask.IsCompleted && doorWait < 120; doorWait++)
+        {
+            yield return null;
+        }
+
+        var doorState = doorTask.IsCompleted && doorTask.Result != null ? doorTask.Result : DoorBinds.Last;
         _panelTravel = travel;
         _panelDebug = debug;
         _building = true;
         _lastScreen = screen;
         _lastFont = font;
-        var rect = NewRect("ProWorldMap", screen.transform);
+        var rect = NewRect("ProWorldMap", _host != null ? _host : screen.transform);
         _panel = rect.gameObject;
-        rect.anchorMin = new Vector2(0.03f, 0.05f);
-        rect.anchorMax = new Vector2(0.97f, 0.95f);
+        rect.anchorMin = _host != null ? Vector2.zero : new Vector2(0.03f, 0.05f);
+        rect.anchorMax = _host != null ? Vector2.one : new Vector2(0.97f, 0.95f);
         rect.offsetMin = rect.offsetMax = Vector2.zero;
         _panel.AddComponent<Image>().color = new Color(0.06f, 0.06f, 0.06f, 0.99f);
         _panel.transform.SetAsLastSibling();
@@ -230,12 +270,12 @@ internal static class WorldMap
 
         if (Plugin.DebugMenuEnabled && !travel)
         {
-            var toggle = MakeButtonAt(rect, font, debug ? "BACK TO MAP" : "DEBUG TRANSITS", 0.2f, 0.32f, 0.935f, 0.99f);
+            var toggle = MakeButtonAt(rect, font, debug ? "BACK TO MAP" : "TRANSIT EDITOR", 0.2f, 0.32f, 0.935f, 0.99f);
             toggle.Button.onClick.AddListener(() =>
             {
                 if (debug)
                 {
-                    Remove();
+                    RemoveKeepHost();
                     _debug = false;
                     _travel = false;
                     Plugin.Instance.StartCoroutine(Build(screen, font));
@@ -256,18 +296,17 @@ internal static class WorldMap
         grid.anchorMin = Vector2.zero;
         grid.anchorMax = Vector2.one;
         grid.offsetMin = grid.offsetMax = Vector2.zero;
-        if (debug)
-        {
-            var zoom = view.gameObject.AddComponent<MapZoom>(); // wheel = zoom, middle mouse button = move (author 2026-11-28)
-            zoom.Grid = grid;
-            zoom.View = view;
-        }
+        // wheel = zoom, middle mouse button = move: on the debug map since 2026-11-28, on every map since 2026-12-03
+        var zoom = view.gameObject.AddComponent<MapZoom>();
+        zoom.Grid = grid;
+        zoom.View = view;
         yield return null;
         if (myId != _buildId || _panel == null)
         {
             yield break;
         }
         Canvas.ForceUpdateCanvases();
+        zoom.RestoreIfAsked(); // after an edit of the network the view stays as it was
         var gridSize = grid.rect.size;
         var lines = NewRect("Lines", grid);
         lines.anchorMin = Vector2.zero;
@@ -407,6 +446,27 @@ internal static class WorldMap
                 catch (Exception e)
                 {
                     Plugin.LogError("World map: the map of " + key + " could not be drawn: " + e.Message);
+                }
+
+                if (doorState != null && info.Map != null)
+                {
+                    foreach (var door in doorState.Doors.Where(d => string.Equals(d.Map, key, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        var names = door.Entries.Where(e => e != DoorBinds.Hideout && (!Plugin.OnlyMetTraders || Discovery.KnowsTrader(e))).Select(doorState.NameOf).ToList();
+                        if (names.Count == 0)
+                        {
+                            continue;
+                        }
+
+                        WorldMapMaps.AddDot(info.Map, door.Middle, new Color32(80, 200, 230, 255), 12f, out var traderDot);
+                        var traderLabel = NewLabel(traderDot.transform, font, string.Join(", ", names), 11f, new Color(0.7f, 0.95f, 1f, 1f), TextAlignmentOptions.Left);
+                        traderLabel.rectTransform.anchorMin = traderLabel.rectTransform.anchorMax = new Vector2(1f, 0.5f);
+                        traderLabel.rectTransform.pivot = new Vector2(0f, 0.5f);
+                        traderLabel.rectTransform.anchoredPosition = new Vector2(2f, 0f);
+                        traderLabel.rectTransform.sizeDelta = new Vector2(200f, 16f);
+                        traderLabel.enableWordWrapping = false;
+                        traderLabel.raycastTarget = false;
+                    }
                 }
 
                 built++;
@@ -650,23 +710,28 @@ internal static class WorldMap
                 var isSpawn = kind == 1;
                 var color = isSpawn ? new Color32(120, 220, 255, 255) : kind == 2 ? new Color32(60, 220, 90, 255) : new Color32(255, 255, 255, 255);
                 WorldMapMaps.AddDot(tile.Map, world, color, isSpawn || kind == 2 ? 10f : 15f, out var dot); // the green exits at two thirds of the size (author 2026-11-28)
-                dot.raycastTarget = true;
+                // the exits of the game are not used any more except for quests (author 2026-12-03): they stay on the debug map as an aid (the green dots) but cannot be picked
+                dot.raycastTarget = kind != 2;
                 var entry = (tile.Key, world, text, rot);
-                dot.gameObject.AddComponent<Button>().onClick.AddListener(() =>
+                if (kind != 2)
                 {
-                    // a point of the same map replaces the first one; a point of another map is the second
-                    if (_pickA == null || _pickB != null || _pickA.Value.Map == entry.Item1)
+                    dot.gameObject.AddComponent<Button>().onClick.AddListener(() =>
                     {
-                        _pickA = (entry.Item1, entry.Item2, entry.Item3, entry.Item4);
-                        _pickB = null;
-                    }
-                    else
-                    {
-                        _pickB = (entry.Item1, entry.Item2, entry.Item3, entry.Item4);
-                    }
+                        // a point of the same map replaces the first one; a point of another map is the second
+                        if (_pickA == null || _pickB != null || _pickA.Value.Map == entry.Item1)
+                        {
+                            _pickA = (entry.Item1, entry.Item2, entry.Item3, entry.Item4);
+                            _pickB = null;
+                        }
+                        else
+                        {
+                            _pickB = (entry.Item1, entry.Item2, entry.Item3, entry.Item4);
+                        }
 
-                    refresh?.Invoke();
-                });
+                        refresh?.Invoke();
+                    });
+                }
+
                 points.Add((tile.Key, world, text, dot, color));
                 if (kind == 0)
                 {
@@ -719,7 +784,7 @@ internal static class WorldMap
                 {
                     if (_pickA == null || _pickB != null || _pickA.Value.Map == hideKey)
                     {
-                        NotificationGate.Message("Press a transit point or an exit first, then the hideout of another map.");
+                        NotificationGate.Message("Press a transit point first, then the hideout of another map.");
                         return;
                     }
 
@@ -747,7 +812,7 @@ internal static class WorldMap
             {
                 if (_pickA == null || _pickB != null || _pickA.Value.Map == redKey)
                 {
-                    NotificationGate.Message("Press a transit point or an exit first, then the red dot of another map.");
+                    NotificationGate.Message("Press a transit point first, then the red dot of another map.");
                     return;
                 }
 
@@ -821,7 +886,7 @@ internal static class WorldMap
             apply.Button.gameObject.SetActive(_pickA == null && Plugin.IsInRaid());
             if (_pickA == null)
             {
-                info.text = "Press a transit point (white, grey = free) or an exit (green), then a point of another map. Right-click twice: a way = delete it, its point stays; a point = remove it.";
+                info.text = "Press a transit point (white, grey = free), then a point of another map. The green dots are the exits of the game, shown as an aid only. Right-click twice: a way = delete it, its point stays; a point = remove it.";
                 return;
             }
 

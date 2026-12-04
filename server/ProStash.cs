@@ -59,6 +59,9 @@ public sealed class StashBoxEntry
 public sealed class StashTakeRequest : IRequestData
 {
     public string Id { get; set; } = "";
+
+    /// <summary>Only this many of a stack (0 = the whole item).</summary>
+    public int Count { get; set; }
 }
 
 public sealed class StashTakeResponse
@@ -337,9 +340,10 @@ public static class ProStash
                 return response;
             }
 
+            var part = request.Count > 0 && ids.Count == 1 && (root.Upd?.StackObjectsCount ?? 1) > request.Count;
             response.Items = pmc.Inventory.Items.Where(x => ids.Contains(x.Id.ToString()))
                 .GroupBy(x => x.Id.ToString()).Select(g => g.First())
-                .Select(x => x.Id == root.Id ? x with { ParentId = null, SlotId = null, Location = null } : x)
+                .Select(x => x.Id == root.Id ? x with { ParentId = null, SlotId = null, Location = null, Upd = part ? new Upd { StackObjectsCount = request.Count, SpawnedInSession = root.Upd?.SpawnedInSession } : x.Upd } : x)
                 .ToList();
             ProLog.Trace("stash/take " + root.Template + ": handed out " + response.Items.Count + " items (" + ids.Count + " ids)");
             response.Ok = true;
@@ -364,6 +368,14 @@ public static class ProStash
             if (pmc?.Inventory?.Items == null || root == null)
             {
                 response.Error = "That item is not in the stash";
+                return response;
+            }
+
+            if (request.Count > 0 && ids.Count == 1 && (root.Upd?.StackObjectsCount ?? 1) > request.Count)
+            {
+                root.Upd!.StackObjectsCount = root.Upd.StackObjectsCount - request.Count;
+                ProLog.Info("Took " + request.Count + " of " + root.Template + " out of the stash (stack stays).");
+                response.Ok = true;
                 return response;
             }
 

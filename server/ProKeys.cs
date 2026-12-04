@@ -126,6 +126,37 @@ public static class ProKeys
 
     internal static bool IsKey(string tpl) => KeySet.Contains(tpl);
 
+    /// <summary>Every mechanical key and keycard of the game's item table (not only those that lie in a loot table of a map).</summary>
+    internal static List<string> AllKeyTemplates(IServiceProvider services)
+    {
+        var result = new List<string>();
+        try
+        {
+            var database = Database(services);
+            if (database?.Items == null)
+            {
+                return result;
+            }
+
+            foreach (DictionaryEntry pair in database.Items)
+            {
+                var parent = ProHideout.Prop(pair.Value, "Parent")?.ToString();
+                if (parent != null && KeyParents.Contains(parent))
+                {
+                    result.Add(pair.Key.ToString() ?? "");
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            ProLog.Error("all key templates", e);
+        }
+
+        // the three keys that the boss of the Labyrinth carries (client/LabyrinthKey.cs: Labyrinth key, Observation room key, Torture room key) are not spread: the boss is their source (author 2026-12-03; the Knossos card is spread like the others)
+        var bossKeys = new HashSet<string> { "679bac1d61f588ae2b062a26", "679baace4e9ca6b3d80586b2", "679baae891966fe40408f14c" };
+        return result.Where(x => x.Length > 0 && !bossKeys.Contains(x)).ToList();
+    }
+
     // the setting Key Uses of the client: 0 = no limit, 1 to 40 = that many, -1 = the game's own number
     internal static int MaxUses(string tpl) => ProRules.KeyUses >= 0 ? ProRules.KeyUses : _maxUses.TryGetValue(tpl, out var max) ? max : 0;
 

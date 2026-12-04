@@ -1,5 +1,45 @@
 # Changelog
 
+## 2.0.0
+
+**Note when updating:** The mod has its **own window** now and no longer uses the inventory, stash, loot, trader and
+hideout screens of the game. It opens with the inventory key (Tab) and, outside a raid, with Ctrl+F9. Tabs:
+INVENTORY, BUILDER, MAP, HIDEOUT (TRADER at a trader), QUESTS, TOOLS, MESSAGES, SEARCH, LOOK, SETTINGS. The stash
+is kept by the server. Every window has a `?` that explains it, `Mod handbook` lists them all. `pro.json` is
+overwritten by the update, back up your changes first.
+
+### New
+- **The PRO window:** gear on the left (slots, rig, backpack, pockets, secure container, special slots, body
+  panel with health, energy, water, weight and money), stash or loot on the right. Drag, rotate (R), Ctrl+click,
+  split, stack, put into containers, unload, fold, use and heal from anywhere, wishlist frames, green cover on every
+  place that takes a lifted item.
+- **TRADER tab:** offers, trading table, trader stash and your inventory: buy, sell, barter with substitutes,
+  rented stash, quests.
+- **HIDEOUT tab:** tiles of the stations with their state and countdowns, windows for the generator, water collector,
+  air filter and bitcoin farm, crafts, scav case, circle of cultists, gym and rest.
+- **BUILDER tab:** plan weapon builds with weapons you own or not, sorted by kind. Slots as tiles with a point on
+  the picture, a grid of the parts that fit (stash, inventory, not owned), the values against the real weapon,
+  plans for weapon quests (proven Gunsmith builds), where every part lies, wishlist, saved builds and a 3D view
+  with the weapon preview of the game.
+- **Raid time:** crafts, scav case, circle of cultists, gym, black board and rented stash run on raid time while a
+  raid runs and while you sleep, shown as `(realtime ...)`; fuel and filters last in real play time.
+- **Immersion settings:** sliders for weapon sway, weapon inertia and instant aiming (0 = as the game does it),
+  `No Weapon Walk Bob`, `Bot Hunger And Thirst` (bots eat, drink and slow down when hungry), `No Bush Slowdown`.
+- The weather of the coming raid in the briefing; the date of the world (day, month, year).
+- Traders on the world map; the door a key opens in the popup of the key; dog tags show USEC or BEAR and level.
+- Right click on a key in the controls of the game unbinds it.
+
+### Changed
+- The weapon quests of the Gunsmith have no separate helper any more, they are planned in the BUILDER tab.
+- `DEBUG TRANSITS` is called `TRANSIT EDITOR`.
+- Ctrl+click always stacks first; an item dragged onto a container is stacked with what is inside; one put on a free
+  cell by hand is not stacked.
+
+### Fixed
+- Long weapons ran over the next slot in the window of the gear; they are scaled into their slot.
+- Splitting a stack in a full backpack failed; the half goes into another container now.
+- Magazines could not always be unloaded in the window.
+
 ## 1.4.0
 
 **Note when updating:** **DynamicMaps is required** now. `Lose Pockets On Death` is new and on by default. The

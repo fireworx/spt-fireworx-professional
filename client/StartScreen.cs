@@ -624,6 +624,25 @@ internal static class StartScreen
         }
     }
 
+    /// <summary>Closes the settings of the game again (the same toggle of the bottom bar that opened them).</summary>
+    internal static void CloseGameSettings()
+    {
+        try
+        {
+            var bar = UnityEngine.Object.FindObjectOfType<EFT.UI.MenuTaskBar>(true);
+            if (bar != null && bar._toggleButtons != null && bar._toggleButtons.TryGetValue(EFT.UI.EMenuType.Settings, out var toggle) && toggle != null)
+            {
+                toggle.isOn = false;
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Start screen: the settings of the game could not be closed: " + e.Message);
+        }
+
+        _gameSettings = false;
+    }
+
     /// <summary>The settings screen of the game is open (opened from here): the black screen is not drawn and the game gets its clicks.</summary>
     internal static bool GameSettingsOpen()
     {

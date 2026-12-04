@@ -16,6 +16,8 @@ internal sealed class LiveText : MonoBehaviour
     private Func<int> _left;
     private Action _done;
     private bool _seen, _fired;
+    private float _retryAt;
+    private int _retries;
 
     /// <summary>The text shows what the function says, and again four times a second while it exists.</summary>
     internal static void On(TMP_Text text, Func<string> make, Func<int> left = null, Action done = null)
@@ -33,6 +35,7 @@ internal sealed class LiveText : MonoBehaviour
         live._done = done;
         live._seen = false;
         live._fired = false;
+        live._retries = 0;
     }
 
     /// <summary>The seconds that are left now: the seconds the server said at the moment <paramref name="since"/> (Time.realtimeSinceStartup), minus what has passed.</summary>
@@ -46,6 +49,14 @@ internal sealed class LiveText : MonoBehaviour
         }
 
         _next = Time.unscaledTime + 0.25f;
+        // the time is up here but the server may still count a second more (its clock differs): the window asks again every 3 seconds, up to 20 times, until the buttons are drawn anew (the component then goes with them)
+        if (_fired && _left != null && _retries < 20 && Time.unscaledTime >= _retryAt)
+        {
+            _retries++;
+            _retryAt = Time.unscaledTime + 3f;
+            _done?.Invoke();
+        }
+
         if (_left != null && !_fired)
         {
             var l = _left();
@@ -55,7 +66,8 @@ internal sealed class LiveText : MonoBehaviour
             }
             else if (_seen)
             {
-                _fired = true; // the time is up: the window reads its state again once (the button of a finished production works)
+                _fired = true; // the time is up: the window reads its state again (the button of a finished production works)
+                _retryAt = Time.unscaledTime + 3f;
                 _done?.Invoke();
             }
         }

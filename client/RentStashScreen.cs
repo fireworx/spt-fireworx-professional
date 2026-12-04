@@ -48,6 +48,7 @@ internal static class RentStashScreen
     private static string _trader;
     private static string _state = "none";
     private static long _until, _deletes, _price;
+    private static long _gameNow; // the game clock of the server at the last answer: the rent counts on raid time, not on the clock of the machine
     private static Stash _stash;
     private static RentGrid _grid;
     private static bool _renting;
@@ -84,6 +85,131 @@ internal static class RentStashScreen
         }
     }
 
+    /// <summary>The rented stash is loaded (by the TRADER tab of the PRO window or by the game's screen).</summary>
+    internal static bool Loaded => _stash != null;
+
+    /// <summary>Items can be put into the rented stash (it is rented and not run out).</summary>
+    internal static bool CanPutIn => _stash != null && _state == "active";
+
+    internal static string StateName => _state;
+
+    internal static long RentPrice => _price;
+
+    /// <summary>Lets go of the loaded stash (the window of the PRO window closed it).</summary>
+    internal static void Unload()
+    {
+        if (!Active)
+        {
+            _stash = null;
+            _grid = null;
+        }
+    }
+
+    /// <summary>
+    /// Loads the rented stash of a trader into game objects without any screen (author 2026-12-02: the TRADER tab of the PRO window shows it): the same data and the same objects as the game's screen of it uses,
+    /// the window draws the grid and the moves go through the controller of the stash.
+    /// </summary>
+    internal static async Task<bool> LoadOnly(string traderId)
+    {
+        if (Active)
+        {
+            return false;
+        }
+
+        var player = GamePlayerOwner.MyPlayer;
+        if (player == null || string.IsNullOrEmpty(traderId))
+        {
+            return false;
+        }
+
+        try
+        {
+            _trader = traderId;
+            var reply = await Post("info", null);
+            var state = (string)reply["State"] ?? "none";
+            _gameNow = (long?)reply["Now"] ?? _gameNow;
+            var stash = Singleton<ItemFactory>.Instance.CreateFakeStash();
+            var grid = new RentGrid(Guid.NewGuid().ToString(), 10, 10, false, new ItemFilter[0], stash);
+            stash.Grids[0] = grid;
+            Controller = new ItemController(stash, player.ProfileId, player.Profile.Nickname);
+            var seen = new System.Collections.Generic.HashSet<string>();
+            var flat = new JArray((reply["Items"] as JArray ?? new JArray()).Where(t => seen.Add((string)t["_id"])));
+            if (flat.Count > 0)
+            {
+                var tree = Singleton<ItemFactory>.Instance.FlatItemsToTree(flat.ToString().ParseJsonTo<FlatItem[]>(), true);
+                foreach (var (token, _) in WeaponTable.Roots(flat))
+                {
+                    if (tree.Items == null || !tree.Items.TryGetValue((string)token["_id"], out var root) || root == null)
+                    {
+                        continue;
+                    }
+
+                    foreach (var part in root.GetAllItems())
+                    {
+                        part.PinLockState = EItemPinLockState.Free;
+                    }
+
+                    stash.Grid.AddAnywhere(root, EErrorHandlingType.Ignore);
+                }
+            }
+
+            grid.Blocked = state != "active";
+            _state = state;
+            _until = (long?)reply["Until"] ?? 0;
+            _deletes = (long?)reply["Deletes"] ?? 0;
+            _price = Plugin.StashRentPrice(TraderLevel.Of(player, traderId)) ?? 0;
+            _grid = grid;
+            _stash = stash;
+            Plugin.Log("TEST trader tab: the rented stash of " + ZoneService.TraderName(traderId) + " is loaded (" + state + ", " + stash.Grid.Items.Count() + " item(s)) - ok.");
+            return true;
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("The rented stash for the trader tab: " + e.Message);
+            _stash = null;
+            return false;
+        }
+    }
+
+    /// <summary>Rents the loaded stash again (the button of the trader tab).</summary>
+    internal static async Task<bool> RentFromTab()
+    {
+        if (_renting || _stash == null || _price <= 0)
+        {
+            return false;
+        }
+
+        _renting = true;
+        try
+        {
+            if (!await RentStash.RentAt(_trader, _price))
+            {
+                return false;
+            }
+
+            var reply = await Post("info", null);
+            _state = (string)reply["State"] ?? "active";
+            _until = (long?)reply["Until"] ?? 0;
+            _gameNow = (long?)reply["Now"] ?? _gameNow;
+            _deletes = (long?)reply["Deletes"] ?? 0;
+            if (_grid != null)
+            {
+                _grid.Blocked = _state != "active";
+            }
+
+            return true;
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Rented stash: renting from the tab failed: " + e.Message);
+            return false;
+        }
+        finally
+        {
+            _renting = false;
+        }
+    }
+
     /// <summary>Opens the inventory with the trader's rented stash; false when it did not open (then the normal inventory is shown).</summary>
     internal static async Task<bool> TryShow(string traderId)
     {
@@ -108,6 +234,7 @@ internal static class RentStashScreen
             var state = (string)reply["State"] ?? "none";
             var until = (long?)reply["Until"] ?? 0;
             var deletes = (long?)reply["Deletes"] ?? 0;
+            _gameNow = (long?)reply["Now"] ?? _gameNow;
             if (state == "none" && Plugin.StashRentPrice(TraderLevel.Of(player, traderId)) == null)
             {
                 // no stash yet (loyalty level): the panel still shows, blocked, because the trader's buttons (messages, repair, fast travel, delivery) sit in it
@@ -202,11 +329,11 @@ internal static class RentStashScreen
 
     private static string StateText(string state, long until, long deletes, string trader)
     {
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var now = _gameNow > 0 ? _gameNow : DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         switch (state)
         {
             case "active":
-                return trader + "'s rented stash: " + Span(until - now) + " left.";
+                return trader + "'s rented stash: " + Span(until - now) + " left" + RealTime.Note(until - now) + ".";
             case "grace":
                 return trader + "'s rented stash ran out: take things out within " + Span(deletes - now) + " or rent it again (full access). Nothing can be put in.";
             default:
@@ -516,6 +643,7 @@ internal static class RentStashScreen
                 var reply = await Post("info", null);
                 _state = (string)reply["State"] ?? _state;
                 _until = (long?)reply["Until"] ?? _until;
+                _gameNow = (long?)reply["Now"] ?? _gameNow;
                 _deletes = (long?)reply["Deletes"] ?? _deletes;
                 if (_grid != null)
                 {
@@ -591,17 +719,7 @@ internal static class RentStashScreen
             return false;
         }
 
-        var discard = ItemManipulator.Discard(item, controller, false);
-        if (discard.Failed)
-        {
-            Plugin.LogError("Rented stash: taking " + item.TemplateId + " out failed: " + discard.Error);
-            return false;
-        }
-
-        discard.Value.RaiseEvents(controller, CommandStatus.Begin);
-        discard.Value.RaiseEvents(controller, CommandStatus.Succeed);
-        await Task.Yield();
-        return true;
+        return await ItemMove.Discard(item, controller, "Rented stash");
     }
 
     /// <summary>A delivery that could not be sent: the item goes back into the stash.</summary>
@@ -757,13 +875,13 @@ internal static class RentStashScreen
         }
 
         var trader = ZoneService.TraderName(_trader);
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var now = _gameNow > 0 ? _gameNow : DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var player = GamePlayerOwner.MyPlayer;
         var money = player == null ? 0 : FastTravel.CarriedRoubles(player);
         switch (_state)
         {
             case "active":
-                _label.text = trader + ": rented, " + Span(_until - now) + " left.";
+                _label.text = trader + ": rented, " + Span(_until - now) + " left" + RealTime.Note(_until - now) + ".";
                 break;
             case "grace":
                 _label.text = trader + ": the rental ran out. Take things out within " + Span(_deletes - now) + " or rent again. Nothing can be put in.";
@@ -801,6 +919,7 @@ internal static class RentStashScreen
             var reply = await Post("info", null);
             _state = (string)reply["State"] ?? "active";
             _until = (long?)reply["Until"] ?? 0;
+            _gameNow = (long?)reply["Now"] ?? _gameNow;
             _deletes = (long?)reply["Deletes"] ?? 0;
             if (_grid != null)
             {

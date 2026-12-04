@@ -117,11 +117,13 @@ public static class WishlistCompat
                 var reads = last == "list" || last == "info" || last == "overview" || last == "ready" || last == "recipes" || last == "regen" || last == "needs" || last == "count" || last == "all";
                 __result.ContinueWith(_ =>
                 {
-                    Request();
-                    if (!reads)
+                    if (reads)
                     {
-                        MenuStack.Changed(); // a menu behind a window shows the old state otherwise
+                        return; // a request that only reads (a list, the overview of the stations ...) changes nothing: no rebuild of the wishlist and the needs (author 2026-12-03: it lagged at every opening)
                     }
+
+                    Request();
+                    MenuStack.Changed(); // a menu behind a window shows the old state otherwise
                 }, TaskContinuationOptions.ExecuteSynchronously);
             }
             catch (Exception)

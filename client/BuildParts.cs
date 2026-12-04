@@ -41,13 +41,13 @@ internal static class BuildParts
         }
     }
 
-    private static string NameOf(string tpl)
+    internal static string NameOf(string tpl)
     {
         var item = Make(tpl);
         return item != null ? item.ShortName.Localized() : tpl;
     }
 
-    private static string Places(JArray places, int carried)
+    internal static string Places(JArray places, int carried)
     {
         var parts = new List<string>();
         if (carried > 0)

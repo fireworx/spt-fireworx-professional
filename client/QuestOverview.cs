@@ -206,8 +206,11 @@ public static class QuestOverview
                     var isAvailable = (string)quest["Status"] == "Available";
                     available += isAvailable ? 1 : 0;
                     var level = (int?)quest["MinLevel"] ?? 0;
+                    var questId = (string)quest["Id"];
                     group.Rows.Add(new MessagesPanel.Row
                     {
+                        DetailKey = group.Key + "|" + questId,
+                        Detail = parent => VStash.BuildQuestDetail(parent, questId), // READ: the text, the objectives and the rewards, without accepting or handing in (author 2026-12-03)
                         Label = QuestName(quest),
                         Portrait = TraderPortrait((string)quest["TraderId"]),
                         Note = TraderName((string)quest["TraderId"]) + (level > 1 ? "   level " + level : "") + "   "

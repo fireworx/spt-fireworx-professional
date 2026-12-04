@@ -27,31 +27,9 @@ public static class NotificationGate
         _until = Math.Max(_until, Time.unscaledTime + seconds);
     }
 
-    public static void Warn(string text)
-    {
-        _own = true;
-        try
-        {
-            NotificationManager.DisplayWarningNotification(text);
-        }
-        finally
-        {
-            _own = false;
-        }
-    }
+    public static void Warn(string text) => Toasts.Add(text, true);
 
-    public static void Message(string text)
-    {
-        _own = true;
-        try
-        {
-            NotificationManager.DisplayMessageNotification(text);
-        }
-        finally
-        {
-            _own = false;
-        }
-    }
+    public static void Message(string text) => Toasts.Add(text, false);
 
     public static void Install()
     {
@@ -84,8 +62,21 @@ public static class NotificationGate
         }
     }
 
-    private static bool Prefix()
+    private static bool Prefix(MethodBase __originalMethod, object[] __args)
     {
-        return !Suppressing;
+        if (Suppressing)
+        {
+            return false;
+        }
+
+        // the text notifications of the game are shown in our list (they lay on top of each other); the others (with a picture of their own) stay
+        var name = __originalMethod.Name;
+        if ((name == "DisplayMessageNotification" || name == "DisplayWarningNotification") && __args != null && __args.Length > 0 && __args[0] is string text)
+        {
+            Toasts.Add(text, name == "DisplayWarningNotification");
+            return false;
+        }
+
+        return true;
     }
 }

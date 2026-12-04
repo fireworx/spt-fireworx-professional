@@ -103,16 +103,16 @@ internal static class QuestMarkers
                 return;
             }
 
-            if (Time.unscaledTime >= _askAt)
+            if (Time.unscaledTime >= _askAt && (!_loaded || ZoneService.InZoneNow(player)))
             {
-                _askAt = Time.unscaledTime + 30f;
+                _askAt = Time.unscaledTime + 30f; // the zones of the quests are asked for at the start of a raid and then only in the zones
                 Ask();
             }
 
             // the scene is searched twice per raid at most (a search of the whole scene costs a quarter of a second); a changed list of zones is matched to what was found
             if (_loaded && (_triggers.Length == 0 || (_triggerSearches == 1 && Time.unscaledTime - _triggersFound > 30f)))
             {
-                _triggers = UnityEngine.Object.FindObjectsOfType<TriggerWithId>();
+                _triggers = UnityEngine.Object.FindObjectsOfType<TriggerWithId>(true);
                 _triggersFound = Time.unscaledTime;
                 _triggerSearches++;
                 Build();
@@ -206,6 +206,12 @@ internal static class QuestMarkers
         }
 
         _zones = zones;
+        var missing = _wanted.Where(w => !zones.Any(z => z.Id == w.Zone && z.Kind == w.Kind)).Select(w => w.Zone + " (" + w.Kind + ", " + w.Quest + ")").Distinct().ToList();
+        if (missing.Count > 0)
+        {
+            Plugin.Log("TEST quest markers: zone(s) wanted by the quests but not found in this map's scene: " + string.Join("; ", missing) + ".");
+        }
+
         Plugin.Log("TEST quest markers: " + zones.Count + " zone(s) of the quests in progress on this map (" + string.Join(", ", zones.GroupBy(z => z.Kind).Select(g => g.Count() + " " + g.Key)) + ") - ok.");
     }
 

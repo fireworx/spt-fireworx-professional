@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -37,6 +37,24 @@ internal static class HideoutHub
     internal static HashSet<int> Only;
 
     internal static bool Visible => _canvas != null;
+
+    private static bool _embedded;
+
+    /// <summary>Escape in the tab: back from the menu of a station to the tiles (true), otherwise the window around closes.</summary>
+    internal static bool Back()
+    {
+        if (_canvas == null || !_embedded || _station == null)
+        {
+            return false;
+        }
+
+        _station = null;
+        ShowHub();
+        return true;
+    }
+
+    /// <summary>Shown as a part of another window (the HIDEOUT tab of the PRO window).</summary>
+    internal static bool Embedded => _canvas != null && _embedded;
 
     private sealed class Tile
     {
@@ -100,24 +118,76 @@ internal static class HideoutHub
         }
     }
 
-    internal static void Close()
+    /// <summary>The hub inside a place of another window: the tiles of the stations and their menus fill it, no window of its own.</summary>
+    internal static async void OpenEmbedded(RectTransform host)
     {
-        if (_canvas == null)
+        if (_canvas != null)
         {
             return;
         }
 
+        _embedded = true;
+        try
+        {
+            if (!await Refresh() || host == null)
+            {
+                _embedded = false;
+                return;
+            }
+
+            var root = MessagesPanel.Node(host, "hideout hub");
+            MessagesPanel.Stretch(root);
+            MessagesPanel.Vertical(root, 0f, new RectOffset(0, 0, 0, 0));
+            _canvas = root.gameObject;
+            _title = MessagesPanel.Text(root, "", 12f, MessagesPanel.Ink, true);
+            _title.enabled = false; // the window around has the title
+            _body = MessagesPanel.Node(root, "body");
+            MessagesPanel.Flexible(_body.gameObject, 1f, 1f);
+            _station = null;
+            ShowHub();
+            MenuStack.Push("hideout menu", RefreshView); // the station page in the tab follows changes too (the generator switched, fuel put in or out)
+            Plugin.Log("TEST hideout hub: " + Visible_Tiles().Count + " of " + Tiles.Length + " station tile(s) shown in the tab - ok.");
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Hideout hub (in the tab): " + e);
+            Close();
+        }
+    }
+
+    internal static void Close()
+    {
+        if (_canvas == null)
+        {
+            _embedded = false;
+            return;
+        }
+
+        var embedded = _embedded;
+        _embedded = false;
         MessagesPanel.EndEmbed();
-        MenuStack.Pop("hideout menu");
+        if (!embedded)
+        {
+            MenuStack.Pop("hideout menu");
+        }
+
         UnityEngine.Object.Destroy(_canvas);
         _canvas = null;
-        MessagesPanel.LockInput(false);
+        if (!embedded)
+        {
+            MessagesPanel.LockInput(false);
+        }
     }
 
     internal static void Tick()
     {
         if (_canvas != null)
         {
+            if (_embedded)
+            {
+                return; // a part of another window: that one takes the keys
+            }
+
             if (Input.GetKeyDown(KeyCode.Escape))
             {
                 MessagesPanel.EscapeFrame = Time.frameCount;
@@ -308,7 +378,24 @@ internal static class HideoutHub
             var s = pair.Value;
             try
             {
-                if (area == 4 || area == 6 || area == 17)
+                if (area == 20)
+                {
+                    // the bitcoin farm: the cards in it and when the next bitcoin is ready (or that one can be collected)
+                    var coin = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/station/info", "{\"Area\":20}"));
+                    var cards = (coin["Slots"] as JArray ?? new JArray()).Count(x => !string.IsNullOrEmpty((string)x["Tpl"]));
+                    var coinReady = (int?)coin["Ready"] ?? 0;
+                    var coinNext = (int)((double?)coin["NextSeconds"] ?? 0d);
+                    s.Corner.Add(cards == 0 ? ("!  NO CARDS", Red, -1) : ("CARDS " + cards, MessagesPanel.Ink, -1));
+                    if (coinReady > 0)
+                    {
+                        s.Corner.Add(("COLLECT " + coinReady, Green, -1));
+                    }
+                    else if (cards > 0 && coinNext > 0)
+                    {
+                        s.Corner.Add(("NEXT IN", MessagesPanel.Gold, coinNext));
+                    }
+                }
+                else if (area == 4 || area == 6 || area == 17)
                 {
                     var info = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/station/info", "{\"Area\":" + area + "}"));
                     var slots = info["Slots"] as JArray ?? new JArray();
@@ -316,6 +403,20 @@ internal static class HideoutHub
                     var seconds = (double?)info["Seconds"] ?? 0d;
                     var what = area == 4 ? "FUEL" : "FILTERS";
                     s.Corner.Add(filled == 0 ? ("!  " + what + " EMPTY", Red, -1) : (what + " " + filled + "/" + slots.Count + "   " + Span(seconds), MessagesPanel.Ink, -1));
+                    if (area == 6)
+                    {
+                        // the water collector: when the next pure water is ready, or that it can be collected (like the bitcoin farm)
+                        var waterReady = (int?)info["Ready"] ?? 0;
+                        var waterNext = (int)((double?)info["NextSeconds"] ?? 0d);
+                        if (waterReady > 0)
+                        {
+                            s.Corner.Add(("COLLECT " + waterReady, Green, -1));
+                        }
+                        else if (filled > 0 && waterNext > 0)
+                        {
+                            s.Corner.Add(("NEXT IN", MessagesPanel.Gold, waterNext));
+                        }
+                    }
                 }
                 else if (area == 14)
                 {
@@ -332,7 +433,7 @@ internal static class HideoutHub
                 else if (area == 23)
                 {
                     var hours = GymWindow.CooldownHours;
-                    s.Corner.Add(hours > 0f ? ("AGAIN IN " + GymWindow.Days(hours), MessagesPanel.Dim, -1) : ("TRAINING POSSIBLE", Green, -1));
+                    s.Corner.Add(hours > 0f ? ("AGAIN IN " + (Plugin.RaidTimeFactor > 1 ? RealTime.Format(hours * 3600d / Plugin.RaidTimeFactor) + " real" : GymWindow.Days(hours)), MessagesPanel.Dim, -1) : ("TRAINING POSSIBLE", Green, -1));
                 }
             }
             catch (Exception e)
@@ -522,7 +623,10 @@ internal static class HideoutHub
             MessagesPanel.Vertical(box, 0f, new RectOffset(0, 0, 0, 0));
             foreach (var (text, ink, left, since) in corner)
             {
-                var line = MessagesPanel.Text(box, left >= 0 ? text + "  " + Span(left) : text, 16f, ink, true);
+                // what runs on raid time (crafts, the next bitcoin or water, the circle, the scav case) is shown as real play time on the tile (author 2026-12-04); fuel and filters are real time already
+                var onGame = left >= 0 && Plugin.RaidTimeFactor > 1 && (text == "CRAFTING" || text == "NEXT IN" || text == "BACK IN" || text == "ANSWER IN");
+                Func<int, string> show = seconds => onGame ? Span(seconds / (double)Math.Max(1, Plugin.RaidTimeFactor)) + " real" : Span(seconds);
+                var line = MessagesPanel.Text(box, left >= 0 ? text + "  " + show(left) : text, 16f, ink, true);
                 line.enableWordWrapping = false;
                 line.overflowMode = TextOverflowModes.Ellipsis;
                 if (left > 0)
@@ -530,7 +634,8 @@ internal static class HideoutHub
                     var rest0 = left;
                     var from = since;
                     var head = text;
-                    LiveText.On(line, () => head + "  " + Span(LiveText.Left(rest0, from)), () => LiveText.Left(rest0, from), RefreshView);
+                    Func<int> now = () => onGame ? RealTime.LeftNow(rest0, from) : LiveText.Left(rest0, from);
+                    LiveText.On(line, () => head + "  " + show(now()), now, RefreshView);
                 }
             }
         }
@@ -665,8 +770,31 @@ internal static class HideoutHub
         _station = tile;
         ClearBody();
         _title.text = NameOf(tile).ToUpperInvariant();
-        var row = MessagesPanel.Node(_body, "station");
-        MessagesPanel.Stretch(row);
+        RectTransform row;
+        if (_embedded)
+        {
+            // in the tab there is no head of the hub: a bar with BACK and the name of the station stands above the menu
+            var wrap = MessagesPanel.Node(_body, "station wrap");
+            MessagesPanel.Stretch(wrap);
+            MessagesPanel.Vertical(wrap, 10f, new RectOffset(0, 0, 0, 0));
+            var bar = MessagesPanel.Node(wrap, "back bar");
+            MessagesPanel.Horizontal(bar, 16f);
+            MessagesPanel.Button(bar, "BACK  [ESC]", () =>
+            {
+                _station = null;
+                ShowHub();
+            }, true, 190f, false);
+            var name = MessagesPanel.Text(bar, NameOf(tile).ToUpperInvariant(), 30f, MessagesPanel.Gold, true);
+            name.enableWordWrapping = false;
+            row = MessagesPanel.Node(wrap, "station");
+            MessagesPanel.Flexible(row.gameObject, 1f, 1f);
+        }
+        else
+        {
+            row = MessagesPanel.Node(_body, "station");
+            MessagesPanel.Stretch(row);
+        }
+
         MessagesPanel.Horizontal(row, 36f).childAlignment = TextAnchor.UpperLeft;
 
         var left = MessagesPanel.Node(row, "entries");

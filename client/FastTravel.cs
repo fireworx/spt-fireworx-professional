@@ -437,7 +437,7 @@ internal static class FastTravel
             }
 
             // an existing transit point of this map gives the controller; without one a bare point is made
-            var points = UnityEngine.Object.FindObjectsOfType<EFT.Interactive.TransitPoint>();
+            var points = SceneCache.Transits();
             Plugin.Log("Fast travel: " + points.Length + " transit points in the scene.");
             var point = points.FirstOrDefault();
             object controller = point == null ? null : FindField(typeof(EFT.Interactive.TransitPoint), "_controller")?.GetValue(point);

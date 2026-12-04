@@ -340,7 +340,7 @@ public static class StationsWindow
                 });
                 status.Rows.Add(new MessagesPanel.Row
                 {
-                    Label = ready + " pure water ready" + (next > 0 ? ", the next one in about " + Duration(next) : ""),
+                    Label = ready + " pure water ready" + (next > 0 ? ", the next one in about " + Duration(next) + RealTime.Note(next) : ""),
                     Good = ready > 0,
                     Note = "Status",
                     Verb = "COLLECT",
@@ -365,7 +365,7 @@ public static class StationsWindow
                 status.Frame = ready > 0 ? green : filled <= 0 || !generatorOn ? red : (Color?)null;
                 status.Rows.Add(new MessagesPanel.Row
                 {
-                    Label = filled + " graphics cards inserted, " + ready + (ready == 1 ? " bitcoin" : " bitcoins") + " ready" + (next > 0 ? ", the next one in about " + Duration(next) : ""),
+                    Label = filled + " graphics cards inserted, " + ready + (ready == 1 ? " bitcoin" : " bitcoins") + " ready" + (next > 0 ? ", the next one in about " + Duration(next) + RealTime.Note(next) : ""),
                     Good = filled > 0,
                     Note = "Status",
                     Verb = "COLLECT",

@@ -131,7 +131,8 @@ public static class ProPersistentLoot
         return key.StartsWith("factory4", StringComparison.Ordinal) ? "factory4" : key;
     }
 
-    public static double Hours(string profile)
+    /// <summary>The world hours of a profile as stored: the hours of the raids that ended and the hours slept.</summary>
+    public static double StoredHours(string profile)
     {
         try
         {
@@ -144,15 +145,27 @@ public static class ProPersistentLoot
         }
     }
 
-    public static void AddHours(string profile, double hours)
+    /// <summary>The world hours: the stored ones plus the raid time of the running raid (real seconds * the factor of the setting, credited live; the hideout is read often, which brings the credit up to date).</summary>
+    public static double Hours(string profile)
+    {
+        ProGameClock.LiveCredit(profile);
+        return StoredHours(profile) + ProGameClock.LiveHours(profile);
+    }
+
+    public static void AddHours(string profile, double hours, bool creditHideout = true)
     {
         if (hours <= 0)
         {
             return;
         }
 
+        if (creditHideout)
+        {
+            ProGameClock.Credit(profile, hours * 3600); // the hideout runs on raid time
+        }
+
         Directory.CreateDirectory(Dir(profile));
-        var total = Hours(profile) + hours;
+        var total = StoredHours(profile) + hours;
         File.WriteAllText(System.IO.Path.Combine(Dir(profile), "world.json"), total.ToString(System.Globalization.CultureInfo.InvariantCulture));
         ProSeasons.Apply(total); // the season follows the raid time
     }
@@ -255,7 +268,7 @@ public static class ProPersistentLoot
 
                 File.Delete(meta);
                 File.Delete(lootFile);
-                foreach (var extra in new[] { ".doors.json", ".cars.json", ".markers.json", ".bodyitems.json", ".fueltime", ".loosetimes.json", ".loosefill", ".containerfill" })
+                foreach (var extra in new[] { ".doors.json", ".cars.json", ".markers.json", ".bodyitems.json", ".bodytimes.json", ".keydoors.json", ".fueltime", ".loosetimes.json", ".loosefill", ".containerfill" })
                 {
                     var old = System.IO.Path.Combine(Dir(profile), Safe(map) + extra);
                     if (File.Exists(old))
@@ -579,7 +592,7 @@ public static class ProPersistentLoot
             }
 
             var profile = sessionId.ToString();
-            var now = Hours(profile) + Math.Clamp(request.RaidHours, 0, 240);
+            var now = StoredHours(profile) + Math.Clamp(request.RaidHours, 0, 240);
             // loose loot and containers are refilled every so many world hours, each by its own setting (author 2026-12-01); the client asks often, the map is generated only when one is due
             var hours = Math.Clamp(request.RefillHours, 1, 100);
             response.Refill = FillDue(profile, request.Map, ".loosefill", hours, now);
@@ -728,7 +741,7 @@ public static class ProPersistentLoot
             var removed = 0;
             foreach (var key in keys)
             {
-                foreach (var extra in new[] { ".meta", ".loot.json", ".doors.json", ".cars.json", ".markers.json", ".bodyitems.json", ".fueltime", ".loosetimes.json", ".loosefill", ".containerfill" })
+                foreach (var extra in new[] { ".meta", ".loot.json", ".doors.json", ".cars.json", ".markers.json", ".bodyitems.json", ".bodytimes.json", ".keydoors.json", ".fueltime", ".loosetimes.json", ".loosefill", ".containerfill" })
                 {
                     var file = System.IO.Path.Combine(Dir(profile), key + extra);
                     if (File.Exists(file))
@@ -884,8 +897,11 @@ public static class ProPersistentLoot
             var profile = sessionId.ToString();
             var dir = Dir(profile);
             Directory.CreateDirectory(dir);
-            var started = Hours(profile);
-            AddHours(profile, Math.Clamp(request.ElapsedHours, 0, 24));
+            var started = StoredHours(profile);
+            var raidHours = Math.Clamp(request.ElapsedHours, 0, 24);
+            var creditedLive = ProGameClock.RaidEnded(profile); // the hideout got a part of the raid time already while the raid ran
+            AddHours(profile, raidHours, false);
+            ProGameClock.Credit(profile, Math.Max(0, raidHours * 3600 - creditedLive));
             if (IsOff(profile, request.Map))
             {
                 File.WriteAllText(System.IO.Path.Combine(dir, Safe(request.Map) + ".markers.json"), Json.Serialize(request.Markers) ?? "[]");

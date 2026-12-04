@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -35,6 +35,15 @@ public static class HideoutCraft
         return string.IsNullOrEmpty(text) || text == key ? fallback : text;
     }
 
+
+    /// <summary>The time left of a craft (author 2026-12-03): the hideout runs on raid time, which is real time times the factor of Raid Time Speed while a raid runs (you stand in a zone of it) and stands still otherwise; the server credits it the same way.</summary>
+    private static int Static(int seconds, float since) => Plugin.IsInRaid() ? Math.Max(0, seconds - (int)((UnityEngine.Time.realtimeSinceStartup - since) * Math.Max(1, Plugin.RaidTimeFactor))) : seconds;
+
+    /// <summary>What the craft time means in play: raid time runs by the factor of the setting Raid Time Speed, so 1 hour of craft time is 1 hour / factor of real play in a raid.</summary>
+    private static string Play(int seconds)
+    {
+        return RealTime.Note(seconds);
+    }
     private static string Time(int seconds)
     {
         var span = TimeSpan.FromSeconds(seconds);
@@ -252,17 +261,22 @@ public static class HideoutCraft
                 {
                     var rrecipe = id;
                     var rproduct = Name(product, productTpl);
-                    row.Label = rproduct + (count > 1 ? " x" + count : "") + (active.Left > 0 ? "   " + Time(active.Left) + " left" : "   ready");
+                    row.Label = rproduct + (count > 1 ? " x" + count : "") + (active.Left > 0 ? "   " + Time(active.Left) + " left" + Play(active.Left) : "   ready");
                     var since1 = UnityEngine.Time.realtimeSinceStartup;
                     var left1 = active.Left;
-                    row.LiveLeft = () => LiveText.Left(left1, since1);
-                    row.Live = () => rproduct + (count > 1 ? " x" + count : "") + (LiveText.Left(left1, since1) > 0 ? "   " + Time(LiveText.Left(left1, since1)) + " left" : "   ready");
+                    row.LiveLeft = () => Static(left1, since1);
+                    row.Live = () => rproduct + (count > 1 ? " x" + count : "") + (Static(left1, since1) > 0 ? "   " + Time(Static(left1, since1)) + " left" + Play(Static(left1, since1)) : "   ready");
                     row.Good = active.Left == 0;
                     row.Verb = "COLLECT";
                     row.NoBulk = true;
                     if (active.Left == 0)
                     {
                         row.Act = () => Collect(rrecipe, rproduct);
+                    }
+                    else
+                    {
+                        row.Verb2 = "CANCEL";
+                        row.Act2 = () => Cancel(rrecipe, rproduct); // a running craft can be cancelled: the material comes back
                     }
                 }
                 else if (can)
@@ -320,7 +334,7 @@ public static class HideoutCraft
                 var row = new MessagesPanel.Row
                 {
                     Item = product,
-                    Label = name + (count > 1 ? " x" + count : "") + (left > 0 ? "   " + Time(left) + " left" : "   ready"),
+                    Label = name + (count > 1 ? " x" + count : "") + (left > 0 ? "   " + Time(left) + " left" + Play(left) : "   ready"),
                     Good = left == 0,
                     Verb = "COLLECT",
                     NoBulk = true
@@ -329,11 +343,16 @@ public static class HideoutCraft
                 var count2 = count;
                 var left2 = left;
                 var name2 = name;
-                row.LiveLeft = () => LiveText.Left(left2, since2);
-                row.Live = () => name2 + (count2 > 1 ? " x" + count2 : "") + (LiveText.Left(left2, since2) > 0 ? "   " + Time(LiveText.Left(left2, since2)) + " left" : "   ready");
+                row.LiveLeft = () => Static(left2, since2);
+                row.Live = () => name2 + (count2 > 1 ? " x" + count2 : "") + (Static(left2, since2) > 0 ? "   " + Time(Static(left2, since2)) + " left" + Play(Static(left2, since2)) : "   ready");
                 if (left == 0)
                 {
                     row.Act = () => Collect(recipeId, name);
+                }
+                else
+                {
+                    row.Verb2 = "CANCEL";
+                    row.Act2 = () => Cancel(recipeId, name);
                 }
 
                 if (!byArea.TryGetValue(area, out var list))
@@ -528,14 +547,14 @@ public static class HideoutCraft
                 var row = new MessagesPanel.Row
                 {
                     Item = product,
-                    Label = name + (left > 0 ? "   " + Time(left) + " left" : "   ready"),
+                    Label = name + (left > 0 ? "   " + Time(left) + " left" + Play(left) : "   ready"),
                     Good = left == 0
                 };
                 var since3 = UnityEngine.Time.realtimeSinceStartup;
                 var left3 = left;
                 var name3 = name;
-                row.LiveLeft = () => LiveText.Left(left3, since3);
-                row.Live = () => name3 + (LiveText.Left(left3, since3) > 0 ? "   " + Time(LiveText.Left(left3, since3)) + " left" : "   ready");
+                row.LiveLeft = () => Static(left3, since3);
+                row.Live = () => name3 + (Static(left3, since3) > 0 ? "   " + Time(Static(left3, since3)) + " left" + Play(Static(left3, since3)) : "   ready");
                 if (left == 0)
                 {
                     var recipe = (string)craft["Recipe"];
@@ -642,6 +661,32 @@ public static class HideoutCraft
         finally
         {
             _autoBusy = false;
+        }
+    }
+
+    /// <summary>Cancels a craft that is running: the production is removed on the server and the material comes back into the stash.</summary>
+    private static async Task<bool> Cancel(string recipe, string name)
+    {
+        try
+        {
+            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/hideout/cancel", JsonConvert.SerializeObject(new { Recipe = recipe })));
+            if (!((bool?)reply["Ok"] ?? false))
+            {
+                Plugin.LogError("Cancelling " + name + " failed: " + reply["Error"]);
+                NotificationGate.Warn("Could not cancel " + name + ": " + reply["Error"]);
+                return false;
+            }
+
+            var mailed = (string)reply["Where"] != "stash";
+            Plugin.Log("Hideout: cancelled " + name + ", the material is back in the " + reply["Where"] + ".");
+            NotificationGate.Message(name + " cancelled: the material is " + (mailed ? "waiting in your messages (partly or fully)." : "back in your stash."));
+            return true;
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Cancelling failed: " + e);
+            NotificationGate.Warn("Could not cancel, see log.");
+            return false;
         }
     }
 

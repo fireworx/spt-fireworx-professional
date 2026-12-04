@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Threading.Tasks;
@@ -146,6 +146,7 @@ public static class RestWindow
                 });
             }
 
+            string Play(double hours) => RealTime.Note(hours * 3600);
             string Cost(double hours) => rate == null ? "" : "   " + ((long)Math.Round(hours * rate.Value)).ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + " roubles";
 
             var now = RaidClock.Now();
@@ -169,7 +170,7 @@ public static class RestWindow
                 var wanted = hours;
                 group.Rows.Add(new MessagesPanel.Row
                 {
-                    Label = "Sleep until " + hour.ToString("00") + ":00  (" + Math.Round(hours, 1) + " hours)" + Cost(hours),
+                    Label = "Sleep until " + hour.ToString("00") + ":00  (" + Math.Round(hours, 1) + " hours)" + Play(hours) + Cost(hours),
                     Verb = "SLEEP",
                     NoBulk = true,
                     Act = () => Sleep(wanted)
@@ -178,7 +179,7 @@ public static class RestWindow
 
             var custom = new MessagesPanel.Row
             {
-                Label = "Sleep for " + _hours + " hours (until " + Clock(now.Value.AddHours(_hours)) + ")" + Cost(_hours),
+                Label = "Sleep for " + _hours + " hours (until " + Clock(now.Value.AddHours(_hours)) + ")" + Play(_hours) + Cost(_hours),
                 NoBulk = true,
                 Act = () => Sleep(_hours),
                 Buttons = new List<(string, Func<Task<bool>>)>
@@ -268,6 +269,10 @@ public static class RestWindow
             }
 
             Plugin.Log("Rest: slept " + hours + " hours (clock moved: " + skipped + "; " + string.Join(", ", notes) + ").");
+            // the hours slept finished crafts and moved the stations on: a window that is open (a station in the hideout tab, the crafts) reads its state again
+            MenuStack.Changed();
+            MessagesPanel.RefreshNow();
+            VStash.Redraw();
             NotificationGate.Message("You slept " + Math.Round(hours, 1) + " hours" + (notes.Count > 0 ? " (" + string.Join(", ", notes) + ")" : "") + ".");
             return true;
         }

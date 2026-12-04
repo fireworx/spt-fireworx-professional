@@ -76,7 +76,7 @@ internal static class TraderMarkers
         try
         {
             _parameters = _parameters ?? typeof(TransitPoint).GetField("parameters", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            foreach (var p in UnityEngine.Object.FindObjectsOfType<TransitPoint>())
+            foreach (var p in SceneCache.Transits())
             {
                 var parameters = _parameters?.GetValue(p);
                 _id = _id ?? parameters?.GetType().GetField("id", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
@@ -87,7 +87,7 @@ internal static class TraderMarkers
                 }
             }
 
-            foreach (var e in UnityEngine.Object.FindObjectsOfType<ExfiltrationPoint>())
+            foreach (var e in ZoneService.AllExitPoints())
             {
                 // the points of the mod (hideout, traders) are shown by their doors
                 if (e == null || !e.isActiveAndEnabled || (e.Settings?.Name ?? "").StartsWith("PRO_", StringComparison.OrdinalIgnoreCase) || e.name.StartsWith("PRO_", StringComparison.OrdinalIgnoreCase))

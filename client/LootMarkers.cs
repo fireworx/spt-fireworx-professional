@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Comfort.Common;
@@ -84,6 +84,8 @@ internal static class LootMarkers
         return true;
     }
 
+    private static object _questWorld;
+
     internal static void Tick()
     {
         try
@@ -106,9 +108,12 @@ internal static class LootMarkers
                 PointCheck(player);
             }
 
-            if (Time.unscaledTime >= _questAt)
+            // the quests are asked for at the start of a raid and then only in the zones (every 30 s there): the server rebuilds the whole list of needs each time
+            var firstOfRaid = !ReferenceEquals(_questWorld, Comfort.Common.Singleton<EFT.GameWorld>.Instance);
+            if (Time.unscaledTime >= _questAt && (firstOfRaid || ZoneService.InZoneNow(player)))
             {
                 _questAt = Time.unscaledTime + 30f;
+                _questWorld = Comfort.Common.Singleton<EFT.GameWorld>.Instance;
                 LoadQuestTemplates();
             }
 
@@ -259,6 +264,54 @@ internal static class LootMarkers
                 Plugin.Log("TEST loot markers: a filled up container was looked into, white again - ok.");
                 return;
             }
+        }
+    }
+
+    /// <summary>
+    /// A container or a body is shown in the PRO window (author 2026-12-02: the markers did not turn white any more): the game's own inventory screen did the searching, our window does not, so the window says it
+    /// itself: the container is searched, the body counts as searched.
+    /// </summary>
+    internal static void OpenedInWindow(EFT.InventoryLogic.CompoundItem root)
+    {
+        try
+        {
+            if (root == null || _world == null)
+            {
+                return;
+            }
+
+            Opened(root);
+            foreach (var c in Found.Values)
+            {
+                if (c != null && ReferenceEquals(c.ItemOwner?.RootItem, root))
+                {
+                    SeenStore.Add(c.Id);
+                    SearchedNow.Add(c.GetInstanceID());
+                    Plugin.Log("TEST loot markers: container shown in the window, marked as searched - ok.");
+                    return;
+                }
+            }
+
+            foreach (var corpse in UnityEngine.Object.FindObjectsOfType<Corpse>())
+            {
+                if (corpse == null || string.IsNullOrEmpty(corpse.PlayerProfileID))
+                {
+                    continue;
+                }
+
+                if (ReferenceEquals(corpse.Item, root) || (corpse.Item != null && corpse.Item.Id == root.Id) || ReferenceEquals(corpse.ItemOwner?.RootItem, root) || (corpse.ItemOwner?.RootItem != null && corpse.ItemOwner.RootItem.Id == root.Id))
+                {
+                    MarkBody(corpse);
+                    Plugin.Log("TEST loot markers: body shown in the window, marked as searched - ok.");
+                    return;
+                }
+            }
+
+            Plugin.Log("Loot markers: what the window shows (" + root.ShortName.Localized() + ") is neither a known container nor a body.");
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Loot markers: the window's search: " + e.Message);
         }
     }
 

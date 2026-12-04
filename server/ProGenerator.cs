@@ -151,10 +151,7 @@ public static class ProGenerator
         return Number(ProHideout.Prop(upd, "Resource"), "Value") ?? (Accepted(area).TryGetValue(tpl, out var full) ? full : 0);
     }
 
-    private static object? Area(PmcData pmc, int areaType)
-    {
-        return pmc.Hideout?.Areas?.FirstOrDefault(a => (int)a.Type == areaType);
-    }
+    private static object? Area(PmcData pmc, int areaType) => ProStations.Area(pmc, areaType);
 
     /// <summary>Hideout Management at elite level (5100 points): extra slots and 25 % less filter use.</summary>
     private static bool IsElite(PmcData? pmc)
@@ -248,7 +245,7 @@ public static class ProGenerator
     public static bool DrainPassive(PmcData pmc, HideoutTable table, double seconds)
     {
         var area = Area(pmc, GeneratorArea);
-        if (area == null || ProHideout.AsInt(ProHideout.Prop(area, "Level")) == 0 || !(bool)(ProHideout.Prop(area, "Active") ?? false))
+        if (area == null || ProHideout.AsInt(ProHideout.Prop(area, "Level")) == 0 || !ProStations.Active(pmc, GeneratorArea))
         {
             return false;
         }
@@ -281,6 +278,7 @@ public static class ProGenerator
             }
         }
 
+        ProStations.SaveAreas(pmc);
         ProLog.Trace("fuel: the stations ran " + Math.Round(seconds) + " s and used " + Math.Round(Math.Min(need, have), 3) + " units");
         return have > need;
     }
@@ -297,7 +295,7 @@ public static class ProGenerator
             return "The generator is not built";
         }
 
-        if (!(bool)(ProHideout.Prop(area, "Active") ?? false))
+        if (!ProStations.Active(pmc, GeneratorArea))
         {
             return "The generator is switched off";
         }
@@ -342,6 +340,7 @@ public static class ProGenerator
                 }
             }
 
+            ProStations.SaveAreas(pmc);
             ProLog.Info("A craft used " + Math.Round(need, 2) + " units of generator fuel.");
         }
 
@@ -434,7 +433,7 @@ public static class ProGenerator
                     Level = level,
                     MaxLevel = max,
                     NeedsPower = (bool)(ProHideout.Prop(station, "NeedsFuel") ?? false) && type != 9 && type != 24, // the bed (rest space) and the weapon rack need no power (author 2026-11-28)
-                    Active = (bool)(ProHideout.Prop(area, "Active") ?? false)
+                    Active = ProStations.Active(pmc, type)
                 });
             }
 
@@ -466,7 +465,7 @@ public static class ProGenerator
             ProCraft.RefreshHideout(sessionId, pmc, services);
 
             response.Level = ProHideout.AsInt(ProHideout.Prop(area, "Level"));
-            response.Active = (bool)(ProHideout.Prop(area, "Active") ?? false);
+            response.Active = ProStations.Active(pmc, request.Area);
             response.FuelTpls = Accepted(request.Area).Keys.ToList();
             double total = 0;
             var slotCount = SlotCount(table, area, response.Level, pmc, request.Area);
@@ -508,6 +507,18 @@ public static class ProGenerator
                         response.NextSeconds = Math.Max(0, one - Convert.ToDouble(ProHideout.Prop(farm, "Progress") ?? 0.0));
                     }
                 }
+            }
+            else if (request.Area == BitcoinArea)
+            {
+                // the farm has no production of its own yet (the game makes it with the first tick that finds cards): with cards inside the countdown of the first bitcoin is shown anyway
+                var cards = Enumerable.Range(0, slotCount).Count(i => FirstItem(SlotAt(area, i)) != null);
+                var baseSeconds = ProCraft.RecipeSeconds(table, BitcoinRecipe);
+                if (cards > 0 && baseSeconds > 0)
+                {
+                    response.NextSeconds = baseSeconds / (1 + (cards - 1) * 0.041225);
+                }
+
+                ProLog.Trace("station 20 (bitcoin farm): no production entry; " + cards + " card(s), base " + baseSeconds + " s, countdown " + Math.Round(response.NextSeconds) + " s");
             }
             else
             {
@@ -582,7 +593,7 @@ public static class ProGenerator
     private static int ReenablePowered(PmcData pmc, HideoutTable table)
     {
         var generator = Area(pmc, GeneratorArea);
-        if (generator == null || ProHideout.AsInt(ProHideout.Prop(generator, "Level")) <= 0 || !(bool)(ProHideout.Prop(generator, "Active") ?? false))
+        if (generator == null || ProHideout.AsInt(ProHideout.Prop(generator, "Level")) <= 0 || !ProStations.Active(pmc, GeneratorArea))
         {
             return 0;
         }
@@ -592,7 +603,7 @@ public static class ProGenerator
         foreach (var area in pmc.Hideout?.Areas ?? [])
         {
             var type = (int)area.Type;
-            if (type == GeneratorArea || type == 9 || type == 24 || manual.Contains(type) || ProHideout.AsInt(ProHideout.Prop(area, "Level")) <= 0 || (bool)(ProHideout.Prop(area, "Active") ?? false))
+            if (type == GeneratorArea || type == 9 || type == 24 || manual.Contains(type) || ProHideout.AsInt(ProHideout.Prop(area, "Level")) <= 0 || ProStations.Active(pmc, type))
             {
                 continue;
             }
@@ -600,7 +611,7 @@ public static class ProGenerator
             var station = table.Areas.FirstOrDefault(a => a.Type != null && (int)a.Type.Value == type);
             if ((bool)(ProHideout.Prop(station, "NeedsFuel") ?? false))
             {
-                ProCraft.Set(area, "Active", true);
+                ProStations.SetActive(pmc, type, true);
                 changed++;
             }
         }
@@ -629,7 +640,7 @@ public static class ProGenerator
                 return response;
             }
 
-            ProCraft.Set(area, "Active", request.On);
+            ProStations.SetActive(pmc!, request.Area, request.On);
             SetManual(pmc!, request.Area, !request.On);
             ProLog.Info("Station " + request.Area + " is now " + (request.On ? "on" : "off") + ".");
             response.Ok = true;
@@ -657,7 +668,7 @@ public static class ProGenerator
                 return response;
             }
 
-            ProCraft.Set(area, "Active", request.On);
+            ProStations.SetActive(pmc!, GeneratorArea, request.On);
             if (request.On)
             {
                 ReenablePowered(pmc!, table);
@@ -750,6 +761,7 @@ public static class ProGenerator
                 pmc.Inventory.Items.RemoveAll(x => x.Id.ToString() == request.StashId);
             }
 
+            ProStations.SaveAreas(pmc);
             ProLog.Info("Loaded an item (" + FuelOf(source.Template.ToString(), source.Upd, request.Area) + ") into station " + request.Area + " slot " + free + ".");
             response.Ok = true;
         }
@@ -787,6 +799,7 @@ public static class ProGenerator
                 Upd = ProHideout.Prop(entry, "Upd") as Upd
             };
             (ProHideout.Prop(slot, "Items") as IList)?.Clear();
+            ProStations.SaveAreas(pmc);
             var where = ProStash.Put(sessionId, pmc, [item], services, mail, output);
             ProLog.Info("Took an item (" + FuelOf(tpl, item.Upd, request.Area) + ") out of station " + request.Area + " slot " + request.Index + " -> " + where + ".");
             response.Ok = where != "none";

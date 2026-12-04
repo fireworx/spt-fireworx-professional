@@ -119,11 +119,8 @@ public static class PocketMenu
     internal static List<Entry> Entries()
     {
         var list = EntryList();
-        BuildParts.RefreshVisible();
-        if (!BuildParts.Visible)
-        {
-            list.RemoveAll(e => e.Label == "Gunsmith Helper");
-        }
+        // the Gunsmith Helper has no entry of its own any more (author 2026-12-04): the weapon quests with PROPOSE A WEAPON AND PLAN IT are in the weapon builder
+        list.RemoveAll(e => e.Label == "Gunsmith Helper");
 
         // at the hideout the messages are in the hideout column (author 2026-11-26); here on the road (read only) and at the traders (there is no hideout column, the window has the transfer)
         if (MessagesWindow.InHideout())

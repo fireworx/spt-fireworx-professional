@@ -26,6 +26,8 @@ public sealed class RentResponse
     public string State { get; set; } = "none";
     /// <summary>Unix time (seconds) at which the contents are deleted (the end of the grace period); 0 = not rented.</summary>
     public long Deletes { get; set; }
+    /// <summary>The game clock of the profile (the rent counts on raid time); Until and Deletes are on this clock.</summary>
+    public long Now { get; set; }
     public List<Item> Items { get; set; } = [];
     public string? Error { get; set; }
 }
@@ -125,10 +127,15 @@ public static class ProRentStash
         return true;
     }
 
-    private static long Now() => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    [ThreadStatic]
+    private static string? _profile;
+
+    /// <summary>The rent runs on the game clock of the profile (raid time, author 2026-12-02): 7 days are 7 days of raid time. Read() names the profile.</summary>
+    private static long Now() => _profile == null ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() : ProGameClock.Total(_profile);
 
     private static RentData Read(PmcData pmc, string trader, JsonUtil json)
     {
+        _profile = ProHideout.Prop(pmc, "Id")?.ToString();
         try
         {
             var file = FileOf(pmc, trader);
@@ -160,7 +167,7 @@ public static class ProRentStash
         File.WriteAllText(file, json.Serialize(data) ?? "{}");
     }
 
-    private static RentResponse Reply(RentData data) => new() { Ok = true, Until = data.Until, State = StateOf(data), Deletes = data.Until > 0 ? data.Until + GraceDays * 86400L : 0, Items = data.Items };
+    private static RentResponse Reply(RentData data) => new() { Ok = true, Until = data.Until, State = StateOf(data), Deletes = data.Until > 0 ? data.Until + GraceDays * 86400L : 0, Now = Now(), Items = data.Items };
 
     private static RentResponse Run(MongoId sessionId, ProfileHelper profiles, string name, Func<PmcData, RentResponse> work)
     {

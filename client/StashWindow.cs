@@ -86,7 +86,7 @@ public static class StashWindow
         return true;
     }
 
-    private static async Task<bool> Sort()
+    internal static async Task<bool> Sort()
     {
         try
         {
@@ -111,7 +111,7 @@ public static class StashWindow
     }
 
     /// <summary>Asks the server to lay the loose items of the stash into the boxes.</summary>
-    private static async Task<bool> Tidy()
+    internal static async Task<bool> Tidy()
     {
         try
         {
@@ -164,7 +164,7 @@ public static class StashWindow
                     break;
                 }
 
-                if (!await Take((string)entry["Id"], name, true))
+                if (!await Take((string)entry["Id"], name, true, Math.Max(1, missing - got)))
                 {
                     break;
                 }
@@ -189,7 +189,7 @@ public static class StashWindow
 
     internal static Task<bool> TakeOne(string id, string name, bool quiet = false) => Take(id, name, quiet);
 
-    private static async Task<bool> Take(string id, string name, bool quiet = false)
+    private static async Task<bool> Take(string id, string name, bool quiet = false, int count = 0)
     {
         var guarded = false;
         try
@@ -200,7 +200,7 @@ public static class StashWindow
                 return false;
             }
 
-            var body = JsonConvert.SerializeObject(new { Id = id });
+            var body = JsonConvert.SerializeObject(new { Id = id, Count = count });
             var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/stash/take", body));
             if (!((bool?)reply["Ok"] ?? false))
             {

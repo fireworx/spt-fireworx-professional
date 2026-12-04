@@ -44,6 +44,24 @@ internal sealed class RaidSlotAcceptPatch : ModulePatch
     }
 }
 
+/// <summary>
+/// Some items may not leave their slot during a raid (the multitool in a special slot: \"Cannot move item ... during the raid from slot SpecialSlot1\"). The hideout and the zones of the traders count as a raid for the game, but there the stash
+/// and the gear are free (author 2026-12-02): the rule only holds in a real raid.
+/// </summary>
+internal sealed class RaidSlotRemovePatch : ModulePatch
+{
+    protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(CantRemoveFromSlotsDuringRaidComponent), nameof(CantRemoveFromSlotsDuringRaidComponent.CanRemoveFromSlotDuringRaid));
+
+    [PatchPostfix]
+    private static void Postfix(ref bool __result)
+    {
+        if (!__result && VStash.StashReachable())
+        {
+            __result = true;
+        }
+    }
+}
+
 internal sealed class RaidArmorSlotAcceptPatch : ModulePatch
 {
     protected override MethodBase GetTargetMethod() => AccessTools.Method(AccessTools.TypeByName("ArmorSlot"), "CanAcceptRaid");

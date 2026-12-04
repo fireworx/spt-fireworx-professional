@@ -87,7 +87,7 @@ internal static class PoiNotice
                 _scan = Time.unscaledTime + 30f;
                 _parameters = _parameters ?? typeof(EFT.Interactive.TransitPoint).GetField("parameters", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
                 var list = new List<(int, Vector3, string)>();
-                foreach (var p in UnityEngine.Object.FindObjectsOfType<EFT.Interactive.TransitPoint>())
+                foreach (var p in SceneCache.Transits())
                 {
                     var parameters = _parameters?.GetValue(p);
                     _id = _id ?? parameters?.GetType().GetField("id", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);

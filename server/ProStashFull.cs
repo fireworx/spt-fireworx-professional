@@ -27,6 +27,14 @@ public sealed class StashDeltaResponse
     /// <summary>Items that came from the carried gear got a new id here: old id to new id.</summary>
     public Dictionary<string, string> Renamed { get; set; } = [];
     public string? Where { get; set; }
+    /// <summary>The state of the stash after this change (see ProStashFull.RevOf): the client keeps its loaded stash while this is still the state of the server.</summary>
+    public string Rev { get; set; } = "";
+}
+
+public sealed class StashRevResponse
+{
+    public bool Ok { get; set; }
+    public string Rev { get; set; } = "";
 }
 
 public sealed class StashFullResponse
@@ -34,6 +42,7 @@ public sealed class StashFullResponse
     public bool Ok { get; set; }
     public List<Item> Items { get; set; } = [];
     public string Version { get; set; } = "";
+    public string Rev { get; set; } = "";
     /// <summary>The id of the stash item itself (first in the list); the client builds the stash from it with the game's own loader, so places and size are the real ones.</summary>
     public string Stash { get; set; } = "";
     public int Width { get; set; } = 10;
@@ -68,6 +77,37 @@ public static class ProStashFull
         }
         while (grew);
         return (items.Where(x => ids.Contains(x.Id.ToString())).ToList(), ids, stash);
+    }
+
+    /// <summary>A short mark of everything that is in the stash and where (places, amounts, pin and lock): equal marks = the same stash. The client keeps its loaded stash while the mark of the server is the one it knows.</summary>
+    internal static string RevOf(List<Item> tree)
+    {
+        long sum = 0;
+        foreach (var x in tree)
+        {
+            var text = x.Id + "|" + x.ParentId + "|" + x.SlotId + "|" + (x.Location == null ? "" : System.Text.Json.JsonSerializer.Serialize(x.Location)) + "|" + x.Upd?.StackObjectsCount + "|" + x.Upd?.PinLockState;
+            var h = 17;
+            foreach (var c in text)
+            {
+                h = unchecked(h * 31 + c);
+            }
+
+            sum += h;
+        }
+
+        return tree.Count + ":" + sum;
+    }
+
+    public static StashRevResponse Rev(MongoId sessionId, ProfileHelper profiles)
+    {
+        var pmc = profiles.GetPmcProfile(sessionId);
+        if (pmc?.Inventory?.Items == null)
+        {
+            return new StashRevResponse();
+        }
+
+        var (tree, _, _) = Current(pmc);
+        return new StashRevResponse { Ok = true, Rev = RevOf(tree) };
     }
 
     private static string VersionOf(HashSet<string> ids)
@@ -124,6 +164,7 @@ public static class ProStashFull
             response.Items.AddRange(tree);
             response.Stash = stash;
             response.Version = VersionOf(ids);
+            response.Rev = RevOf(tree);
             ProLog.Info("Stash screen: " + response.Items.Count + " item(s) handed out (" + response.Width + "x" + response.Height + ").");
             response.Ok = true;
         }
@@ -219,6 +260,7 @@ public static class ProStashFull
             }
 
             ProIntegrity.Check(pmc);
+            response.Rev = RevOf(Current(pmc).Tree);
             ProLog.Info("Stash screen delta: " + removed.Count + " removed, " + added.Count + " added (" + response.Renamed.Count + " new ids), " + changedCount + " changed, " + skipped + " not found.");
             response.Ok = true;
         }

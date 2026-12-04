@@ -28,9 +28,25 @@ public static class ProLootBoost
 
     public static double Factor => ProRules.Config.WishlistLootMultiplier;
 
+    /// <summary>The templates that the quests in progress ask for (hand in, find): what is on the wishlist and also needed by a quest gets twice the boost (author 2026-12-03: 10 instead of 5); null outside a generation.</summary>
+    public static HashSet<string>? QuestNeeded;
+
+    public static SPTarkov.Server.Core.Helpers.Quest.QuestHelper? Quests;
+
+    /// <summary>All keys and keycards of the game (the mechanical keys and the keycards, not the quest ones): they are put into every container that can hold a key (KeysInLoot, adapted 2026-12-03).</summary>
+    public static List<MongoId> AllKeys = [];
+
+    public static HashSet<string> KeySet = [];
+
+    public static bool IsKeyTemplate(string tpl) => KeySet.Contains(tpl);
+
     public static bool Wants(string? tpl) => tpl != null && Wishlist != null && Wishlist.Contains(tpl);
 
+    /// <summary>The factor for one item of the wishlist: doubled while a quest in progress needs it.</summary>
+    public static double FactorFor(string? tpl) => QuestNeeded != null && tpl != null && QuestNeeded.Contains(tpl) ? Factor * 2.0 : Factor;
+
     public static int Touched;
+    public static int KeysAdded;
 }
 
 public sealed class LootBoostStartPatch : AbstractPatch
@@ -41,19 +57,28 @@ public sealed class LootBoostStartPatch : AbstractPatch
     [HarmonyPriority(Priority.First)]
     public static void Prefix(MongoId sessionId)
     {
+        ProGameClock.RaidStarted(sessionId.ToString());
         ProLootBoost.Wishlist = null;
+        ProLootBoost.QuestNeeded = null;
         ProLootBoost.Touched = 0;
+        ProLootBoost.KeysAdded = 0;
         try
         {
-            if (ProLootBoost.Factor <= 1.0 || ProLootBoost.Profiles == null)
+            if (ProLootBoost.Profiles == null)
             {
                 return;
             }
 
-            var wish = ProLootBoost.Profiles.GetPmcProfile(sessionId)?.WishList;
-            if (wish != null && wish.Count > 0)
+            // keys are put into the containers whatever the wishlist says, so the generation is looked at in any case
+            var pmc = ProLootBoost.Profiles.GetPmcProfile(sessionId);
+            var wish = pmc?.WishList;
+            if (ProLootBoost.Factor > 1.0 && wish != null && wish.Count > 0)
             {
                 ProLootBoost.Wishlist = new HashSet<string>(wish.Keys.Select(k => k.ToString()));
+                if (pmc != null && ProLootBoost.Quests != null)
+                {
+                    ProLootBoost.QuestNeeded = ProNeeds.QuestItemTemplates(sessionId, pmc, ProLootBoost.Quests);
+                }
             }
         }
         catch (Exception e)
@@ -68,10 +93,16 @@ public sealed class LootBoostStartPatch : AbstractPatch
     {
         if (ProLootBoost.Wishlist != null)
         {
-            ProLog.Info("Loot of " + name + ": the wishlist (" + ProLootBoost.Wishlist.Count + " item(s)) raised the weight of " + ProLootBoost.Touched + " loot entries by " + ProLootBoost.Factor + ".");
+            ProLog.Info("Loot of " + name + ": the wishlist (" + ProLootBoost.Wishlist.Count + " item(s), " + (ProLootBoost.QuestNeeded?.Count ?? 0) + " needed by a quest, twice the boost) raised the weight of " + ProLootBoost.Touched + " loot entries by " + ProLootBoost.Factor + ".");
+        }
+
+        if (ProLootBoost.KeysAdded > 0)
+        {
+            ProLog.Info("Loot of " + name + ": " + ProLootBoost.KeysAdded + " key entries were added to the containers (every key can be found on every map).");
         }
 
         ProLootBoost.Wishlist = null;
+        ProLootBoost.QuestNeeded = null;
     }
 }
 
@@ -100,7 +131,7 @@ public sealed class LootBoostDynamicPatch : AbstractPatch
                 var key = distribution.ComposedKey?.Key;
                 if (key != null && tplByKey.TryGetValue(key, out var tpl) && ProLootBoost.Wants(tpl))
                 {
-                    distribution.RelativeProbability = distribution.RelativeProbability.GetValueOrDefault() * ProLootBoost.Factor;
+                    distribution.RelativeProbability = distribution.RelativeProbability.GetValueOrDefault() * ProLootBoost.FactorFor(tpl);
                     ProLootBoost.Touched++;
                 }
             }
@@ -115,17 +146,35 @@ public sealed class LootBoostContainerPatch : AbstractPatch
     [PatchPostfix]
     public static void Postfix(ProbabilityObjectArray<MongoId, float?> __result)
     {
-        if (ProLootBoost.Wishlist == null)
+        var list = (List<ProbabilityObject<MongoId, float?>>)(object)__result;
+        if (ProLootBoost.Wishlist != null)
         {
-            return;
+            foreach (var entry in list)
+            {
+                if (ProLootBoost.Wants(entry.Key.ToString()))
+                {
+                    entry.RelativeProbability = (float?)(entry.RelativeProbability.GetValueOrDefault() * ProLootBoost.FactorFor(entry.Key.ToString()));
+                    ProLootBoost.Touched++;
+                }
+            }
         }
 
-        foreach (var entry in (List<ProbabilityObject<MongoId, float?>>)(object)__result)
+        // every key can be found on every map (author 2026-12-03, after KeysInLoot): a container that can hold a key at all gets the keys it lacks, each as likely as the rarest key it has
+        if (ProLootBoost.AllKeys.Count > 0)
         {
-            if (ProLootBoost.Wants(entry.Key.ToString()))
+            var present = new HashSet<string>(list.Select(e => e.Key.ToString()));
+            var keyWeights = list.Where(e => ProLootBoost.IsKeyTemplate(e.Key.ToString()) && e.RelativeProbability.GetValueOrDefault() > 0d).Select(e => e.RelativeProbability.GetValueOrDefault()).ToList();
+            if (keyWeights.Count > 0)
             {
-                entry.RelativeProbability = (float?)(entry.RelativeProbability.GetValueOrDefault() * ProLootBoost.Factor);
-                ProLootBoost.Touched++;
+                var weight = Math.Max(1d, keyWeights.Min());
+                foreach (var key in ProLootBoost.AllKeys)
+                {
+                    if (!present.Contains(key.ToString()))
+                    {
+                        list.Add(new ProbabilityObject<MongoId, float?>(key, weight, null));
+                        ProLootBoost.KeysAdded++;
+                    }
+                }
             }
         }
     }
@@ -133,13 +182,18 @@ public sealed class LootBoostContainerPatch : AbstractPatch
 
 /// <summary>Takes the profile helper and turns the loot patches on once the server has started.</summary>
 [Injectable(TypePriority = 100000)]
-public class ProLootBoostStart(ProfileHelper profiles) : IOnLoad
+public class ProLootBoostStart(ProfileHelper profiles, SPTarkov.Server.Core.Helpers.Quest.QuestHelper quests, IServiceProvider services, SPTarkov.Server.Core.Services.Items.ItemFilterService itemFilter) : IOnLoad
 {
     public Task OnLoadAsync(CancellationToken cancellationToken)
     {
         try
         {
             ProLootBoost.Profiles = profiles;
+            ProLootBoost.Quests = quests;
+            // the mechanical keys and the keycards that may lie in loot
+            ProLootBoost.AllKeys = ProKeys.AllKeyTemplates(services).Select(t => new MongoId(t)).Where(id => !itemFilter.IsLootableItemBlacklisted(id)).ToList();
+            ProLootBoost.KeySet = new HashSet<string>(ProLootBoost.AllKeys.Select(k => k.ToString()));
+            ProLog.Info("Loot: " + ProLootBoost.AllKeys.Count + " keys and keycards are put into every container that can hold a key.");
             new LootBoostStartPatch().Enable();
             new LootBoostDynamicPatch().Enable();
             new LootBoostContainerPatch().Enable();

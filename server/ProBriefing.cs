@@ -8,9 +8,15 @@ public sealed class BriefingResponse
 {
     public bool Ok { get; set; }
     public int Day { get; set; }
+
+    /// <summary>The date of the world: "Day 17", from the 31st day "Month 2, Day 1", from the 361st "Year 2, Month 1, Day 1" (months of 30 days, years of 12 months), counted from the world hours saved apart.</summary>
+    public string Date { get; set; } = "";
     public string Season { get; set; } = "";
     public double HoursToNextSeason { get; set; }
     public string NextSeason { get; set; } = "";
+
+    /// <summary>The weather of the next raid in one line (kept for the raid).</summary>
+    public string Weather { get; set; } = "";
 
     /// <summary>The stations that need something now (nothing in the slots, or only the last container left and it is opened: with the percentage), one line each.</summary>
     public List<string> Needs { get; set; } = [];
@@ -42,10 +48,24 @@ public static class ProBriefing
         {
             var hours = ProPersistentLoot.Hours(sessionId.ToString());
             response.Day = (int)(hours / 24) + 1;
+            var dayIndex = response.Day - 1;
+            var year = dayIndex / 360 + 1;
+            var month = dayIndex % 360 / 30 + 1;
+            var dayOfMonth = dayIndex % 30 + 1;
+            response.Date = year > 1 || dayIndex >= 360 ? "Year " + year + ", Month " + month + ", Day " + dayOfMonth : month > 1 ? "Month " + month + ", Day " + dayOfMonth : "Day " + dayOfMonth;
             var (season, next, toNext) = ProSeasons.Describe(hours);
             response.Season = season;
             response.NextSeason = next;
             response.HoursToNextSeason = Math.Round(toNext, 1);
+
+            try
+            {
+                response.Weather = ProWeather.Describe(sessionId, services);
+            }
+            catch (Exception e)
+            {
+                ProLog.Error("briefing weather", e);
+            }
 
             var pmc = profiles.GetPmcProfile(sessionId);
             var itemHelperType = typeof(ProfileHelper).Assembly.GetTypes().FirstOrDefault(t => t.Name == "ItemHelper" && t.IsClass);
@@ -58,7 +78,7 @@ public static class ProBriefing
                     continue;
                 }
 
-                var slots = (ProHideout.Prop(area, "Slots") as IEnumerable)?.Cast<object>().ToList() ?? [];
+                var slots = (ProHideout.Prop(ProStations.Area(pmc!, (int)area.Type) ?? area, "Slots") as IEnumerable)?.Cast<object>().ToList() ?? [];
                 double have = 0, max = 0;
                 var count = 0;
                 foreach (var slot in slots)

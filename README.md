@@ -6,6 +6,18 @@ The core (exfils, transits, the state of the map) is based on code under the MIT
 
 **Requirements:** SPT 4.1.6 and **DynamicMaps** (world map, transit editor, persistence per map and the markers on the raid map need it).
 
+## The PRO window (2.0)
+
+Since 2.0.0 the mod has its own window and does not use the inventory, stash, loot, trader and hideout screens of the game any more. It opens with the inventory key (Tab) and, outside a raid, with Ctrl+F9. The tabs:
+
+* `INVENTORY`: your gear on the left, the stash or the loot of a body or container on the right.
+* `BUILDER`: the weapon builder (plans, parts, quest plans, 3D view).
+* `MAP`: the world map and the fast travel.
+* `HIDEOUT` (`TRADER` at a trader): the stations, crafts, scav case, circle of cultists, gym, rest; at a trader buying, selling, barter, rented stash and quests.
+* `QUESTS`, `TOOLS`, `MESSAGES`, `SEARCH`, `LOOK`, `SETTINGS`.
+
+Every window has a `?` with a short explanation, `Mod handbook` lists all of them. Some sections below were written for the screens of the game and the old pocket menu: what they describe is a tab of the PRO window now.
+
 ## What it does
 
 **In a trader's zone** (a door that is bound to a trader):
@@ -21,8 +33,7 @@ The core (exfils, transits, the state of the map) is based on code under the MIT
 * Trading gives no Looting XP and no Searching XP. The pop-ups in the bottom right are suppressed only while
   you are at the trader; quest notices stay visible.
 * The trader screen is drawn above the HUD (HudBreakout is hidden while it is open).
-* With [OpenBarters](https://github.com/egbog/OpenBarters), substitute barters also work and are paid from
-  the character inventory.
+* Substitute barters (paying a barter with other items) are part of the trader tab of the PRO window, no extra mod needed.
 * Quest hand-ins work in the raid (see [Quests](#quests)).
 * `Fast travel` and `Delivery service` (see [Fast travel](#fast-travel) and [Delivery service](#delivery-service)).
 * **Doors:** a trader or the hideout is bound to a door of the map that does not open (debug menu F2); looking at the door from close by offers `Visit` (the trader's screen) and `inventory and stash` (the rented stash), at the hideout door the hideout menu.
@@ -210,7 +221,7 @@ Incompatible mods (SimpleCrosshair, RaidSettingsSkipper, KeepLockedCases, Unlock
   updated by changes that go through the server (mail, stash window, stations, crafts, delivery). After such a change this
   add-on tells it to re-read the stash. Nothing is referenced at build time, without the mod nothing happens.
 * **Plant Time Modifier**: see above.
-* **OpenBarters**, **HudBreakout**: see above. HudBreakout is switched off in our full-screen menus (trader screen, weapon builds, hideout menu).
+* **HudBreakout**: see above. HudBreakout is switched off in our full-screen menus (trader tab, weapon builds, hideout menu).
 * **DynamicMaps**: markers for trader zones and transits only appear once you have met the trader or used the way (settings `Only Met Traders On Map`, `Only Used Transits On Map`). Locked doors show only after you looked at that door (setting `Hide Unknown Doors On Map`, default on).
 * **Crosshair**: the add-on draws its own crosshair (four short bars, replaces the SimpleCrosshair mod). It is hidden in menus and the inventory, while healing, reloading, aiming, sprinting, crawling, at doors and anything you can use, in free look and without a weapon, knife or grenade in the hands (setting `Show Crosshair`, Immersion Settings, default on).
 
@@ -254,7 +265,7 @@ Output: `server/bin/Release/`, `client/bin/Release/`. When routes change, rebuil
 
 **Hideout**
 
-* `Pure Water Seconds`, `Bitcoin Seconds`: see the end of this file.
+* `Pure Water Hours`, `Bitcoin Hours`: see the end of this file.
 
 **Fast Travel**
 
@@ -290,7 +301,7 @@ Output: `server/bin/Release/`, `client/bin/Release/`. When routes change, rebuil
 
 Parts of the trading, mail and window style are adapted from
 [ZeroMenuTime](https://github.com/r2rka1/ZeroMenuTime) (MIT, Copyright (c) 2026 r2rka1). The attribution is
-in the affected files. OpenBarters and HudBreakout are only addressed at runtime and are not bundled.
+in the affected files. HudBreakout is only addressed at runtime and is not bundled.
 The full list of outside sources: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 ## Hideout rules (server config)
@@ -318,9 +329,9 @@ Remove other mods that change construction or craft times, they would fight over
 
 ## Production times of the endless stations
 
-In the BepInEx menu (section `Hideout`) `Pure Water Seconds` and `Bitcoin Seconds` set how long the water collector needs for one
-pure water and the bitcoin farm for one bitcoin with one graphics card. `0` (the default) keeps the server's own value.
-The client sends the values to the server at the start of a raid and whenever the stations window opens.
+In the BepInEx menu (section `Hideout`) `Pure Water Hours` (default 8) and `Bitcoin Hours` (default 40) set how long the water collector needs for one
+pure water and the bitcoin farm for one bitcoin with one graphics card, as sliders from 1 to 336 hours (14 days). The hours are **raid time**: the hours of the raids and of sleeping, the hideout does not run
+while the game is off. The client sends the values to the server at the start of a raid and whenever the stations window opens.
 
 
 ## Plan

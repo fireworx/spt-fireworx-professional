@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using System.Reflection;
 using SPTarkov.Server.Core.Controllers;
 using SPTarkov.Server.Core.Helpers.Profile;
@@ -415,6 +415,7 @@ public static class ProCraft
     {
         try
         {
+            ProGameClock.LiveCredit(sessionId.ToString()); // the raid time that passed in the running raid counts now
             var type = typeof(ProfileHelper).Assembly.GetTypes().FirstOrDefault(t => t.Name == "HideoutHelper" && t.IsClass);
             var helper = type == null ? null : services.GetService(type);
             var method = type?.GetMethods().FirstOrDefault(m => m.Name == "UpdatePlayerHideout" && m.GetParameters().Length == 1);
@@ -542,7 +543,9 @@ public static class ProCraft
         return made;
     }
 
-    public static CraftReadyResponse Ready(MongoId sessionId, ProfileHelper profiles, HideoutTable table)
+    private static DateTime _readyLogged = DateTime.MinValue;
+
+    public static CraftReadyResponse Ready(MongoId sessionId, ProfileHelper profiles, HideoutTable table, IServiceProvider? services = null)
     {
         var response = new CraftReadyResponse();
         try
@@ -554,6 +557,10 @@ public static class ProCraft
                 return response;
             }
 
+            if (services != null)
+            {
+                RefreshHideout(sessionId, pmc, services); // the raid time that passed counts before the times left are read
+            }
             var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             foreach (var (id, entry, recipe) in Productions(pmc, table))
             {
@@ -562,13 +569,26 @@ public static class ProCraft
                     continue;
                 }
 
-                var seconds = ProHideout.AsInt(ProHideout.Prop(recipe, "ProductionTime"));
+                // the time of the craft is the one the production itself carries (the game shortens it by the crafting skill at the start: 116.4 s instead of 120 s of the recipe); the time of the recipe only when it has none
+                var seconds = Convert.ToDouble(ProHideout.Prop(entry, "ProductionTime") ?? 0.0);
+                if (seconds <= 0)
+                {
+                    seconds = ProHideout.AsInt(ProHideout.Prop(recipe, "ProductionTime"));
+                }
+
                 var start = Convert.ToInt64(ProHideout.Prop(entry, "StartTimestamp") ?? 0L);
                 var progress = Convert.ToDouble(ProHideout.Prop(entry, "Progress") ?? 0.0);
-                var left = start > 0 ? (int)Math.Max(0, start + seconds - now) : (int)Math.Max(0, seconds - progress);
-                if (progress >= seconds)
+                var left = (int)Math.Ceiling(Math.Max(0, seconds - progress)); // the hideout runs on raid time: the progress says it, not the clock of the machine
+                if (progress >= seconds - 0.001)
                 {
                     left = 0;
+                }
+
+                if (DateTime.UtcNow - _readyLogged > TimeSpan.FromSeconds(10))
+                {
+                    _readyLogged = DateTime.UtcNow;
+                    ProLog.Info("TEST craft state: " + id.ToString()[..Math.Min(6, id.ToString().Length)] + " progress " + Math.Round(progress, 1) + " of " + seconds + " s (recipe), entry: in progress " + ProHideout.Prop(entry, "InProgress")
+                        + ", own time " + ProHideout.Prop(entry, "ProductionTime") + ", complete " + ProHideout.Prop(entry, "SptIsComplete") + ", left " + left + " - state.");
                 }
 
                 response.Crafts.Add(new CraftReady
@@ -615,6 +635,7 @@ public static class ProCraft
             var ready = Ready(sessionId, profiles, table).Crafts.FirstOrDefault(c => c.Recipe == request.Recipe);
             if (!continuous && (ready == null || ready.Left > 0))
             {
+                ProLog.Info("Collect refused: recipe " + request.Recipe + ", " + (ready == null ? "not among the productions" : "left " + ready.Left + " s") + ".");
                 response.Error = "This craft is not finished";
                 return response;
             }
@@ -708,6 +729,67 @@ public static class ProCraft
         catch (Exception e)
         {
             ProLog.Error("craft", e);
+            response.Error = (e.InnerException ?? e).GetType().Name + ": " + (e.InnerException ?? e).Message;
+        }
+
+        return response;
+    }
+
+    /// <summary>
+    /// Cancels a craft that is still running (author 2026-12-02): the production is removed and the material the craft used comes back into the stash (by mail where it does not fit). Tools were never used up.
+    /// A finished craft is collected instead; the endless ones (water, bitcoin) cannot be cancelled.
+    /// </summary>
+    public static CraftListResponse Cancel(MongoId sessionId, CraftRequest request, ProfileHelper profiles, HideoutTable table, EventOutputHolder outputs,
+        SPTarkov.Server.Core.Services.Commerce.MailSendService mail, IServiceProvider services)
+    {
+        var response = new CraftListResponse();
+        try
+        {
+            var pmc = profiles.GetPmcProfile(sessionId);
+            if (pmc?.Inventory?.Items == null)
+            {
+                response.Error = "No profile";
+                return response;
+            }
+
+            var recipe = Recipes(table).FirstOrDefault(r => ProHideout.Prop(r, "Id")?.ToString() == request.Recipe);
+            if (recipe == null || (bool)(ProHideout.Prop(recipe, "Continuous") ?? false))
+            {
+                response.Error = "This production cannot be cancelled";
+                return response;
+            }
+
+            if (!Running(pmc, request.Recipe))
+            {
+                response.Error = "This craft is not running";
+                return response;
+            }
+
+            var ready = Ready(sessionId, profiles, table).Crafts.FirstOrDefault(c => c.Recipe == request.Recipe);
+            if (ready != null && ready.Left <= 0)
+            {
+                response.Error = "This craft is finished: collect it";
+                return response;
+            }
+
+            var described = Describe(pmc, recipe, ProHideout.StashItems(pmc));
+            if (described == null)
+            {
+                response.Error = "Unknown recipe";
+                return response;
+            }
+
+            ((IDictionary)ProHideout.Prop(pmc.Hideout, "Production")!).Remove(new MongoId(request.Recipe));
+            var parcel = described.Items.Where(i => i.Count > 0)
+                .Select(i => new Item { Id = new MongoId(), Template = new MongoId(i.Tpl), Upd = new Upd { StackObjectsCount = i.Count, SpawnedInSession = true } })
+                .ToList();
+            response.Where = parcel.Count == 0 ? "stash" : ProStash.Put(sessionId, pmc, parcel, services, mail, outputs.GetOutput(sessionId));
+            ProLog.Info("Cancelled the craft " + described.Product + " (" + request.Recipe + "): " + parcel.Count + " kind(s) of material back into the " + response.Where + ".");
+            response.Ok = true;
+        }
+        catch (Exception e)
+        {
+            ProLog.Error("craft cancel", e);
             response.Error = (e.InnerException ?? e).GetType().Name + ": " + (e.InnerException ?? e).Message;
         }
 

@@ -31,7 +31,7 @@ public sealed class BackupResponse
 public static class ProBackup
 {
     private const int Keep = 10;
-    private static readonly string[] Sources = ["stash", "rentstash", "keyring", "mapcase"];
+    private static readonly string[] Sources = ["stash", "rentstash", "keyring", "mapcase", "mail", "stations", "production"];
 
     private static string Root => System.IO.Path.Combine(ProLog.Folder, "backups");
     private static string OrderFile(string profile) => System.IO.Path.Combine(Root, "restore-" + profile + ".txt");

@@ -1,4 +1,4 @@
-﻿// Adapted from ZeroMenuTime (https://github.com/r2rka1/ZeroMenuTime), MIT License, Copyright (c) 2026 r2rka1.
+// Adapted from ZeroMenuTime (https://github.com/r2rka1/ZeroMenuTime), MIT License, Copyright (c) 2026 r2rka1.
 // Local trading on carried items; table/mail/room parts removed, loyalty report to a server mod not included.
 using System;
 using System.Collections.Generic;
@@ -422,14 +422,10 @@ namespace Professional
             // A brand-new item has no "transaction" form in the game (it only knows moves, splits and
             // removals), so apply the add directly and raise the inventory events ourselves, the same
             // way the game's own trading code does for the selling table.
-            var add = ItemManipulator.Add(item, address, controller, false);
-            if (add.Failed)
+            if (!await ItemMove.Apply(ItemManipulator.Add(item, address, controller, false), controller, "Add"))
             {
-                Plugin.LogError("Add failed: " + add.Error);
                 return false;
             }
-            add.Value.RaiseEvents(controller, CommandStatus.Begin);
-            add.Value.RaiseEvents(controller, CommandStatus.Succeed);
             Plugin.Trace("Give " + item.ShortName.Localized() + " -> " + (address.Container?.GetType().Name ?? "?") + " " + (address.Container?.ID ?? "?") + " of " + (address.Container?.ParentItem?.ShortName.Localized() ?? "?"));
 
             // New containers count as "not searched yet", which blocks putting anything in them.
@@ -496,27 +492,9 @@ namespace Professional
             {
                 // Taking part of a stack: apply it directly (the game has no transaction form for this
                 // in a raid) and tell the inventory views the stack changed.
-                var split = ItemManipulator.SplitToNowhere(item, count, controller, controller, false);
-                if (split.Failed)
-                {
-                    Plugin.LogError("Split failed: " + split.Error);
-                    return false;
-                }
-                split.Value.RaiseEvents(controller, CommandStatus.Begin);
-                split.Value.RaiseEvents(controller, CommandStatus.Succeed);
-                await Task.Yield();
-                return true;
+                return await ItemMove.Apply(ItemManipulator.SplitToNowhere(item, count, controller, controller, false), controller, "Split");
             }
-            var discard = ItemManipulator.Discard(item, controller, false);
-            if (discard.Failed)
-            {
-                Plugin.LogError("Discard failed: " + discard.Error);
-                return false;
-            }
-            discard.Value.RaiseEvents(controller, CommandStatus.Begin);
-            discard.Value.RaiseEvents(controller, CommandStatus.Succeed);
-            await Task.Yield();
-            return true;
+            return await ItemMove.Apply(ItemManipulator.Discard(item, controller, false), controller, "Discard");
         }
 
         private static readonly HashSet<string> CurrencyTpls = new HashSet<string>
@@ -576,7 +554,6 @@ namespace Professional
             }
         }
 
-        /// <param name="extraPayment">Further items to pay with (OpenBarters' substitute items).</param>
         public static async Task<IResult> Purchase(Assortment assortment, TradingItemReference[] extraPayment = null)
         {
             var player = GamePlayerOwner.MyPlayer;

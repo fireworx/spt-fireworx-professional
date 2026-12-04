@@ -74,17 +74,7 @@ public static class StashScreen
             return false;
         }
 
-        var discard = ItemManipulator.Discard(item, controller, false);
-        if (discard.Failed)
-        {
-            Plugin.LogError("Stash screen: taking " + item.TemplateId + " out failed: " + discard.Error);
-            return false;
-        }
-
-        discard.Value.RaiseEvents(controller, CommandStatus.Begin);
-        discard.Value.RaiseEvents(controller, CommandStatus.Succeed);
-        await System.Threading.Tasks.Task.Yield();
-        return true;
+        return await ItemMove.Discard(item, controller, "Stash screen");
     }
 
     internal static void Release()
@@ -103,6 +93,9 @@ public static class StashScreen
 
     /// <summary>The controller of the stash that was loaded last (the message window shows its grid with it).</summary>
     internal static ItemController Controller;
+
+    /// <summary>The profile of the character: the one in the raid or hideout, in the main menu the one of the session.</summary>
+    internal static Profile CurrentProfile => GamePlayerOwner.MyPlayer?.Profile ?? SPT.Reflection.Utils.ClientAppUtils.GetClientApp()?.Session?.Profile;
 
     private static bool _outgrown;
 
@@ -163,7 +156,7 @@ public static class StashScreen
                 return false;
             }
 
-            var stash = await Load(player);
+            var stash = await Load(player.Profile);
             if (stash == null)
             {
                 return false;
@@ -216,8 +209,38 @@ public static class StashScreen
     }
 
     /// <summary>Loads the stash from the server and builds it like the game builds the profile's own (the part of Show that is shared with the parts source for Modify).</summary>
-    private static async Task<Stash> Load(Player player)
+    private static Stash _held;
+    private static string _heldRev, _heldProfile;
+
+    private static async Task<Stash> Load(Profile profile)
     {
+            // the stash that was loaded before is kept (author 2026-12-03): while the server's mark of the stash is the one the client knows, the held stash is taken again, without loading and building it
+            if (_held != null && _heldProfile == profile.Id && !string.IsNullOrEmpty(_heldRev))
+            {
+                try
+                {
+                    var mark = await Post("rev", null);
+                    if ((string)mark["Rev"] == _heldRev)
+                    {
+                        Controller = new ItemController(_held, profile.Id, profile.Nickname);
+                        _stash = _held; // the aliases (new ids the server gave) stay: the held items still have their old ids
+                        _snapshot = Current(_held);
+                        _carried = Carried();
+                        _signature = Signature(_held);
+                        Plugin.Log("TEST stash held: the stash was kept from the last time (" + _held.Grid.Items.Count() + " top items), nothing loaded - ok.");
+                        return _held;
+                    }
+
+                    Plugin.Log("Stash screen: the stash changed on the server since the last time, it is loaded again.");
+                }
+                catch (Exception e)
+                {
+                    Plugin.LogError("Stash screen: asking for the mark of the stash failed: " + e.Message);
+                }
+
+                _held = null;
+            }
+
             var reply = await Post("info", null);
             // FALLBACK hook (notes/fallback/README.md): the server's lost-items check (items without a parent) reports what it moved; it is switched off, Cleaned stays empty
             var cleaned = (string)reply["Cleaned"];
@@ -262,7 +285,7 @@ public static class StashScreen
                 pair.Value.PinLockState = fixedStates.TryGetValue(pair.Key, out var fixedState) ? (EItemPinLockState)fixedState : EItemPinLockState.Free;
             }
 
-            Controller = new ItemController(stash, player.ProfileId, player.Profile.Nickname);
+            Controller = new ItemController(stash, profile.Id, profile.Nickname);
             var topIds = flatToken.Where(t => (string)t["parentId"] == stashId).Select(t => (string)t["_id"]).ToList();
             // a top item that has no valid place (saved without one, or overlapping) is laid down where there is room; the next sync sends its place
             var inGrid = new HashSet<string>(stash.Grid.Items.Select(i => i.Id));
@@ -340,6 +363,9 @@ public static class StashScreen
 
         Alias.Clear();
         _stash = stash;
+        _held = stash;
+        _heldProfile = profile.Id;
+        _heldRev = (string)reply["Rev"];
         return stash;
     }
 
@@ -374,8 +400,8 @@ public static class StashScreen
         Active = true;
         try
         {
-            var player = GamePlayerOwner.MyPlayer;
-            var stash = player == null ? null : await Load(player);
+            var profile = CurrentProfile;
+            var stash = profile == null ? null : await Load(profile);
             if (stash == null)
             {
                 _stash = null;
@@ -383,7 +409,7 @@ public static class StashScreen
                 return null;
             }
 
-            StatsGuard.Begin(player.Profile);
+            StatsGuard.Begin(profile);
             Plugin.Log("Stash as parts source: the stash is loaded for Modify.");
             return stash;
         }
@@ -517,7 +543,7 @@ public static class StashScreen
             var added = 0;
             // an item the screen knows and that is not in its grid any more was moved out (into the backpack) and is not saved yet: it is not new, else it lay there twice (author 2026-11-30)
             var known = new HashSet<string>(_snapshot.Keys.Concat(_snapshot.Keys.Select(Resolve)));
-            var carried = GamePlayerOwner.MyPlayer?.Profile?.Inventory?.Equipment?.GetAllItems().Select(i => (string)i.Id);
+            var carried = CurrentProfile?.Inventory?.Equipment?.GetAllItems().Select(i => (string)i.Id);
             if (carried != null)
             {
                 known.UnionWith(carried);
@@ -780,6 +806,15 @@ public static class StashScreen
             }
 
             var reply = await Post("delta", body);
+            if (ReferenceEquals(stash, _held) && !string.IsNullOrEmpty((string)reply["Rev"]))
+            {
+                _heldRev = (string)reply["Rev"]; // the held stash is in step with the server
+            }
+            else if (ReferenceEquals(stash, _held))
+            {
+                _held = null;
+            }
+
             if (reply["Renamed"] is JObject renamed)
             {
                 foreach (var pair in renamed)
@@ -809,6 +844,19 @@ public static class StashScreen
         }
     }
 
+    /// <summary>The state of the open stash is the reference again (a change that was made on the server by another route is not sent a second time).</summary>
+    internal static void Rebase()
+    {
+        if (_stash == null)
+        {
+            return;
+        }
+
+        _snapshot = Current(_stash);
+        _carried = Carried();
+        _signature = Signature(_stash);
+    }
+
     /// <summary>Sends what changed in the stash now (the message window does it before it tells the server that an item left a message); false when the server did not take it.</summary>
     internal static async Task<bool> SyncNow(Stash stash)
     {
@@ -826,7 +874,7 @@ public static class StashScreen
     private static Dictionary<string, (string Tpl, int Count)> Carried()
     {
         var result = new Dictionary<string, (string Tpl, int Count)>();
-        var equipment = GamePlayerOwner.MyPlayer?.Profile?.Inventory?.Equipment;
+        var equipment = CurrentProfile?.Inventory?.Equipment;
         if (equipment != null)
         {
             foreach (var item in equipment.GetAllItems())
@@ -886,6 +934,7 @@ public static class StashScreen
                 one = unchecked(one * 31 + (address?.Container?.ID?.GetHashCode() ?? 0));
                 one = unchecked(one * 31 + (address?.Container?.ParentItem is { } parent ? ((string)parent.Id).GetHashCode() : 0));
                 one = unchecked(one * 31 + item.StackObjectsCount);
+                one = unchecked(one * 31 + (int)item.PinLockState);
                 one = unchecked(one * 31 + (item.GetItemComponent<FoldableComponent>()?.Folded == true ? 1 : 0));
                 if (address is GridItemAddress grid)
                 {
@@ -900,12 +949,21 @@ public static class StashScreen
         return sum;
     }
 
+    /// <summary>An item operation of ours (ItemMove) changed something: the stash is saved a moment later, not only after a mouse drop.</summary>
+    internal static void Touch()
+    {
+        if (Active && _stash != null)
+        {
+            _dropSaveAt = Time.unscaledTime + 0.3f;
+        }
+    }
+
     /// <summary>After every drop (the mouse button let go) what changed in the stash is saved at once, like the messages do (author 2026-11-30); the save every 20 s stays.</summary>
     internal static async void DropTick()
     {
-        if (!Active || _stash == null)
+        if (!Active || _stash == null || VStash.IsOpen)
         {
-            _dropSaveAt = 0f;
+            _dropSaveAt = 0f; // the window of ours sends every step itself (and the server confirms it): no second look at the whole stash after a mouse click
             return;
         }
 
@@ -1164,7 +1222,7 @@ public static class SearchGuard
         }
     }
 
-    private static bool Guarding => StashScreen.Active || LocalTrade.Active;
+    private static bool Guarding => StashScreen.Active || LocalTrade.Active || VStash.IsOpen;
 
     private static bool KnownPre(ref bool __result, object[] __args)
     {

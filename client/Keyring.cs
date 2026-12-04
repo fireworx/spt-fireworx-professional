@@ -24,6 +24,69 @@ namespace Professional;
 public static class Keyring
 {
     /// <summary>The key part of an item: a key has it, a keycard (Labs and others) keeps it inside its card part (author 2026-11-28: the Labs cards were forgotten).</summary>
+    private static readonly Dictionary<string, string> KeyMapCodes = new Dictionary<string, string>();
+    private static bool _mapCodesAsked;
+
+    private static string CodeOfMap(string id, string name)
+    {
+        switch (id)
+        {
+            case "customs": return "CUS";
+            case "factory": return "FAC";
+            case "groundzero": return "GZ";
+            case "interchange": return "INT";
+            case "lab": return "LAB";
+            case "labyrinth": return "LBY";
+            case "lighthouse": return "LH";
+            case "reserve": return "RES";
+            case "shoreline": return "SHO";
+            case "streets": return "STR";
+            case "woods": return "WDS";
+            default: return string.IsNullOrEmpty(name) ? "?" : name.Substring(0, Math.Min(3, name.Length)).ToUpperInvariant();
+        }
+    }
+
+    /// <summary>The short form of the map(s) a key belongs to (CUS, SHO ...), for the label on the key; null while the list is not read yet or when the key is on no map (author 2026-12-03).</summary>
+    internal static string MapCodeOf(string tpl)
+    {
+        if (!_mapCodesAsked)
+        {
+            _mapCodesAsked = true;
+            _ = LoadMapCodes();
+        }
+
+        return KeyMapCodes.TryGetValue(tpl, out var code) ? code : null;
+    }
+
+    private static async Task LoadMapCodes()
+    {
+        try
+        {
+            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/keys", OwnedBody()));
+            foreach (var map in reply["Maps"] as JArray ?? new JArray())
+            {
+                var code = CodeOfMap((string)map["Id"], (string)map["Name"]);
+                foreach (var key in map["Keys"] as JArray ?? new JArray())
+                {
+                    var tpl = (string)key["Tpl"];
+                    if (string.IsNullOrEmpty(tpl))
+                    {
+                        continue;
+                    }
+
+                    KeyMapCodes[tpl] = KeyMapCodes.TryGetValue(tpl, out var have) && !have.Split('/').Contains(code) ? (have.Split('/').Length < 2 ? have + "/" + code : have) : code;
+                }
+            }
+
+            VStash.Redraw();
+        }
+        catch (Exception e)
+        {
+            _mapCodesAsked = false;
+            Plugin.Trace("Key map codes: " + e.Message);
+        }
+    }
+
     internal static KeyComponent KeyOf(EFT.InventoryLogic.Item item) => item == null ? null : item.GetItemComponent<KeyComponent>() ?? item.GetItemComponent<KeycardComponent>()?.Key;
 
     private sealed class Slot
@@ -170,6 +233,9 @@ public static class Keyring
         }
     }
 
+    /// <summary>The ring was read from the server at least once (the window then does not ask at every opening: moves, the start of a raid and the case window refresh it).</summary>
+    internal static bool Loaded;
+
     public static async Task<JObject> Refresh()
     {
         try
@@ -179,6 +245,7 @@ public static class Keyring
             {
                 _places = (int?)reply["Places"] ?? 3;
                 Apply(reply["Ring"] as JArray);
+                Loaded = true;
                 Plugin.Log("Key ring: " + Ring.Count + " key(s).");
                 DynamicMapsCompat.RingChanged();
                 return reply;
@@ -516,7 +583,7 @@ public static class Keyring
         }
     }
 
-    private static async Task<bool> PutIn(Player player, Item carried, string stashId, string tpl, int used)
+    internal static async Task<bool> PutIn(Player player, Item carried, string stashId, string tpl, int used)
     {
         var guarded = false;
         try

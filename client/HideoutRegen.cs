@@ -20,6 +20,15 @@ internal static class HideoutRegen
     private static readonly EBodyPart[] HealOrder = { EBodyPart.Head, EBodyPart.Chest, EBodyPart.Stomach, EBodyPart.LeftLeg, EBodyPart.RightLeg, EBodyPart.LeftArm, EBodyPart.RightArm };
     private static readonly EBodyPart[] BlackOrder = { EBodyPart.Stomach, EBodyPart.LeftLeg, EBodyPart.RightLeg, EBodyPart.LeftArm, EBodyPart.RightArm };
 
+    /// <summary>The regeneration of the zone as the window shows it (rates per hour, the wait for a blacked-out part); false outside a hideout zone or before the rates are known.</summary>
+    internal static bool Shows => _wasIn && _known && Plugin.RegenOn;
+    internal static double HealthPerHour => _health * Plugin.RegenFactor / 100.0;
+    internal static double EnergyPerHour => _energy * Plugin.RegenFactor / 100.0;
+    internal static double HydrationPerHour => _hydration * Plugin.RegenFactor / 100.0;
+    internal static double BlackWaitLeft => Math.Max(0d, Plugin.RegenBlackHours - _black);
+    internal static EBodyPart[] HealOrderOf => HealOrder;
+    internal static EBodyPart[] BlackOrderOf => BlackOrder;
+
     private static double _health, _energy, _hydration;
     private static bool _known, _loading, _wasIn;
     private static int _version = -1;

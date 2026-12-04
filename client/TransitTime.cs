@@ -145,7 +145,7 @@ internal static class TransitTime
             _parameters = _parameters ?? typeof(EFT.Interactive.TransitPoint).GetField("parameters", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
             var seconds = Mathf.RoundToInt(Plugin.TransitTimeSeconds);
             var changed = 0;
-            foreach (var point in UnityEngine.Object.FindObjectsOfType<EFT.Interactive.TransitPoint>())
+            foreach (var point in SceneCache.Transits())
             {
                 var parameters = _parameters?.GetValue(point);
                 if (parameters == null)

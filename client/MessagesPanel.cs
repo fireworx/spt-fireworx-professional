@@ -58,6 +58,9 @@ public static class MessagesPanel
         public bool Map;
         public Func<Sprite> Portrait;
         public bool Blank;
+        /// <summary>A line that can be opened (READ / CLOSE): the builder draws its content under the line; DetailKey tells which line is open (it survives a reload of the list).</summary>
+        public Action<RectTransform> Detail;
+        public string DetailKey;
         public EFT.InventoryLogic.Item[] Quad;
         /// <summary>Quad only: a thin frame (green / red) around each of the four pictures; null entries have none.</summary>
         public Color?[] QuadFrames;
@@ -234,6 +237,7 @@ public static class MessagesPanel
         string headerLabel2 = null, Func<System.Threading.Tasks.Task<bool>> headerAction2 = null,
         string headerLabel3 = null, Func<System.Threading.Tasks.Task<bool>> headerAction3 = null)
     {
+        _openDetail = null;
         _headerLabel3 = headerLabel3;
         _headerAction3 = headerAction3;
         _tiles = tiles;
@@ -700,6 +704,8 @@ public static class MessagesPanel
     }
 
     /// <summary>Fills the two lists. Typing in the filter only refills them, so the text box keeps its focus.</summary>
+    private static string _openDetail;
+
     private static void Fill()
     {
         if (_groups == null || _leftList == null)
@@ -790,6 +796,16 @@ public static class MessagesPanel
                 var rowText = Text(line, r.Label, 20f, r.Good ? Ink : new Color32(229, 115, 115, 255), false);
                 LiveText.On(rowText, r.Live, r.LiveLeft, r.LiveLeft == null ? (Action)null : RefreshNow);
                 Flexible(rowText.gameObject, 1f, 0f);
+                var detailOpen = r.Detail != null && r.DetailKey != null && _openDetail == r.DetailKey;
+                if (r.Detail != null)
+                {
+                    Button(line, detailOpen ? "CLOSE" : "READ", () =>
+                    {
+                        _openDetail = detailOpen ? null : r.DetailKey;
+                        Fill();
+                    }, true, 110f, detailOpen);
+                }
+
                 if (r.Buttons != null)
                 {
                     foreach (var (verb, act) in r.Buttons)
@@ -806,6 +822,11 @@ public static class MessagesPanel
                 if (r.Act != null && r.Buttons == null)
                 {
                     Button(line, string.IsNullOrEmpty(r.Verb) ? _verb : r.Verb, () => Do(g, r), !_busy, r.Act2 != null ? 150f : 130f, false);
+                }
+
+                if (detailOpen)
+                {
+                    r.Detail(_content);
                 }
             }
 

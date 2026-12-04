@@ -73,7 +73,7 @@ public static class ProCultist
         var start = Convert.ToInt64(ProHideout.Prop(entry, "StartTimestamp") ?? 0L);
         if (start > 0)
         {
-            left = Math.Min(left, total - (DateTimeOffset.UtcNow.ToUnixTimeSeconds() - start));
+            // (the clock of the machine does not count: the hideout runs on raid time)
         }
 
         if ((bool)(ProHideout.Prop(entry, "SptIsComplete") ?? false))

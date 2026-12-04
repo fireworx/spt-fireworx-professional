@@ -42,6 +42,9 @@ public static class SaveWatch
         Ask();
     }
 
+    /// <summary>An exit from a hideout or trader zone: only "Inventory saved" is shown, not the message of SPT's profile save as well.</summary>
+    internal static bool QuietAfterZoneExit;
+
     private static async void Ask()
     {
         _asking = true;
@@ -54,7 +57,15 @@ public static class SaveWatch
                 if (_last > 0 && time != _last && Time.unscaledTime < _armedUntil)
                 {
                     _armedUntil = 0f;
-                    NotificationGate.Message("Profile saved by SPT, all went OK");
+                    if (QuietAfterZoneExit)
+                    {
+                        QuietAfterZoneExit = false; // after an exit from a zone the message "Inventory saved" is enough (author 2026-12-03)
+                    }
+                    else
+                    {
+                        NotificationGate.Message("Profile saved by SPT, all went OK");
+                    }
+
                     Plugin.Log("Save watch: SPT saved the profile after the raid.");
                 }
 

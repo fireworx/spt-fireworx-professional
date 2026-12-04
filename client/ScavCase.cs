@@ -93,7 +93,7 @@ public static class ScavCase
                 var row = new MessagesPanel.Row
                 {
                     Item = Make("5b7c710788a4506dec015957"),
-                    Label = "Scav case" + (left > 0 ? "   " + Time(left) + " left" : "   ready"),
+                    Label = "Scav case" + (left > 0 ? "   " + RealTime.Countdown(left) : "   ready"),
                     Good = left == 0,
                     Verb = "COLLECT",
                     NoBulk = true
@@ -101,6 +101,14 @@ public static class ScavCase
                 if (left == 0)
                 {
                     row.Act = () => Collect(recipeId);
+                }
+                else
+                {
+                    // the countdown runs down live, in real play time (by the factor in a raid, like the crafts)
+                    var scavSince = UnityEngine.Time.realtimeSinceStartup;
+                    var scavLeft = left;
+                    row.LiveLeft = () => RealTime.LeftNow(scavLeft, scavSince);
+                    row.Live = () => RealTime.LeftNow(scavLeft, scavSince) > 0 ? "Scav case   " + RealTime.Countdown(RealTime.LeftNow(scavLeft, scavSince)) : "Scav case   ready";
                 }
 
                 group.Rows.Add(row);
@@ -134,7 +142,7 @@ public static class ScavCase
                 }
 
                 var rewards = (string)recipe["Rewards"];
-                var label = string.Join(", ", needs) + "   " + Time((int)recipe["Seconds"]) + (string.IsNullOrEmpty(rewards) ? "" : "\n" + rewards);
+                var label = string.Join(", ", needs) + "   " + Time((int)recipe["Seconds"]) + RealTime.Note((int)recipe["Seconds"]) + (string.IsNullOrEmpty(rewards) ? "" : "\n" + rewards);
                 var row = new MessagesPanel.Row { Item = picture, Label = label, Good = can };
                 if (can)
                 {

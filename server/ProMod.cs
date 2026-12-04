@@ -19,7 +19,7 @@ public class ModMetadata : IModMetadata
     public string ModGuid { get; init; } = "com.fireworx.professional";
     public string Name { get; init; } = "PROFESSIONAL";
     public string Author { get; init; } = "FireWorx";
-    public SemanticVersioning.Version Version { get; init; } = new("1.4.0");
+    public SemanticVersioning.Version Version { get; init; } = new("2.0.0");
     public SemanticVersioning.Range SptVersion { get; init; } = new("~4.1.6");
     public bool HasPrepatcher { get; init; }
     public string? Url { get; init; }
@@ -58,7 +58,7 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
     SPTarkov.Server.Core.Models.Spt.Tables.TradersTable tradersTable,
     IServiceProvider services,
     SPTarkov.Server.Core.Controllers.InventoryController inventoryController,
-    SPTarkov.Server.Core.Routers.EventOutputHolder outputHolder) : StaticRouter(jsonUtil, ProStashStore.Wrap(profileHelper, services, hideoutTable, [
+    SPTarkov.Server.Core.Routers.EventOutputHolder outputHolder) : StaticRouter(jsonUtil, ProProduction.Wrap(profileHelper, ProMailStore.Wrap(profileHelper, services, ProStashStore.Wrap(profileHelper, services, hideoutTable, [
     // exfil identifier -> trader ids bound to it (trader_locations.json + other mods' AddTraderLocations)
     new RouteAction(
         "/pro/map",
@@ -472,10 +472,31 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
         typeof(UnlockRequest) // body is ignored
     ),
     new RouteAction(
+        "/pro/stashfull/rev",
+        (_, _, sessionID, _, _) =>
+            ValueTask.FromResult<object>(jsonUtil.Serialize(ProStashFull.Rev(sessionID, profileHelper)) ?? "{}"),
+        typeof(UnlockRequest) // body is ignored
+    ),
+    new RouteAction(
         "/pro/savewatch",
         (_, _, sessionID, _, _) =>
             ValueTask.FromResult<object>(jsonUtil.Serialize(ProSaveWatch.Check(sessionID)) ?? "{}"),
         typeof(UnlockRequest) // body is ignored
+    ),
+    new RouteAction<GearPinRequest>(
+        "/pro/gear/pin",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProGear.Pin(sessionID, payload, profileHelper)) ?? "{}")
+    ),
+    new RouteAction<GearSyncRequest>(
+        "/pro/gear/sync",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProGear.Sync(sessionID, payload, profileHelper)) ?? "{}")
+    ),
+    new RouteAction<GearMoveRequest>(
+        "/pro/gear/move",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProGear.Move(sessionID, payload, profileHelper)) ?? "{}")
     ),
     new RouteAction<StashDeltaRequest>(
         "/pro/stashfull/delta",
@@ -633,6 +654,21 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
             ValueTask.FromResult<object>(jsonUtil.Serialize(ProMapCase.List(sessionID, profileHelper, services)) ?? "{}"),
         typeof(UnlockRequest) // body is ignored
     ),
+    new RouteAction<GunBuildRequest>(
+        "/pro/gunbuild/list",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProGunBuilds.List(sessionID, payload, profileHelper)) ?? "{}")
+    ),
+    new RouteAction<GunBuildRequest>(
+        "/pro/gunbuild/save",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProGunBuilds.Save(sessionID, payload, profileHelper)) ?? "{}")
+    ),
+    new RouteAction<GunBuildRequest>(
+        "/pro/gunbuild/delete",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProGunBuilds.Delete(sessionID, payload, profileHelper)) ?? "{}")
+    ),
     new RouteAction<MapCaseRequest>(
         "/pro/mapcase/put",
         (_, payload, sessionID, _, _) =>
@@ -646,8 +682,38 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
     new RouteAction(
         "/pro/hideout/ready",
         (_, _, sessionID, _, _) =>
-            ValueTask.FromResult<object>(jsonUtil.Serialize(ProCraft.Ready(sessionID, profileHelper, hideoutTable)) ?? "{}"),
+            ValueTask.FromResult<object>(jsonUtil.Serialize(ProCraft.Ready(sessionID, profileHelper, hideoutTable, services)) ?? "{}"),
         typeof(UnlockRequest) // body is ignored
+    ),
+    new RouteAction<TraderListRequest>(
+        "/pro/trader/list",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProTrader.List(sessionID, payload, profileHelper, (SPTarkov.Server.Core.Helpers.Traders.TraderHelper)services.GetService(typeof(SPTarkov.Server.Core.Helpers.Traders.TraderHelper))!)) ?? "{}")
+    ),
+    new RouteAction<TraderAssortRequest>(
+        "/pro/trader/assort",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProTrader.Assort(sessionID, payload, profileHelper, (SPTarkov.Server.Core.Helpers.Traders.TraderAssortHelper)services.GetService(typeof(SPTarkov.Server.Core.Helpers.Traders.TraderAssortHelper))!)) ?? "{}")
+    ),
+    new RouteAction<TraderSellRequest>(
+        "/pro/trader/sell",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProTrader.Sell(sessionID, payload, profileHelper, traderHelper, handbookHelper, (SPTarkov.Server.Core.Helpers.Items.ItemHelper)services.GetService(typeof(SPTarkov.Server.Core.Helpers.Items.ItemHelper))!)) ?? "{}")
+    ),
+    new RouteAction<TraderBuyRequest>(
+        "/pro/trader/buy",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProTrader.Buy(sessionID, payload, profileHelper, traderHelper, (SPTarkov.Server.Core.Helpers.Traders.TraderAssortHelper)services.GetService(typeof(SPTarkov.Server.Core.Helpers.Traders.TraderAssortHelper))!, handbookHelper, (SPTarkov.Server.Core.Helpers.Items.ItemHelper)services.GetService(typeof(SPTarkov.Server.Core.Helpers.Items.ItemHelper))!)) ?? "{}")
+    ),
+    new RouteAction<TraderCheckRequest>(
+        "/pro/trader/check",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProTraderCheck.Run(sessionID, payload, profileHelper, traderHelper, (SPTarkov.Server.Core.Helpers.Traders.TraderAssortHelper)services.GetService(typeof(SPTarkov.Server.Core.Helpers.Traders.TraderAssortHelper))!, handbookHelper, (SPTarkov.Server.Core.Helpers.Items.ItemHelper)services.GetService(typeof(SPTarkov.Server.Core.Helpers.Items.ItemHelper))!)) ?? "{}")
+    ),
+    new RouteAction<CraftRequest>(
+        "/pro/hideout/cancel",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProCraft.Cancel(sessionID, payload, profileHelper, hideoutTable, outputHolder, mailSend, services)) ?? "{}")
     ),
     new RouteAction<CraftRequest>(
         "/pro/hideout/collect",
@@ -812,6 +878,11 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
         (_, payload, sessionID, _, _) =>
             ValueTask.FromResult(jsonUtil.Serialize(ProBuildSolver.Propose(sessionID, payload, profileHelper, questHelper, services)) ?? "{}")
     ),
+    new RouteAction<StoreProposalRequest>(
+        "/pro/builds/store",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProBuildSolver.Store(sessionID, payload, profileHelper)) ?? "{}")
+    ),
     new RouteAction<ProposeRequest>(
         "/pro/builds/assemble",
         (_, payload, sessionID, _, _) =>
@@ -932,12 +1003,27 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
             ValueTask.FromResult<object>(jsonUtil.Serialize(ProMail.TidyUp(sessionID, profileHelper)) ?? "{}"),
         typeof(UnlockRequest) // body is ignored
     ),
+    new RouteAction<MailIdsRequest>(
+        "/pro/mail/archive",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProMailArchive.Archive(sessionID, payload, profileHelper)) ?? "{}")
+    ),
+    new RouteAction<MailIdsRequest>(
+        "/pro/mail/deletemessages",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProMailArchive.Delete(sessionID, payload, profileHelper)) ?? "{}")
+    ),
+    new RouteAction<MailRequest>(
+        "/pro/mail/takestash",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProMail.TakeToStash(sessionID, payload, profileHelper, services, mailSend, outputHolder.GetOutput(sessionID))) ?? "{}")
+    ),
     new RouteAction<MailRequest>(
         "/pro/mail/taken",
         (_, payload, sessionID, _, _) =>
             ValueTask.FromResult(jsonUtil.Serialize(ProMail.MarkTaken(sessionID, payload, profileHelper)) ?? "{}")
     ),
-])){
+])))){
 }
 
 /// <summary>Asks about, or reports taking, items that wait in the player's mail.</summary>
@@ -999,6 +1085,9 @@ public sealed class MailParcel
 
 public sealed class MailMessage
 {
+    public string Id { get; set; } = "";
+    /// <summary>In the archive of the mod (a message without items that was put away).</summary>
+    public bool Archived { get; set; }
     public string DialogId { get; set; } = "";
     public string Text { get; set; } = "";
     public string TemplateId { get; set; } = "";
@@ -1394,6 +1483,7 @@ public static class ProMail
         {
             var profile = profiles.GetFullProfile(sessionId);
             var pending = PendingWithDialog(profile).Select(x => x.Message).ToList();
+            var archiveId = ProMailArchive.ProfileId(sessionId, profiles);
             foreach (var entry in profile?.DialogueRecords ?? [])
             {
                 foreach (var message in entry.Value?.Messages ?? [])
@@ -1403,7 +1493,7 @@ public static class ProMail
                         continue;
                     }
 
-                    var mail = new MailMessage { DialogId = entry.Key.ToString(), Text = message.Text ?? "", TemplateId = message.TemplateId ?? "", Time = message.DateTime ?? 0 };
+                    var mail = new MailMessage { Id = message.Id.ToString(), Archived = ProMailArchive.Contains(archiveId, message.Id.ToString()), DialogId = entry.Key.ToString(), Text = message.Text ?? "", TemplateId = message.TemplateId ?? "", Time = message.DateTime ?? 0 };
                     if (pending.Any(p => ReferenceEquals(p, message)))
                     {
                         foreach (var root in Roots(message))
@@ -1537,6 +1627,78 @@ public static class ProMail
         catch (Exception e)
         {
             ProLog.Error("mail tidy", e);
+            response.Error = e.Message;
+        }
+
+        return response;
+    }
+
+    /// <summary>
+    /// Takes the items of messages into the stash on the server (the PRO window has no grid of the message to drag from): the roots named by RootIds with everything on them are put into the stash (what does not
+    /// fit stays in the message, so nothing is lost) and are gone from the message.
+    /// </summary>
+    public static MailListResponse TakeToStash(MongoId sessionId, MailRequest request, ProfileHelper profiles, IServiceProvider services,
+        SPTarkov.Server.Core.Services.Commerce.MailSendService mail, SPTarkov.Server.Core.Models.Eft.ItemEvent.ItemEventRouterResponse output)
+    {
+        var response = new MailListResponse();
+        try
+        {
+            var wanted = new HashSet<string>(request.RootIds ?? []);
+            var profile = profiles.GetFullProfile(sessionId);
+            var pmc = profiles.GetPmcProfile(sessionId);
+            if (profile == null || pmc == null || wanted.Count == 0)
+            {
+                response.Error = "Nothing to take";
+                return response;
+            }
+
+            var moved = 0;
+            foreach (var message in Pending(profile).ToList())
+            {
+                var data = message.Items!.Data!;
+                foreach (var root in Roots(message).Where(x => wanted.Contains(x.Id.ToString())).ToList())
+                {
+                    var family = WithChildren(root, data).ToList();
+                    var copy = family.Select(x => ReferenceEquals(x, root) ? x with { ParentId = null, SlotId = null, Location = null } : x).ToList();
+                    var where = ProStash.Put(sessionId, pmc, copy, services, mail, output);
+                    if (where == "none")
+                    {
+                        continue; // no room anywhere: it stays in the message
+                    }
+
+                    var remove = new HashSet<string>(family.Select(x => x.Id.ToString()));
+                    data.RemoveAll(x => remove.Contains(x.Id.ToString()));
+                    moved++;
+                    ProLog.Info("TEST mail: " + root.Template + " went from a message into the " + where + " - ok.");
+                }
+
+                if (data.Count == 0)
+                {
+                    message.RewardCollected = true;
+                }
+            }
+
+            if (profile.DialogueRecords != null)
+            {
+                foreach (var entry in profile.DialogueRecords)
+                {
+                    if (entry.Value != null && !Pending(profile).Any(m => ReferenceEquals(entry.Value.Messages?.FirstOrDefault(x => ReferenceEquals(x, m)), m)))
+                    {
+                        entry.Value.AttachmentsNew = 0;
+                    }
+                }
+            }
+
+            response.Ok = moved > 0;
+            response.WithItems = moved;
+            if (moved == 0)
+            {
+                response.Error = "There is no room in the stash";
+            }
+        }
+        catch (Exception e)
+        {
+            ProLog.Error("mail take", e);
             response.Error = e.Message;
         }
 

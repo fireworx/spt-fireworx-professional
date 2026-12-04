@@ -64,7 +64,7 @@ internal sealed class SkipTransitTransferScreenPatch : ModulePatch
     private static List<(int Id, string Dest)> Choices(int pointId)
     {
         var result = new List<(int, string)>();
-        var points = UnityEngine.Object.FindObjectsOfType<EFT.Interactive.TransitPoint>();
+        var points = SceneCache.Transits();
         EFT.Interactive.TransitPoint start = null;
         foreach (var p in points)
         {

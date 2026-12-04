@@ -31,7 +31,7 @@ public static class ProStashStore
     [
         "/pro/stash", "/pro/hideout/", "/pro/station/", "/pro/cultist/", "/pro/generator/", "/pro/gym/", "/pro/scavcase/", "/pro/stands/", "/pro/rest/", "/pro/repair/",
         "/pro/unpack", "/pro/weapontable/", "/pro/keyring/", "/pro/mapcase/", "/pro/builds/", "/pro/needs", "/pro/wishcraft/", "/pro/trade", "/pro/mail/", "/pro/rentstash/",
-        "/pro/quest/rewards", "/pro/keys", "/pro/keepcase/", "/pro/raidledger/",
+        "/pro/quest/rewards", "/pro/keys", "/pro/keepcase/", "/pro/raidledger/", "/pro/gear/",
     ];
 
     private static readonly HashSet<string> ReadOnly = ["list", "info", "overview", "ready", "recipes", "kits", "price", "count", "all", "regen", "needs", "state", "last", "rate", "keys", "discover", "read", "taken", "tidy", "delete", "send", "set", "sleep", "board", "kill", "accept", "export", "sync", "get", "add", "power", "candidates", "propose", "weaponwish"];

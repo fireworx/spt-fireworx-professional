@@ -56,12 +56,21 @@ internal static class DoorBinds
         return state;
     }
 
+    /// <summary>The state of the last successful Load (the world map draws the traders from it).</summary>
+    internal static State Last;
+
     internal static async Task<State> Load()
     {
         try
         {
             var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/doorbind/info", "{}"));
-            return (bool?)reply["Ok"] ?? false ? Parse(reply) : null;
+            var parsed = (bool?)reply["Ok"] ?? false ? Parse(reply) : null;
+            if (parsed != null)
+            {
+                Last = parsed;
+            }
+
+            return parsed;
         }
         catch (Exception e)
         {

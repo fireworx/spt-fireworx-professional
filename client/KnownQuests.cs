@@ -1,70 +1,68 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
-using System.IO;
-using System.Linq;
+using EFT;
+using EFT.Quests;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
-using SPT.Reflection.Utils;
 
 namespace Professional;
 
 /// <summary>
-/// The setting Hide Unknown Quests (author 2026-11-29, off by default): a quest a trader offers is known only after the player has been at that trader since it is offered (his screen, or standing
-/// at him). Until then it is not in the briefing, Quests by map and the needs overview. Accepted quests are always shown. What is known is kept per character in config\FireWorx-PRO.knownquests.txt.
+/// The setting Hide Unknown Quests (author 2026-12-05: only accepted quests are known): with it on, the briefing, Quests by map and the needs overview show the quests in progress only; what a trader offers is seen at
+/// the trader.
 /// </summary>
 internal static class KnownQuests
 {
-    private static HashSet<string> _known;
+    /// <summary>The BTR driver sits in a vehicle and has no place to be met: their quests are always shown (author 2026-12-05).</summary>
+    internal static bool Always(JToken quest) => (string)quest["TraderId"] == "656f0f98d80a697f855d34b1";
 
-    private static string FilePath => Path.Combine(global::BepInEx.Paths.ConfigPath, "FireWorx-PRO.knownquests.txt");
-
-    private static string Profile => ClientAppUtils.GetClientApp()?.Session?.Profile?.Id ?? "";
-
-    private static HashSet<string> Known
+    /// <summary>Shown in the lists: the trader is met and the quest is to be shown, or it is one of the BTR driver that is not finished.</summary>
+    internal static bool Listed(JToken quest)
     {
-        get
+        if (!Always(quest))
         {
-            if (_known == null)
-            {
-                try
-                {
-                    _known = new HashSet<string>(File.Exists(FilePath) ? File.ReadAllLines(FilePath) : new string[0]);
-                }
-                catch (Exception e)
-                {
-                    Plugin.LogError("Known quests: " + e.Message);
-                    _known = new HashSet<string>();
-                }
-            }
-
-            return _known;
+            return Discovery.KnowsTrader((string)quest["TraderId"]) && Show(quest);
         }
+
+        Note();
+        return !Finished.Contains((string)quest["Id"]);
     }
 
     /// <summary>Is this entry of the quest overview of the server to be shown?</summary>
-    internal static bool Show(JToken quest) => !Plugin.HideUnknownQuests || (string)quest["Status"] != "Available" || Known.Contains(Profile + ";" + (string)quest["Id"]);
+    internal static bool Show(JToken quest)
+    {
+        Note();
+        return !Finished.Contains((string)quest["Id"]) && (!Plugin.HideUnknownQuests || (string)quest["Status"] != "Available");
+    }
 
-    /// <summary>The player is at this trader: what he offers now is known. Kept also while the setting is off, so switching it on does not hide what was seen.</summary>
-    internal static async void Visit(string traderId)
+    // the server learns of a hand-in in a raid only when the profile comes to it: what the game here has seen as done stays out of the lists for this session (author 2026-12-05: a finished quest in the briefing)
+    private static readonly HashSet<string> Finished = new HashSet<string>();
+
+    /// <summary>Remembers the quests the game has as finished or failed (also called every few seconds in a raid: at the briefing of the next one no character is there).</summary>
+    internal static void Note()
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/quests/overview", "{}"));
-            if (!((bool?)reply["Ok"] ?? false) || Profile.Length == 0)
+            var quests = GamePlayerOwner.MyPlayer?.QuestController?.Quests;
+            if (quests == null)
             {
                 return;
             }
 
-            var added = (reply["Quests"] as JArray ?? new JArray()).Where(q => (string)q["TraderId"] == traderId).Count(q => Known.Add(Profile + ";" + (string)q["Id"]));
-            if (added > 0)
+            foreach (var quest in quests)
             {
-                File.WriteAllLines(FilePath, Known);
-                Plugin.Log("TEST known quests: " + added + " quest(s) of " + QuestOverview.TraderName(traderId) + " are known now - ok.");
+                if (quest.QuestStatus == EQuestStatus.Success || quest.QuestStatus == EQuestStatus.Fail)
+                {
+                    Finished.Add(quest.Id);
+                }
+                else if (quest.QuestStatus == EQuestStatus.Started || quest.QuestStatus == EQuestStatus.AvailableForStart)
+                {
+                    Finished.Remove(quest.Id); // a repeatable one or a restarted one
+                }
             }
         }
         catch (Exception e)
         {
-            Plugin.LogError("Known quests: " + e.Message);
+            Plugin.Trace("Finished quests: " + e.Message);
         }
     }
 }

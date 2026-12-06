@@ -64,6 +64,8 @@ public static class MessagesPanel
         public EFT.InventoryLogic.Item[] Quad;
         /// <summary>Quad only: a thin frame (green / red) around each of the four pictures; null entries have none.</summary>
         public Color?[] QuadFrames;
+        /// <summary>A colour laid under the whole line (a quest that can be handed in: greenish).</summary>
+        public Color? Back;
         /// <summary>False draws the line in red (a missing requirement). A line with no Act has no button.</summary>
         public bool Good = true;
     }
@@ -121,6 +123,7 @@ public static class MessagesPanel
     private static string _selected, _title, _verb, _side;
     private static Func<System.Threading.Tasks.Task<List<Group>>> _reload;
     private static bool _busy;
+    private static int _generation; // counts openings and closings: what an action started in a panel that is gone must not build it again
     private static TMP_FontAsset _font;
     private static string _filter = "";
     private const int RenderMax = 300;
@@ -187,6 +190,7 @@ public static class MessagesPanel
         }
 
         _busy = true;
+        var panel = _generation;
         var changed = false;
         try
         {
@@ -203,7 +207,7 @@ public static class MessagesPanel
         }
 
         _busy = false;
-        if (changed && _canvas != null)
+        if (changed && _canvas != null && panel == _generation)
         {
             Cleanup();
             Build();
@@ -237,6 +241,7 @@ public static class MessagesPanel
         string headerLabel2 = null, Func<System.Threading.Tasks.Task<bool>> headerAction2 = null,
         string headerLabel3 = null, Func<System.Threading.Tasks.Task<bool>> headerAction3 = null)
     {
+        _generation++;
         _openDetail = null;
         _headerLabel3 = headerLabel3;
         _headerAction3 = headerAction3;
@@ -282,12 +287,14 @@ public static class MessagesPanel
 
     public static void Close()
     {
+        _generation++;
         if (_canvas != null)
         {
             MenuStack.Pop((Embedded ? "view " : "window ") + _title);
             UnityEngine.Object.Destroy(_canvas);
             _canvas = null;
-            if (!Embedded)
+            // over our own window the mouse and the input stay as that window has them: given back here, nothing of it could be clicked any more (author 2026-12-05, Transit Editor after NEEDS)
+            if (!Embedded && !VStash.IsOpen)
             {
                 LockInput(false);
                 Listen(false);
@@ -441,6 +448,7 @@ public static class MessagesPanel
         }
 
         _busy = true;
+        var panel = _generation;
         try
         {
             if (await (act ?? row.Act)())
@@ -450,7 +458,7 @@ public static class MessagesPanel
         }
         finally
         {
-            await Finish();
+            await Finish(panel);
         }
     }
 
@@ -462,13 +470,14 @@ public static class MessagesPanel
         }
 
         _busy = true;
+        var panel = _generation;
         try
         {
             await group.Action();
         }
         finally
         {
-            await Finish();
+            await Finish(panel);
         }
     }
 
@@ -480,6 +489,7 @@ public static class MessagesPanel
         }
 
         _busy = true;
+        var panel = _generation;
         try
         {
             var group = _groups.FirstOrDefault(g => g.Id == _selected);
@@ -495,12 +505,20 @@ public static class MessagesPanel
         }
         finally
         {
-            await Finish();
+            await Finish(panel);
         }
     }
 
-    private static async System.Threading.Tasks.Task Finish()
+    private static async System.Threading.Tasks.Task Finish(int panel)
     {
+        // the panel was closed or replaced while the action ran (sleeping draws the whole window anew, author 2026-12-05: afterwards nothing reacted): nothing is built again
+        if (panel != _generation)
+        {
+            _busy = false;
+            MenuStack.Changed();
+            return;
+        }
+
         try
         {
             if (_reload != null)
@@ -518,6 +536,11 @@ public static class MessagesPanel
         }
 
         _busy = false;
+        if (panel != _generation)
+        {
+            return;
+        }
+
         Cleanup();
         Build();
         MenuStack.Changed(); // every action of a window may change what the menus behind it show (a station switched, the generator, a craft, a message ...)
@@ -586,7 +609,7 @@ public static class MessagesPanel
         _canvas = new GameObject(CanvasName, typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
         var canvas = _canvas.GetComponent<Canvas>();
         canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 60;
+        canvas.sortingOrder = 75; // above our own window and the world map in it (the window of a way's needs lay behind the Transit Editor, 2026-12-05)
         var scaler = _canvas.GetComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
         scaler.referenceResolution = new Vector2(1920f, 1080f);
@@ -782,6 +805,11 @@ public static class MessagesPanel
                 var r = row;
                 var line = Node(_content, "row");
                 Horizontal(line, 14f);
+                if (r.Back.HasValue)
+                {
+                    line.gameObject.AddComponent<Image>().color = r.Back.Value;
+                }
+
                 Icon(line, r.Item, 56f);
                 if (r.Portrait != null)
                 {

@@ -1241,9 +1241,18 @@ public static partial class VStash
                 var sold = 0;
                 foreach (var (item, count) in SellTable.ToList())
                 {
+                    var template = item.TemplateId.ToString();
                     if (await TakeAny(item, count))
                     {
                         sold++;
+                        try
+                        {
+                            player.QuestController.IncreaseSellToTraderCounter(_traderSel, template, count); // "sell N of X to the trader" counts as in the game's own screen
+                        }
+                        catch (Exception e)
+                        {
+                            Plugin.LogError("Virtual stash: counting the sale for the quests: " + e.Message);
+                        }
                     }
                 }
 
@@ -1491,11 +1500,19 @@ public static partial class VStash
             MessagesPanel.Vertical(texts, 2f, new RectOffset(0, 0, 0, 0));
             MessagesPanel.Flexible(texts.gameObject, 1f, 0f);
             var name = (id + " name").Localized();
-            var title = MessagesPanel.Text(texts, string.IsNullOrEmpty(name) || name == id + " name" ? (string)quest["Name"] : name, 18f, MessagesPanel.Ink, true);
+            // as in Quests by map: progress in percent, greenish when it can be handed in, TRACK (author 2026-12-05)
+            var tracked = (bool?)quest["Tracked"] ?? true;
+            var (percent, ready) = status == "Available" ? (-1, false) : QuestOverview.Progress(id);
+            if (ready || (bool?)quest["Ready"] == true)
+            {
+                row.gameObject.GetComponent<Image>().color = new Color32(45, 78, 42, 255);
+            }
+
+            var title = MessagesPanel.Text(texts, (string.IsNullOrEmpty(name) || name == id + " name" ? (string)quest["Name"] : name) + (percent < 0 ? "" : "   " + percent + " %") + (tracked ? "" : "   (not tracked)"), 18f, MessagesPanel.Ink, true);
             title.enableWordWrapping = false;
             title.overflowMode = TextOverflowModes.Ellipsis;
             var maps = (quest["Maps"] as JArray)?.Select(m => (string)m).ToList() ?? new List<string>();
-            MessagesPanel.Text(texts, (status == "Available" ? "can be accepted" : "in progress") + "   level " + (int?)quest["MinLevel"] + (maps.Count > 0 ? "   " + string.Join(", ", maps.Select(m => m.Localized())) : ""), 14f, Dim, false);
+            MessagesPanel.Text(texts, (status == "Available" ? "can be accepted" : "in progress") + "   level " + (int?)quest["MinLevel"] + (maps.Count > 0 ? "   " + string.Join(", ", maps.Select(QuestOverview.MapName).Distinct()) : ""), 14f, Dim, false);
             if (status == "Available")
             {
                 MessagesPanel.Button(row, "ACCEPT", () => AcceptQuest(player, id), true, 150f, false);
@@ -1505,6 +1522,16 @@ public static partial class VStash
             if (gameQuest != null && gameQuest.QuestStatus == EFT.Quests.EQuestStatus.AvailableForFinish)
             {
                 MessagesPanel.Button(row, "COMPLETE", () => FinishQuestNow(player, gameQuest), true, 150f, true);
+            }
+
+            if (status != "Available")
+            {
+                MessagesPanel.Button(row, tracked ? "UNTRACK" : "TRACK", async () =>
+                {
+                    await QuestTrack.Toggle(id, !tracked);
+                    InvalidateTraderCache();
+                    Redraw();
+                }, true, 140f, false);
             }
 
             // a click on the quest opens its content: the text, the objectives and the rewards
@@ -1584,6 +1611,7 @@ public static partial class VStash
         {
             var before = _availableSeen ?? new HashSet<string>();
             await Task.Delay(800);
+            await LoadNewQuests(GamePlayerOwner.MyPlayer);
             var fresh = (GamePlayerOwner.MyPlayer?.QuestController?.Quests ?? Enumerable.Empty<EFT.Quests.Quest>()).Where(q => q.QuestStatus == EFT.Quests.EQuestStatus.AvailableForStart && TraderOfQuest(q) == _traderSel && !before.Contains(q.Id)).ToList();
             Plugin.Log("TEST trader: after the quest " + fresh.Count + " new quest(s) available - ok.");
             if (fresh.Count > 0)
@@ -1596,6 +1624,37 @@ public static partial class VStash
             Plugin.LogError("Virtual stash: checking for new quests: " + e.Message);
         }
     }
+
+    /// <summary>
+    /// Quests the server has opened since the raid began (a follow-up after a hand-in here) are unknown to the running game: their templates are fetched and added to its quest book, the way
+    /// the game does it when a profile change brings new quests (author 2026-12-05: "the quest is not known to the game yet").
+    /// </summary>
+    private static async Task LoadNewQuests(Player player)
+    {
+        try
+        {
+            var session = SPT.Reflection.Utils.ClientAppUtils.GetClientApp()?.Session;
+            var book = player?.QuestController?.Quests;
+            if (session == null || book == null)
+            {
+                return;
+            }
+
+            var known = new HashSet<string>(book.Select(q => q.Id));
+            var missing = (await session.RequestQuestsTemplates(true)).Where(t => !known.Contains(t.Id)).ToArray();
+            if (missing.Length > 0)
+            {
+                book.AddTemplates(missing);
+                Plugin.Log("TEST trader: " + missing.Length + " quest(s) new to the running game added to its quest book - ok.");
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Virtual stash: loading new quests: " + e);
+        }
+    }
+
+    private static readonly HashSet<string> _findTold = new HashSet<string>();
 
     /// <summary>How many an objective asks for and how far it is: "   3 / 10" (nothing when the objective has no number).</summary>
     private static string ObjectiveCount(EFT.Quests.Quest quest, EFT.Quests.Condition condition)
@@ -1616,6 +1675,19 @@ public static partial class VStash
             if (total <= 0)
             {
                 return "";
+            }
+
+            // an objective that is done stays done (author 2026-12-05: found items that lie in the mod's stash now showed as 0 / 2, the game counts what you carry)
+            var listed = quest.CompletedConditions.Contains(condition.id); // the saved list; IsConditionDone looks at what is carried now
+            if (condition is EFT.Quests.ConditionFindItem && _findTold.Add(condition.id.ToString()))
+            {
+                Plugin.Log("TEST quest find objective: " + quest.Template?.Name + " " + condition.id + ": in the done list " + listed + ", done by the game " + quest.IsConditionDone(condition)
+                           + ", counter " + (quest.ProgressCheckers.TryGetValue(condition, out var seen) ? seen.CurrentValue : -1) + " of " + total + ", " + quest.CompletedConditions.Count + " entries in the done list.");
+            }
+
+            if (listed || quest.IsConditionDone(condition))
+            {
+                return "   <color=#4CD964>done  " + total.ToString("0.##") + " / " + total.ToString("0.##") + "</color>";
             }
 
             double current = 0;
@@ -1670,8 +1742,24 @@ public static partial class VStash
             {
                 var line = MessagesPanel.Text(box, "-  " + condition.FormattedDescription + ObjectiveCount(quest, condition), 16f, MessagesPanel.Ink, false);
                 line.enableWordWrapping = true;
+                line.richText = true; // the green "done" (the text helper makes plain labels)
                 any = true;
-                if (actions && condition is EFT.Quests.ConditionHandoverItem handover && quest.QuestStatus == EFT.Quests.EQuestStatus.Started && !quest.IsConditionDone(condition))
+                if (condition is EFT.Quests.ConditionHandoverItem wanted && quest.QuestStatus == EFT.Quests.EQuestStatus.Started && !quest.IsConditionDone(condition) && wanted.target.Length > 0)
+                {
+                    var stock = wanted.target[0];
+                    var have = MessagesPanel.Text(box, "    " + QuestStock.Line(stock) + (QuestStock.Has(stock) ? "   <color=#B866FF>enough</color>" : ""), 15f, MessagesPanel.Dim, false);
+                    have.richText = true;
+                }
+
+                var gear = quest.QuestStatus == EFT.Quests.EQuestStatus.Started && !quest.IsConditionDone(condition) ? QuestGear.Status(player, condition) : null;
+                if (gear != null)
+                {
+                    var status = MessagesPanel.Text(box, gear, 15f, MessagesPanel.Dim, false); // what of the demanded gear is on (author 2026-12-05)
+                    status.enableWordWrapping = true;
+                    status.richText = true;
+                }
+                // also the built weapons (Gunsmith): their objective hands items over too but is a kind of its own (author 2026-12-05)
+                if (actions && condition is EFT.Quests.ConditionItem handover && condition is EFT.Quests.IConditionHandoverItem && quest.QuestStatus == EFT.Quests.EQuestStatus.Started && !quest.IsConditionDone(condition))
                 {
                     var fitting = EFT.Quests.ConditionalController<EFT.Quests.Quest>.GetItemsForCondition(player.Profile.Inventory, handover);
                     if (fitting != null && fitting.Length > 0)
@@ -1748,7 +1836,7 @@ public static partial class VStash
     }
 
     /// <summary>Hands in the items of an objective like the game's own button: quest items and money at once, everything else through the game's selection window.</summary>
-    private static async void TurnIn(Player player, EFT.Quests.Quest quest, EFT.Quests.ConditionHandoverItem condition)
+    private static async void TurnIn(Player player, EFT.Quests.Quest quest, EFT.Quests.ConditionItem condition)
     {
         InvalidateTraderCache();
         try
@@ -1815,12 +1903,17 @@ public static partial class VStash
     }
 
     /// <summary>Accepts a quest with the game's own quest controller (the mod's patch of AcceptQuest then asks the server for the starting items).</summary>
-    private static void AcceptQuest(Player player, string questId)
+    private static async void AcceptQuest(Player player, string questId)
     {
         InvalidateTraderCache();
         try
         {
             var controller = player?.Profile != null ? player.QuestController : null;
+            if (controller?.Quests != null && controller.Quests.All(q => q.Id != questId))
+            {
+                await LoadNewQuests(player);
+            }
+
             var quest = controller?.Quests?.FirstOrDefault(q => q.Id == questId);
             if (controller == null || quest == null)
             {
@@ -1880,7 +1973,7 @@ public static partial class VStash
     }
 
     /// <summary>The entries that are about quests: they have a tab of their own (author 2026-12-03).</summary>
-    private static readonly string[] QuestLabels = { "Quests by map", "Black board", "Gunsmith Helper" };
+    private static readonly string[] QuestLabels = { "Quests by map", "Quests by trader", "Black board", "Gunsmith Helper" };
 
     private static string _questSel;
 
@@ -1908,7 +2001,46 @@ public static partial class VStash
             _questSel = "Quests by map";
         }
 
+        // what has been picked up for a quest lies in the game's own place for it, which no bag shows (author 2026-12-05)
+        entries.Add(new PocketMenu.Entry { Label = QuestItemsLabel, Open = () => Task.CompletedTask });
         EntriesPage(body, entries, _questSel, label => _questSel = label);
+    }
+
+    private const string QuestItemsLabel = "Quest items";
+
+    private static void QuestItemsPage(RectTransform body)
+    {
+        var column = MessagesPanel.Node(body, "quest items");
+        MessagesPanel.Flexible(column.gameObject, 1f, 1f);
+        MessagesPanel.Vertical(column, 8f, new RectOffset(0, 0, 4, 0));
+        var profile = GamePlayerOwner.MyPlayer?.Profile ?? StashScreen.CurrentProfile;
+        var grids = profile?.Inventory?.QuestRaidItems?.Grids;
+        var count = grids?.Sum(g => g.Items.Count()) ?? 0;
+        MessagesPanel.Text(column, "QUEST ITEMS (" + count + ")", 22f, MessagesPanel.Gold, true);
+        if (count == 0)
+        {
+            MessagesPanel.Text(column, "Nothing picked up for a quest.", 20f, Dim, false);
+            return;
+        }
+
+        var content = MessagesPanel.Scroll(column);
+        foreach (var grid in grids.Where(g => g.Items.Any()))
+        {
+            // only as many rows as are used
+            var rows = grid.Items.Max(i => grid.GetItemLocation(i).y + Math.Max(i.CalculateCellSize().X, i.CalculateCellSize().Y));
+            var field = GridBlock(content, grid.GridWidth, Math.Min(grid.GridHeight, Math.Max(2, rows)), grid, null);
+            foreach (var item in grid.Items.ToList())
+            {
+                try
+                {
+                    Draw(field, item);
+                }
+                catch (Exception e)
+                {
+                    Plugin.LogError("Virtual stash: quest item " + item.TemplateId + " not drawn: " + e.Message);
+                }
+            }
+        }
     }
 
     private static string _serviceSel;
@@ -1988,6 +2120,12 @@ public static partial class VStash
         {
             var hint = MessagesPanel.Text(body, "Choose an entry on the left.", 22f, Dim, false);
             hint.margin = new Vector4(0f, 12f, 0f, 0f);
+            return;
+        }
+
+        if (chosen.Label == QuestItemsLabel)
+        {
+            QuestItemsPage(body);
             return;
         }
 

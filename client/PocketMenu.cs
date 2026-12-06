@@ -134,6 +134,7 @@ public static class PocketMenu
     private static List<Entry> EntryList() => new List<Entry>
     {
         new Entry { Label = "Quests by map", Picture = "590c645c86f77412b01304d9", Open = () => { QuestOverview.Open(); return Task.CompletedTask; } },
+        new Entry { Label = "Quests by trader", Picture = "590c645c86f77412b01304d9", Open = () => { QuestOverview.OpenByTrader(); return Task.CompletedTask; } },
         new Entry { Label = "Black board", Picture = "5c1d0c5f86f7744bb2683cf0", Open = () => { BoardWindow.Open(); return Task.CompletedTask; } },
         new Entry { Label = "Needs overview", Picture = "5d1b2fa286f77425227d1674", Open = OpenOverview },
         new Entry { Label = "Hideout needs by station", Picture = "590c639286f774151567fa95", Open = OpenStations },
@@ -473,7 +474,7 @@ public static class PocketMenu
         foreach (var quest in reply["QuestList"] as JArray ?? new JArray())
         {
             // only the quests of traders the player has met (like Quests by map; author 2026-11-24: not met traders are hidden in the menus)
-            if (!Discovery.KnowsTrader((string)quest["TraderId"]) || !KnownQuests.Show(quest))
+            if (!KnownQuests.Listed(quest))
             {
                 skippedQuests++;
                 continue;

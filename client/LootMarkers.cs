@@ -21,6 +21,13 @@ internal static class LootMarkers
 {
     private const float BodyDistance = 40f, ContainerDistance = 10f, LooseDistance = 5f;
     private static readonly Color Yellow = new Color(1f, 0.85f, 0.1f), White = new Color(1f, 1f, 1f), Red = new Color(1f, 0.15f, 0.15f), Turquoise = new Color(0.15f, 0.9f, 0.85f);
+    internal static Color QuestColour => Turquoise;
+
+    internal static void QuestsChanged()
+    {
+        QuestState.Clear();
+        LoadQuestTemplates();
+    }
 
     private sealed class Mark
     {
@@ -30,6 +37,7 @@ internal static class LootMarkers
         public float Limit;
         /// <summary>A quest item to pick up: an upside-down triangle, seen from farther away.</summary>
         public bool Triangle;
+        public bool Bag; // marked with MARK LOOT: the golden backpack
     }
 
     private const float QuestItemDistance = 40f;
@@ -140,6 +148,7 @@ internal static class LootMarkers
                 return;
             }
 
+            QuestStock.Read(reply);
             var set = new HashSet<string>();
             foreach (var entry in reply["Quests"] as JArray ?? new JArray())
             {
@@ -194,6 +203,39 @@ internal static class LootMarkers
         return wish;
     }
 
+    private static readonly Dictionary<int, (float At, Color? Tint)> QuestState = new Dictionary<int, (float, Color?)>();
+
+    /// <summary>Something an active quest asks for is in there (author 2026-12-05: containers, bots and loose loot show the quest colour, it wins over the wishlist red); looked at every two seconds.</summary>
+    private static Color? QuestTint(int key, Func<IEnumerable<Item>> items)
+    {
+        if (QuestState.TryGetValue(key, out var state) && Time.unscaledTime - state.At <= 2f)
+        {
+            return state.Tint;
+        }
+
+        Color? tint = null;
+        try
+        {
+            // turquoise as soon as one thing is still to be collected, purple when there is enough of all of them already
+            var wanted = items().Where(i => i != null && (i.QuestItem || _questTemplates.Contains(i.TemplateId))).ToList();
+            if (wanted.Count > 0)
+            {
+                tint = wanted.All(i => !i.QuestItem && QuestStock.Has(i.TemplateId)) ? QuestStock.Enough : Turquoise;
+            }
+        }
+        catch (Exception)
+        {
+            // set up just now
+        }
+
+        QuestState[key] = (Time.unscaledTime, tint);
+        return tint;
+    }
+
+    private static IEnumerable<Item> Lootable(InventoryEquipment equipment) => Enum.GetValues(typeof(EquipmentSlot)).Cast<EquipmentSlot>()
+        .Where(s => s != EquipmentSlot.SecuredContainer && s != EquipmentSlot.Scabbard)
+        .SelectMany(s => equipment.GetSlot(s)?.ContainedItem?.GetAllItems() ?? Enumerable.Empty<Item>());
+
     /// <summary>The body carries something wished that can be taken: what is in the secure container and the knife stay with the dead, they do not count.</summary>
     private static bool WishOn(Player player, Player body)
     {
@@ -244,6 +286,11 @@ internal static class LootMarkers
     internal static void Refilled(LootableContainer c)
     {
         SeenStore.Forget(c.Id);
+        if (c.ItemOwner?.RootItem != null)
+        {
+            SeenStore.Forget("searched:" + c.ItemOwner.RootItem.Id); // filled anew: it has to be searched again
+        }
+
         SearchedNow.Remove(c.GetInstanceID());
         ContainerState.Remove(c.GetInstanceID());
         Renewed.Add(c.GetInstanceID());
@@ -374,11 +421,15 @@ internal static class LootMarkers
                 TellRedBody(player, p);
             }
 
-            marks.Add(new Mark { Id = p.GetInstanceID(), Point = OnBody(p.gameObject, position), Color = WishOn(player, p) ? Red : SeenStore.Has("body:" + p.ProfileId) ? White : Yellow, Limit = BodyDistance });
+            marks.Add(new Mark { Id = p.GetInstanceID(), Bag = ProMarkers.OfTarget("b:" + p.Profile?.Inventory?.Equipment?.Id) != null, Point = OnBody(p.gameObject, position), Color = QuestTint(p.GetInstanceID(), () => Lootable(p.Profile.Inventory.Equipment)) ?? (WishOn(player, p) ? Red : SeenStore.Has("body:" + p.ProfileId) ? White : Yellow), Limit = BodyDistance });
         }
 
         // containers
         FindContainersNear(here);
+        // the containers marked with MARK LOOT: by their id
+        var marked = new HashSet<int>(Found.Values.Where(c => c != null && ProMarkers.OfTarget("c:" + c.Id) != null).Select(c => c.GetInstanceID()));
+        DropGoneMarkers();
+
         foreach (var c in Found.Values)
         {
             if (c == null || !c.gameObject.activeInHierarchy)
@@ -399,9 +450,9 @@ internal static class LootMarkers
                 ContainerState[key] = state;
             }
 
-            if (!state.Loot)
+            if (!state.Loot && !marked.Contains(key))
             {
-                continue; // an empty container gets no marker
+                continue; // an empty container gets no marker (a marked one keeps it)
             }
 
             if (!ContainerBounds.TryGetValue(key, out var bounds))
@@ -412,7 +463,7 @@ internal static class LootMarkers
             }
 
             var searched = SearchedNow.Contains(key) || SeenStore.Has(c.Id);
-            marks.Add(new Mark { Id = key, Point = bounds.center, Color = state.Wish ? Red : searched ? White : Yellow, Limit = ContainerDistance });
+            marks.Add(new Mark { Id = key, Point = bounds.center, Bag = marked.Contains(key), Color = marked.Contains(key) ? Red : QuestTint(key, () => c.ItemOwner?.RootItem?.GetAllItems().Where(i => !ReferenceEquals(i, c.ItemOwner.RootItem)) ?? Enumerable.Empty<Item>()) ?? (state.Wish ? Red : searched ? White : Yellow), Limit = ContainerDistance });
         }
 
         // loose loot
@@ -459,14 +510,15 @@ internal static class LootMarkers
                         var wished = equipment != null && WishedAnywhere(player, li.GetInstanceID(), () => Enum.GetValues(typeof(EquipmentSlot)).Cast<EquipmentSlot>()
                             .Where(s => s != EquipmentSlot.SecuredContainer && s != EquipmentSlot.Scabbard)
                             .SelectMany(s => equipment.GetSlot(s)?.ContainedItem?.GetAllItems() ?? Enumerable.Empty<Item>()));
-                        marks.Add(new Mark { Id = li.GetInstanceID(), Point = OnBody(li.gameObject, position), Color = wished ? Red : SeenStore.Has("body:" + corpse.PlayerProfileID) ? White : Yellow, Limit = BodyDistance });
+                        marks.Add(new Mark { Id = li.GetInstanceID(), Bag = ProMarkers.OfTarget("b:" + equipment?.Id) != null, Point = OnBody(li.gameObject, position), Color = (equipment != null ? QuestTint(li.GetInstanceID(), () => Lootable(equipment)) : null) ?? (wished ? Red : SeenStore.Has("body:" + corpse.PlayerProfileID) ? White : Yellow), Limit = BodyDistance });
                     }
 
                     continue;
                 }
 
                 Color color;
-                var quest = item.QuestItem || _questTemplates.Contains(item.TemplateId);
+                var questTint = QuestTint(li.GetInstanceID(), () => item.GetAllItems()); // also something wanted inside it
+                var quest = questTint != null;
                 if (!quest && away > LooseDistance)
                 {
                     continue;
@@ -475,7 +527,7 @@ internal static class LootMarkers
                 if (quest)
                 {
                     // a quest item to pick up: an upside-down triangle, up to 40 m
-                    marks.Add(new Mark { Id = li.GetInstanceID(), Point = position + Vector3.up * 0.25f, Color = Turquoise, Limit = QuestItemDistance, Triangle = true });
+                    marks.Add(new Mark { Id = li.GetInstanceID(), Point = position + Vector3.up * 0.25f, Color = questTint.Value, Limit = QuestItemDistance, Triangle = true });
                     continue;
                 }
 
@@ -777,6 +829,130 @@ internal static class LootMarkers
         }
     }
 
+    /// <summary>"c:" + id for a container, "b:" + equipment id for a body, null for anything else.</summary>
+    internal static string TargetOf(Item loot, out Vector3 at)
+    {
+        at = Vector3.zero;
+        if (loot == null)
+        {
+            return null;
+        }
+
+        if (loot is InventoryEquipment)
+        {
+            foreach (var body in Bodies())
+            {
+                if (body.Id == loot.Id)
+                {
+                    at = body.At;
+                    return "b:" + loot.Id;
+                }
+            }
+
+            return null;
+        }
+
+        var container = UnityEngine.Object.FindObjectsOfType<LootableContainer>().FirstOrDefault(c => c.ItemOwner?.RootItem?.Id == loot.Id);
+        if (container == null)
+        {
+            return null;
+        }
+
+        at = container.transform.position;
+        return "c:" + container.Id;
+    }
+
+    // every body there is: the dead players of this raid and the restored ones, which lie as loot
+    private static IEnumerable<(string Id, Vector3 At)> Bodies()
+    {
+        foreach (var p in SeenPlayers)
+        {
+            if (p != null && p.HealthController != null && !p.HealthController.IsAlive && p.Profile?.Inventory?.Equipment != null && !RollingLoot.IsRemoved(p.gameObject))
+            {
+                yield return (p.Profile.Inventory.Equipment.Id, p.Transform.position);
+            }
+        }
+
+        var list = _world?.LootItems?._iteration;
+        for (var i = 0; list != null && i < list.Count; i++)
+        {
+            if (list[i] is Corpse corpse && corpse != null && corpse.Item != null && !RollingLoot.IsRemoved(corpse.gameObject))
+            {
+                yield return (corpse.Item.Id, corpse.transform.position);
+            }
+        }
+    }
+
+    private static GameWorld _markWorld;
+    private static float _markCheckAt;
+    private static readonly Dictionary<ProMarkers.Marker, int> Missing = new Dictionary<ProMarkers.Marker, int>();
+
+    // a marked body that is gone (cleaned up) takes its marker with it. Not in the first minutes: the kept bodies are still being laid down then
+    private static void DropGoneMarkers()
+    {
+        if (!ReferenceEquals(_markWorld, _world))
+        {
+            _markWorld = _world;
+            _markCheckAt = Time.unscaledTime + 90f;
+            Missing.Clear();
+        }
+
+        if (Time.unscaledTime < _markCheckAt)
+        {
+            return;
+        }
+
+        _markCheckAt = Time.unscaledTime + 5f;
+        var loot = ProMarkers.User.Where(m => m.IsLoot).ToList();
+        if (loot.Count == 0)
+        {
+            return;
+        }
+
+        var bodies = Bodies().ToList();
+        var changed = false;
+        foreach (var marker in loot)
+        {
+            if (string.IsNullOrEmpty(marker.Target))
+            {
+                // a marker from before it had an id: it takes the body or container at its place, or it goes
+                var body = bodies.Where(b => Vector3.Distance(b.At, marker.Position) <= ProMarkers.BodyReach).OrderBy(b => Vector3.Distance(b.At, marker.Position)).FirstOrDefault();
+                var container = UnityEngine.Object.FindObjectsOfType<LootableContainer>().Where(c => Vector3.Distance(c.transform.position, marker.Position) <= ProMarkers.BodyReach)
+                    .OrderBy(c => Vector3.Distance(c.transform.position, marker.Position)).FirstOrDefault();
+                marker.Target = body.Id != null ? "b:" + body.Id : container != null ? "c:" + container.Id : "";
+                if (marker.Target == "")
+                {
+                    ProMarkers.User.Remove(marker);
+                    Plugin.Log("TEST loot marker: a marker with no container or body at its place is removed.");
+                }
+
+                changed = true;
+                continue;
+            }
+
+            if (!marker.Target.StartsWith("b:", StringComparison.Ordinal) || bodies.Any(b => "b:" + b.Id == marker.Target))
+            {
+                Missing.Remove(marker);
+                continue;
+            }
+
+            Missing.TryGetValue(marker, out var times);
+            Missing[marker] = times + 1;
+            if (times >= 2)
+            {
+                ProMarkers.User.Remove(marker);
+                Missing.Remove(marker);
+                changed = true;
+                Plugin.Log("TEST loot marker: the marked body is gone, its marker too.");
+            }
+        }
+
+        if (changed)
+        {
+            ProMarkers.Refreshed();
+        }
+    }
+
     private static bool Blocked(int id, Vector3 from, Vector3 to) => SightCheck.Blocked("l:" + id, from, to);
 
     public static void Draw()
@@ -815,10 +991,57 @@ internal static class LootMarkers
                 continue;
             }
 
+            if (mark.Bag && Backpack() != null)
+            {
+                var wide = size * 2.4f;
+                GUI.color = new Color(1f, 0.78f, 0.2f);
+                GUI.DrawTexture(new Rect(screen.x - wide / 2f, Screen.height - screen.y - wide / 2f, wide, wide), Backpack(), ScaleMode.ScaleToFit, true);
+                continue;
+            }
+
             QuestMarkers.DrawShape(screen.x, Screen.height - screen.y, mark.Triangle ? size * 1.2f : size, mark.Color, mark.Triangle);
         }
 
         GUI.color = previous;
+    }
+
+    /// <summary>A body with a Loot marker next to it (the same reach the map takes).</summary>
+    private static bool MarkedBody(Vector3 body) => ProMarkers.User.Any(m => m.IsLoot && Vector3.Distance(m.Position, body) <= ProMarkers.BodyReach);
+
+    private static Texture2D _backpack;
+    private static bool _backpackTried;
+
+    /// <summary>The backpack picture of the map mod (Dynamic Maps), the one the Loot markers of the map have; without it the marker stays a red shape.</summary>
+    private static Texture2D Backpack()
+    {
+        if (_backpackTried)
+        {
+            return _backpack;
+        }
+
+        _backpackTried = true;
+        try
+        {
+            var file = System.IO.Path.Combine(global::BepInEx.Paths.PluginPath, "mpstark-dynamicmaps", "Markers", "backpack.png");
+            if (System.IO.File.Exists(file))
+            {
+                var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                var converter = Type.GetType("UnityEngine.ImageConversion, UnityEngine.ImageConversionModule");
+                if (converter?.GetMethod("LoadImage", new[] { typeof(Texture2D), typeof(byte[]) })?.Invoke(null, new object[] { texture, System.IO.File.ReadAllBytes(file) }) is true)
+                {
+                    texture.hideFlags = HideFlags.HideAndDontSave;
+                    _backpack = texture;
+                }
+            }
+
+            Plugin.Log("TEST loot marker backpack: " + (_backpack != null ? "picture read - ok." : "no picture, the marker stays red."));
+        }
+        catch (Exception e)
+        {
+            Plugin.Trace("Loot marker backpack: " + e.Message);
+        }
+
+        return _backpack;
     }
 }
 

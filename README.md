@@ -85,7 +85,7 @@ Taking and sending items gives no Looting/Searching XP either.
 
 * **Stash backups:** at every server start the stash, rented stashes, key ring and map case are copied to `backups/` in the mod folder (the last ten). Restore one in the mod settings, section Debug (admin).
 * **Stock to keep:** press `KEEP` at an item in the handbook; while fewer full ones lie in the stash, the item or the ingredients of its craft are wishlisted.
-* **Auto Bot Cap** (section Bots, off by default, needs ABPS and ORBIT): the bot limit of a map follows the frame rate, half of it scavs, half PMCs.
+* **Auto Bot Cap** (section Bots, off by default, needs ABPS): the bot limit of a map follows the frame rate, half of it scavs, half PMCs.
 * **Stacks:** food and medicine that are used up in one go can stack (settings Food / Medical Stack Multiplier).
 
 ## Transit network, bots, Labyrinth
@@ -122,8 +122,9 @@ you know (visited) and ways over used transits are shown and used.
 * Every transit moves the raid clock on by `Hours Per Transit`.
 * `Transit Network` decides which maps are linked (every link works both ways).
 * With `Keep Raid Time` the next raid starts at the time of day the last one ended with, instead of a random time.
-* `Direct Start` makes the Escape from Tarkov button of the main menu start the raid at once (PMC, the one map that stays open).
-* `Autostart` (General; the checkbox next to START on the black start screen, which shows the title and PROFESSIONAL when the game starts) starts the raid by itself in the background once the game has loaded; the briefing takes the screen over. SETTINGS on the start screen opens the Configuration Manager. Default off. Holding Esc while the game starts skips it once. (The old setting `Auto Start Raid` is gone.)
+* The game starts and ends a raid in its own main menu: only `START` (the former Escape from Tarkov) and EXIT work there, plus the settings of the bottom bar. START opens the start menu of the mod (START, MOD SETTINGS, BACK, EXIT).
+* `Direct Start` / `Direct Start Without Screens`: the raid starts without the side, map and ready screens (PMC, the one map that stays open; factory by the time of day, Ground Zero the high level map). `Skip Raid Result Screens`: straight back to the menu after a raid.
+* `Autostart` (General; the checkbox next to START in the start menu of the mod) starts the raid by itself 10 seconds after that menu is opened. Default off. (The old setting `Auto Start Raid` is gone.)
 * `Skip Raid Settings Screen` goes from the map selection straight into the raid with the server's defaults
   (PMC and Scav). Do not run RaidSettingsSkipper at the same time.
 

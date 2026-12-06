@@ -77,7 +77,6 @@ internal class InventoryStashPatch : ModulePatch
         {
             var trader = traders[0];
             _ = Discovery.Note(FastTravel.CurrentMap(), traders.ToList()); // a trader you stand at is known (the black board needs it)
-            KnownQuests.Visit(trader); // and what he offers
             // at a trader our window opens on the TRADER tab (author 2026-12-02: the original screen is not wanted); the rented stash of the trader follows in that tab
             Plugin.Log("Inventory: at a trader (" + ZoneService.TraderName(trader) + "), our window opens on the TRADER tab.");
             VStash.OpenRaid(exitAction, null, VStash.ZoneTabIndex);

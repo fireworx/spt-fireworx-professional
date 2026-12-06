@@ -21,6 +21,7 @@ internal static class KeyDoors
     private static JObject _data;
     private static GameWorld _scanned;
     private static float _at;
+    private static GameWorld _seen;
 
     private static JObject Data
     {
@@ -56,6 +57,12 @@ internal static class KeyDoors
     internal static void Tick()
     {
         var world = Singleton<GameWorld>.Instance;
+        if (world != null && !ReferenceEquals(world, _seen) && Plugin.IsInRaid()) // counted from the raid, not from the loading
+        {
+            _seen = world;
+            _at = Time.unscaledTime + 14f; // not in the first frames of the raid, where everything else searches the scene too
+        }
+
         if (world == null || ReferenceEquals(world, _scanned) || !Plugin.IsInRaid() || Time.unscaledTime < _at)
         {
             return;

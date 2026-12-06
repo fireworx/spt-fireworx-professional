@@ -208,7 +208,41 @@ internal static class Discovery
     private static object _entered;
     private static bool Entered;
 
-    private static void TransitEntered(EFT.Interactive.TransitPoint point, EFT.Player player) => Note(point, player);
+    private static void TransitEntered(EFT.Interactive.TransitPoint point, EFT.Player player)
+    {
+        Tell(point, player);
+        Note(point, player);
+    }
+
+    private static object _toldPoint;
+    private static float _toldAt;
+
+    // stepping into a transit zone says where it leads (author 2026-12-05, always on)
+    private static void Tell(EFT.Interactive.TransitPoint point, EFT.Player player)
+    {
+        try
+        {
+            if (FastTravel.Teleporting || point == null || player == null || !player.IsYourPlayer || (ReferenceEquals(point, _toldPoint) && UnityEngine.Time.unscaledTime < _toldAt + 5f))
+            {
+                return;
+            }
+
+            _toldPoint = point;
+            _toldAt = UnityEngine.Time.unscaledTime;
+            _parametersField = _parametersField ?? typeof(EFT.Interactive.TransitPoint).GetField("parameters", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            var parameters = _parametersField?.GetValue(point);
+            var target = FastTravel.Key(parameters?.GetType().GetField("location", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(parameters) as string);
+            if (!string.IsNullOrEmpty(target))
+            {
+                NotificationGate.Message("Transit to " + FastTravel.MapName(target));
+                Plugin.Log("TEST transit notice: Transit to " + target + " - ok.");
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.Trace("Transit notice: " + e.Message);
+        }
+    }
 
     private static FieldInfo _parametersField, _idField, _locationField;
 

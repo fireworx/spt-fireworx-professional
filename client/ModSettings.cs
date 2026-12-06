@@ -404,7 +404,7 @@ internal static class ModSettings
         }
     }
     private static string _armedWipe;
-    private static bool _armedExit;
+    private static bool _armedExit, _armedMarkers;
 
     // an emergency way out (author 2026-11-28: the Exit and save button was missing in the hideout menu): the raid is left and saved from here, at the nearest exit point of the map; the next raid starts at the hideout
     private static void FillEmergency()
@@ -428,6 +428,31 @@ internal static class ModSettings
             Close();
             ZoneService.EmergencyExit();
         }, true, 200f, _armedExit);
+
+        // all Loot markers of the map at once (author 2026-12-05); the markers of a map are only loaded in its raid
+        var count = ProMarkers.User.Count(m => m.IsLoot);
+        var there = Plugin.IsInRaid();
+        var row = MessagesPanel.Node(_list, "loot markers");
+        MessagesPanel.Horizontal(row, 14f);
+        var text = MessagesPanel.Text(row, there ? "Delete all loot markers of this map (" + count + ")" : "Delete all loot markers of a map (only in its raid)", 20f, there ? MessagesPanel.Ink : MessagesPanel.Dim, there);
+        text.enableWordWrapping = false;
+        MessagesPanel.Fixed(text.gameObject, 760f);
+        MessagesPanel.Button(row, _armedMarkers ? "SURE?" : "DELETE", () =>
+        {
+            if (!_armedMarkers)
+            {
+                _armedMarkers = true;
+                FillList();
+                return;
+            }
+
+            _armedMarkers = false;
+            var gone = ProMarkers.User.RemoveAll(m => m.IsLoot);
+            ProMarkers.Refreshed();
+            Plugin.Log("TEST loot marker: " + gone + " loot marker(s) of the map deleted from the mod settings.");
+            NotificationGate.Message(gone + " loot marker(s) deleted.");
+            FillList();
+        }, there && count > 0, 200f, _armedMarkers);
     }
 
     // one line of the kept loot: the text and a button WIPE (the first press arms it, the second one wipes: the kept loot of that map is gone and the next raid there generates it anew)

@@ -88,8 +88,6 @@ internal static class TransitNotice
         }
 
         var previous = GUI.color;
-        var depth = GUI.depth;
-        GUI.depth = -10001;
         GUI.color = Color.black;
         GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), Texture2D.whiteTexture); // the background does not matter (author 2026-11-24)
         GUI.color = Color.white;
@@ -99,7 +97,7 @@ internal static class TransitNotice
         var label = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = Mathf.Max(11, Mathf.RoundToInt(Screen.height / 55f * TextScale)), fontStyle = FontStyle.Bold, normal = { textColor = new Color(0.77f, 0.63f, 0.28f) } };
         GUI.Label(new Rect(0f, top - Screen.height / 20f, Screen.width, Screen.height / 20f), "BRIEFING", label);
         // the text stands still in the middle, the moving dots follow it (author 2026-11-29: they must not push it to the left)
-        var heading = (_raidStart ? "Deploying to your hideout in " : "Travelling to ") + FastTravel.MapName(_map);
+        var heading = (DeathFade.Active ? "You went down - back to your hideout in " : _raidStart ? "Deploying to your hideout in " : "Travelling to ") + FastTravel.MapName(_map);
         var headingHeight = Mathf.Max(60f, Screen.height / 12f);
         GUI.Label(new Rect(0f, top, Screen.width, headingHeight), heading, title);
         var after = (Screen.width + title.CalcSize(new GUIContent(heading)).x) / 2f;
@@ -110,6 +108,11 @@ internal static class TransitNotice
         var centerHead = new GUIStyle(head) { alignment = TextAnchor.MiddleCenter };
         var centerLine = new GUIStyle(line) { alignment = TextAnchor.MiddleCenter };
         var y = top + Mathf.Max(60f, Screen.height / 12f) + size * 0.4f;
+        if (DeathFade.Active && !string.IsNullOrEmpty(DeathRevive.LostNote))
+        {
+            GUI.Label(new Rect(Screen.width * 0.15f, y, Screen.width * 0.7f, size * 3.6f), DeathRevive.LostNote, new GUIStyle(centerLine) { wordWrap = true });
+            y += size * 3.8f;
+        }
         // the day and the time in the middle under the title
         foreach (var text in Briefing.DayLines)
         {
@@ -199,6 +202,5 @@ internal static class TransitNotice
         }
         StartScreen.Credit(Screen.height, Screen.width, StartScreen.GameFont()); // the same credits as the start screen: you like it? at the left, made with at the right
         GUI.color = previous;
-        GUI.depth = depth;
     }
 }

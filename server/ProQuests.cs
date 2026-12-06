@@ -11,6 +11,9 @@ public sealed class QuestOverviewItem
     /// <summary>"Available" (can be accepted now) or "Active" (accepted, not handed in yet).</summary>
     public string Status { get; set; } = "";
     public int MinLevel { get; set; }
+    /// <summary>Everything is done: it can be handed in.</summary>
+    public bool Ready { get; set; }
+    public bool Tracked { get; set; } = true;
     /// <summary>The location ids the quest asks for; empty when it is not tied to a map.</summary>
     public List<string> Maps { get; set; } = [];
 }
@@ -191,6 +194,8 @@ public static class ProQuests
                     Name = NameOf(quests, quest) + suffix,
                     TraderId = quest.TraderId.ToString(),
                     Status = status,
+                    Ready = state == "AvailableForFinish",
+                    Tracked = ProQuestTrack.Tracked(sessionId, quest.Id.ToString()),
                     MinLevel = (int)(level ?? 0),
                     Maps = maps.Where(m => !string.IsNullOrEmpty(m)).Distinct().ToList(),
                 });

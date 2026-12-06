@@ -167,7 +167,8 @@ internal static class DeathFade
     /// <summary>Called from OnGUI after everything else.</summary>
     internal static void Draw()
     {
-        if (_phase == Phase.None || _alpha <= 0f)
+        // the transit of a death has the briefing with the loading status: it must be seen, not the black of the fade over it (author 2026-12-05)
+        if (_phase == Phase.None || _alpha <= 0f || TransitNotice.Active)
         {
             return;
         }

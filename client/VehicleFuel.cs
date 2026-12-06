@@ -21,6 +21,7 @@ public static class VehicleFuel
     private const string Tube = "5d1b39a386f774252339976f";
     private static readonly string[] Tanks = ["5d1b371186f774253763a656", "5d1b36a186f7742523398433"]; // Expeditionary, Metal fuel tank
     private const float Reach = 3.5f;
+    private const double Budget = 3.0; // ms of a frame for the search of the cars
     private static bool _ready;
 
     private sealed class Car
@@ -104,6 +105,7 @@ public static class VehicleFuel
     }
 
     private static List<Spot> _spots;
+    private static bool _searching;
     private static GameWorld _world;
     private static Car _near;
     private static float _nextLook;
@@ -166,6 +168,7 @@ public static class VehicleFuel
             // a new raid: everything is forgotten
             _world = world;
             _spots = null;
+            _searching = false;
             Cars.Clear();
             Remembered.Clear();
             _rememberedLoaded = false;
@@ -280,11 +283,26 @@ public static class VehicleFuel
     /// The cars of the map: everything under VEHICLE/OFF (the drivable ones), plus cars found by their door handles
     /// (CarLock_Hand) or their body (car_housing_lod0, the wrecks). Each with the box of its parts.
     /// </summary>
-    private static List<Spot> FindSpots()
+    private static System.Collections.IEnumerator FindSpots(GameWorld world)
     {
         var roots = new Dictionary<int, Transform>();
-        foreach (var t in UnityEngine.Object.FindObjectsOfType<Transform>())
+        var all = UnityEngine.Object.FindObjectsOfType<Transform>();
+        yield return null;
+        var slice = System.Diagnostics.Stopwatch.StartNew();
+        var frames = 1;
+        foreach (var t in all)
         {
+            if (slice.Elapsed.TotalMilliseconds > Budget)
+            {
+                yield return null;
+                frames++;
+                slice.Restart();
+                if (!ReferenceEquals(world, _world))
+                {
+                    yield break;
+                }
+            }
+
             if (t == null)
             {
                 continue;
@@ -320,6 +338,22 @@ public static class VehicleFuel
         var list = new List<Spot>();
         foreach (var root in roots.Values)
         {
+            if (slice.Elapsed.TotalMilliseconds > Budget)
+            {
+                yield return null;
+                frames++;
+                slice.Restart();
+                if (!ReferenceEquals(world, _world))
+                {
+                    yield break;
+                }
+            }
+
+            if (root == null)
+            {
+                continue;
+            }
+
             var box = new Bounds(root.position, Vector3.one);
             var first = true;
             foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
@@ -338,13 +372,27 @@ public static class VehicleFuel
             list.Add(new Spot { Root = root, Box = box });
         }
 
-        Plugin.Log("Siphon: " + list.Count + " car(s) found on this map.");
-        return list;
+        if (ReferenceEquals(world, _world))
+        {
+            _spots = list;
+            Plugin.Log("Siphon: " + list.Count + " car(s) found on this map (spread over " + frames + " frames).");
+        }
     }
 
     private static Car Nearest(Player player)
     {
-        _spots ??= FindSpots();
+        if (_spots == null)
+        {
+            // the cars are searched a bit after the raid start and over many frames (author 2026-12-05: it held the game for up to 0.8 s)
+            if (!_searching && Time.time >= _rememberDeadline - 6f && Plugin.Instance != null)
+            {
+                _searching = true;
+                Plugin.Instance.StartCoroutine(FindSpots(_world));
+            }
+
+            return null;
+        }
+
         if (!_rememberedLoaded && Time.time < _rememberDeadline)
         {
             return null; // the kept amounts of fuel have not come yet: no car is made up before

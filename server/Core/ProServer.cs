@@ -70,6 +70,7 @@ public sealed class ProDbLoader : IOnLoad
     private readonly LocationTable _locationTable;
     private readonly TemplateTable _templateTable;
     private readonly LocaleTable _localeTable;
+    private readonly SPTarkov.Server.Core.Models.Spt.Config.AirdropConfig _airdropConfig;
     private readonly MailSendService _mailSendService;
     private readonly LocationController _locationController;
     private readonly LocaleService _localeService;
@@ -84,6 +85,7 @@ public sealed class ProDbLoader : IOnLoad
         LocationTable locationTable,
         TemplateTable templateTable,
         LocaleTable localeTable,
+        SPTarkov.Server.Core.Models.Spt.Config.AirdropConfig airdropConfig,
         SaveServer saveServer,
         InventoryHelper invHelper,
         EventOutputHolder eventOutputHolder,
@@ -105,6 +107,7 @@ public sealed class ProDbLoader : IOnLoad
         _locationTable = locationTable;
         _templateTable = templateTable;
         _localeTable = localeTable;
+        _airdropConfig = airdropConfig;
         _localeService = localeService;
         _jsonUtil = jsonUtil;
         _cloner = cloner;
@@ -122,6 +125,7 @@ public sealed class ProDbLoader : IOnLoad
         ReflectionUtil.Register(_locationTable);
         ReflectionUtil.Register(_templateTable);
         ReflectionUtil.Register(_localeTable);
+        ReflectionUtil.Register(_airdropConfig);
         ReflectionUtil.Register(_localeService);
         ReflectionUtil.Register(_jsonUtil);
         ReflectionUtil.Register(_cloner);
@@ -144,6 +148,8 @@ public class GameChanges(
     TemplateTable templateTable) : IOnLoad
 {
     private const int UnlimitedRaidMinutes = 20000;
+    /// <summary>What a raid is planned for: the bot mods fill this time with waves; the client makes the running raid 24 hours long (author 2026-12-06).</summary>
+    private const int PlannedRaidMinutes = 60;
 
     public Task OnLoadAsync(CancellationToken cancellationToken)
     {
@@ -218,13 +224,13 @@ public class GameChanges(
             }
         }
 
-        // an unlimited raid (author 2026-11-25): the time limit is set so high that it is never reached (20000 minutes, about two weeks; the game counts it in milliseconds, so it stays below the limit of an integer)
+        // the raid is planned for one hour and made 24 hours long by the client once it runs; the exits stay open for good (before 2026-12-06 the plan itself was 20000 minutes)
         foreach (Location names in locationTable.GetDictionary().Values)
         {
             names.Base.ExitAccessTime = UnlimitedRaidMinutes;
-            names.Base.EscapeTimeLimit = UnlimitedRaidMinutes;
-            names.Base.EscapeTimeLimitCoop = UnlimitedRaidMinutes;
-            names.Base.EscapeTimeLimitPVE = UnlimitedRaidMinutes;
+            names.Base.EscapeTimeLimit = PlannedRaidMinutes;
+            names.Base.EscapeTimeLimitCoop = PlannedRaidMinutes;
+            names.Base.EscapeTimeLimitPVE = PlannedRaidMinutes;
         }
 
         return Task.CompletedTask;

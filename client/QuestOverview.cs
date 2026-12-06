@@ -83,6 +83,22 @@ public static class QuestOverview
         MessagesPanel.Open("QUESTS BY MAP", "MAPS", "", groups, Load, false);
     }
 
+    /// <summary>The same list sorted by the trader (author 2026-12-05).</summary>
+    public static async void OpenByTrader()
+    {
+        var groups = await LoadByTrader();
+        if (groups == null)
+        {
+            return;
+        }
+
+        MessagesPanel.Open("QUESTS BY TRADER", "TRADERS", "", groups, LoadByTrader, false);
+    }
+
+    public static Task<List<MessagesPanel.Group>> Load() => Load(false);
+
+    public static Task<List<MessagesPanel.Group>> LoadByTrader() => Load(true);
+
     /// <summary>
     /// The name of a quest as text: a repeatable quest carries a locale key of the game ("&lt;template&gt; name &lt;trader&gt;", with the suffix "(daily)" behind it); the client
     /// knows the text, the server does not. Anything else stays as it is.
@@ -134,13 +150,42 @@ public static class QuestOverview
         return string.IsNullOrEmpty(id) ? null : () => ZoneService.PortraitSprite(id);
     }
 
+    /// <summary>How far a quest in progress is (the mean of its objectives), and whether it can be handed in; -1 without a character in the world.</summary>
+    internal static (int Percent, bool Ready) Progress(string questId)
+    {
+        try
+        {
+            var quest = GamePlayerOwner.MyPlayer?.QuestController?.Quests?.FirstOrDefault(q => q.Id == questId);
+            if (quest == null || quest.QuestStatus != EFT.Quests.EQuestStatus.Started && quest.QuestStatus != EFT.Quests.EQuestStatus.AvailableForFinish)
+            {
+                return (-1, false);
+            }
+
+            var parts = new List<double>();
+            foreach (var condition in quest.NecessaryConditions)
+            {
+                var done = quest.CompletedConditions.Contains(condition.id) || quest.IsConditionDone(condition);
+                var total = Convert.ToDouble(condition.value);
+                var current = !done && total > 0 && quest.ProgressCheckers.TryGetValue(condition, out var checker) ? Convert.ToDouble(checker.CurrentValue) : 0d;
+                parts.Add(done ? 1d : total > 0 ? Math.Min(1d, current / total) : 0d);
+            }
+
+            return parts.Count == 0 ? (-1, false) : ((int)Math.Floor(parts.Average() * 100d), quest.QuestStatus == EFT.Quests.EQuestStatus.AvailableForFinish);
+        }
+        catch (Exception e)
+        {
+            Plugin.Trace("Quest progress: " + e.Message);
+            return (-1, false);
+        }
+    }
+
     internal static string TraderName(string id)
     {
         var text = (id + " Nickname").Localized();
         return string.IsNullOrEmpty(text) || text == id + " Nickname" ? id : text;
     }
 
-    public static async Task<List<MessagesPanel.Group>> Load()
+    private static async Task<List<MessagesPanel.Group>> Load(bool byTrader)
     {
         try
         {
@@ -157,7 +202,7 @@ public static class QuestOverview
             foreach (var quest in reply["Quests"] as JArray ?? new JArray())
             {
                 // only what the player has found out: quests of traders he has met, on maps he has been to
-                if (!Discovery.KnowsTrader((string)quest["TraderId"]) || !KnownQuests.Show(quest))
+                if (!KnownQuests.Listed(quest))
                 {
                     continue;
                 }
@@ -168,7 +213,14 @@ public static class QuestOverview
                     maps.Add(Anywhere);
                 }
 
-                foreach (var raw in maps.Select(Canonical).Where(m => m != null && (m == Anywhere || Discovery.KnowsMap(DiscoveryKey(m)))).Distinct())
+                var places = maps.Select(Canonical).Where(m => m != null && (m == Anywhere || KnownQuests.Always(quest) || Discovery.KnowsMap(DiscoveryKey(m)))).Distinct().ToList();
+                if (byTrader && places.Count > 0)
+                {
+                    quest["PlaceNames"] = string.Join(", ", places.Select(MapName));
+                    places = new List<string> { (string)quest["TraderId"] }; // one line per quest, under its trader
+                }
+
+                foreach (var raw in places)
                 {
                     var map = raw;
                     if (!byMap.TryGetValue(map, out var list))
@@ -193,7 +245,7 @@ public static class QuestOverview
             }
 
             var groups = new List<MessagesPanel.Group>();
-            foreach (var id in byMap.Keys.OrderBy(Order).ThenBy(MapName))
+            foreach (var id in byMap.Keys.OrderBy(k => byTrader ? 0 : Order(k)).ThenBy(k => byTrader ? TraderName(k) : MapName(k)))
             {
                 var quests = byMap[id]
                     .OrderBy(q => (string)q["Status"] == "Available" ? 0 : 1)
@@ -207,18 +259,25 @@ public static class QuestOverview
                     available += isAvailable ? 1 : 0;
                     var level = (int?)quest["MinLevel"] ?? 0;
                     var questId = (string)quest["Id"];
+                    var tracked = (bool?)quest["Tracked"] ?? true;
+                    var (percent, ready) = Progress(questId);
+                    ready |= (bool?)quest["Ready"] ?? false;
                     group.Rows.Add(new MessagesPanel.Row
                     {
+                        Back = ready ? (Color)new Color32(70, 160, 70, 70) : (Color?)null,
+                        Act = isAvailable ? (Func<Task<bool>>)null : () => QuestTrack.Toggle(questId, !tracked),
+                        Verb = tracked ? "UNTRACK" : "TRACK",
+                        NoBulk = true,
                         DetailKey = group.Key + "|" + questId,
                         Detail = parent => VStash.BuildQuestDetail(parent, questId), // READ: the text, the objectives and the rewards, without accepting or handing in (author 2026-12-03)
-                        Label = QuestName(quest),
+                        Label = QuestName(quest) + (isAvailable || percent < 0 ? "" : "   " + percent + " %") + (tracked ? "" : "   (not tracked)"),
                         Portrait = TraderPortrait((string)quest["TraderId"]),
-                        Note = TraderName((string)quest["TraderId"]) + (level > 1 ? "   level " + level : "") + "   "
+                        Note = (byTrader ? (string)quest["PlaceNames"] : TraderName((string)quest["TraderId"])) + (level > 1 ? "   level " + level : "") + "   "
                                + (isAvailable ? "can be accepted" : "in progress"),
                     });
                 }
 
-                group.Name = MapName(id) + "  (" + available + " / " + group.Rows.Count + ")";
+                group.Name = (byTrader ? TraderName(id) : MapName(id)) + "  (" + available + " / " + group.Rows.Count + ")";
                 if (available > 0)
                 {
                     group.Tint = (Color)new Color32(150, 200, 120, 255);

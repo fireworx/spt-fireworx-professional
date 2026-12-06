@@ -107,6 +107,9 @@ internal static class DynamicMapsMarkers
         return FastTravel.MapKeys().FirstOrDefault(k => string.Equals(FastTravel.MapName(k), name, StringComparison.OrdinalIgnoreCase) || string.Equals(k, name, StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>The transit markers of the map data that are shown (map, destination, place).</summary>
+    internal static readonly HashSet<(string Map, string Target, Vector2 At)> Kept = new HashSet<(string, string, Vector2)>();
+
     private static void BeforeLoadMap(MapDef mapDef)
     {
         try
@@ -124,8 +127,18 @@ internal static class DynamicMapsMarkers
                     continue;
                 }
 
+                // a way that was moved (Transit Editor) is not where the map data has it: that marker goes, ours is drawn at the point
+                var points = FastTravel.ServerPoints.Where(p => target != null && string.Equals(p.From, here, StringComparison.OrdinalIgnoreCase) && string.Equals(p.To, target, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (points.Count > 0 && !points.Any(p => Vector2.Distance(new Vector2(p.Position.x, p.Position.z), new Vector2(marker.Position.x, marker.Position.y)) < 15f))
+                {
+                    mapDef.StaticMarkers.Remove(marker);
+                    removed++;
+                    continue;
+                }
+
                 marker.ShowInRaid = true;
                 kept++;
+                Kept.Add((here, target, new Vector2(marker.Position.x, marker.Position.y)));
             }
 
             if ((kept > 0 || removed > 0) && _staticTransitsLogged++ < 12)
@@ -296,6 +309,11 @@ public class ProMarkerProvider : IDynamicMarkerProvider
             Add(position, looted ? "Body (looted)" : mine ? "Body (shot by you)" : searched ? "Body (searched)" : "Body", looted ? "PRO Looted Body" : mine ? "PRO Killed Body" : "PRO Body", "Markers/skull.png", looted ? gold : mine ? (touched.Any(p => Vector3.Distance(p, position) <= ProMarkers.BodyReach) ? Color.red : gold) : searched ? grey : Color.white);
         }
 
+        foreach (var crate in Airdrops.Landed)
+        {
+            Add(crate, "Airdrop", "PRO Airdrop", "Markers/airdrop.png", Color.white);
+        }
+
         foreach (var marker in ProMarkers.User)
         {
             if (marker.IsLoot && ProMarkers.Bodies.Any(b => Vector3.Distance(b.Position, marker.Position) <= ProMarkers.BodyReach))
@@ -320,6 +338,19 @@ public class ProMarkerProvider : IDynamicMarkerProvider
             {
                 Add(door.Middle, string.Join(", ", traders), "Extract", "Markers/door_with_key.png", Color.cyan);
             }
+        }
+
+        // our ways where they start on this map, unless a marker of the map data stands there already (author 2026-12-05: a moved transit was not on the map)
+        var onMap = FastTravel.CurrentMap();
+        foreach (var point in FastTravel.ServerPoints)
+        {
+            if (!string.Equals(point.From, onMap, StringComparison.OrdinalIgnoreCase) || (Plugin.OnlyUsedTransits && !Discovery.KnowsLink(point.From, point.To))
+                || DynamicMapsMarkers.Kept.Any(k => string.Equals(k.Map, onMap, StringComparison.OrdinalIgnoreCase) && string.Equals(k.Target, point.To, StringComparison.OrdinalIgnoreCase) && Vector2.Distance(k.At, new Vector2(point.Position.x, point.Position.z)) < 15f))
+            {
+                continue;
+            }
+
+            Add(point.Position, "Transit to " + FastTravel.MapName(point.To), "Transit", "Markers/transit.png", Color.white);
         }
 
         // the debug mode (an admin, debug on): the transit points of this map and where the ways to it end: green when both points are there (and the way back, if it is expected), yellow when a point is missing

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -265,6 +265,24 @@ internal static class TransitEdit
         return group;
     }
 
+    /// <summary>Moves the start of a way to a point picked on the world map (author 2026-12-05: ways that lie on each other are taken apart this way).</summary>
+    internal static async void MoveTo(string id, string map, string dest, bool twoWay, Vector3 at, float rot, Action done)
+    {
+        try
+        {
+            var body = new { Id = id, Map = map, Dest = dest, X = at.x, Y = at.y, Z = at.z, R = rot, TwoWay = twoWay };
+            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/transit/set", JsonConvert.SerializeObject(body)));
+            Finish(reply, "Transit moved: " + FastTravel.MapName(map) + " to " + FastTravel.MapName(dest) + ".");
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Transits: " + e);
+            NotificationGate.Warn("The transit could not be moved (see the log).");
+        }
+
+        done();
+    }
+
     internal static async void Set(Player player, string id, string map, string dest, bool twoWay, Action done)
     {
         try
@@ -356,6 +374,12 @@ internal static class TransitEdit
         }
     }
 
+    /// <summary>The way from a map to another that starts at this point (within 8 m), or null.</summary>
+    internal static Transit WayAt(string from, string to, Vector3 point) => Cache
+        .Where(t => string.Equals(t.Map, from, StringComparison.OrdinalIgnoreCase) && string.Equals(t.Dest, to, StringComparison.OrdinalIgnoreCase))
+        .Select(t => (Way: t, Away: Vector2.Distance(new Vector2(t.Position.x, t.Position.z), new Vector2(point.x, point.z))))
+        .Where(x => x.Away < 8f).OrderBy(x => x.Away).Select(x => x.Way).FirstOrDefault();
+
     internal static async void Link(string mapA, Vector3 pointA, float rotA, string mapB, Vector3 pointB, float rotB, int mode, Action done)
     {
         LastResult = "NOT saved.";
@@ -363,22 +387,15 @@ internal static class TransitEdit
         {
             async System.Threading.Tasks.Task<bool> One(string from, Vector3 leave, float leaveRot, string to, Vector3 arrive, float arriveRot, bool twoWay, bool random = false)
             {
-                var existing = Cache.FirstOrDefault(t => string.Equals(t.Map, from, StringComparison.OrdinalIgnoreCase) && string.Equals(t.Dest, to, StringComparison.OrdinalIgnoreCase));
-                var set = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/transit/set", JsonConvert.SerializeObject(new { Id = existing?.Id ?? "", Map = from, Dest = to, X = leave.x, Y = leave.y, Z = leave.z, R = leaveRot, TwoWay = twoWay })));
+                // only a way that starts at this very point is changed; else a new one is made (several ways between two maps, author 2026-12-05)
+                var existing = WayAt(from, to, leave);
+                var end = new { X = arrive.x, Y = arrive.y, Z = arrive.z, R = arriveRot, Random = random };
+                var set = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/transit/set", JsonConvert.SerializeObject(new { Id = existing?.Id ?? "", Map = from, Dest = to, X = leave.x, Y = leave.y, Z = leave.z, R = leaveRot, TwoWay = twoWay, Arrival = end })));
                 if (!((bool?)set["Ok"] ?? false))
                 {
                     LastResult = "NOT saved: " + FastTravel.MapName(from) + " > " + FastTravel.MapName(to) + ": " + (string)set["Error"];
                     Plugin.Log("Transit link " + from + " > " + to + " refused by the server: " + (string)set["Error"]);
                     NotificationGate.Warn("Transit " + FastTravel.MapName(from) + " to " + FastTravel.MapName(to) + ": " + (string)set["Error"]);
-                    return false;
-                }
-
-                var arrival = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/transit/arrival", JsonConvert.SerializeObject(new { From = from, To = to, X = arrive.x, Y = arrive.y, Z = arrive.z, R = arriveRot, Random = random })));
-                if (!((bool?)arrival["Ok"] ?? false))
-                {
-                    LastResult = "NOT saved: arrival " + FastTravel.MapName(from) + " > " + FastTravel.MapName(to) + ": " + (string)arrival["Error"];
-                    Plugin.Log("Arrival " + from + " > " + to + " refused by the server: " + (string)arrival["Error"]);
-                    NotificationGate.Warn("Arrival " + FastTravel.MapName(from) + " to " + FastTravel.MapName(to) + ": " + (string)arrival["Error"]);
                     return false;
                 }
 

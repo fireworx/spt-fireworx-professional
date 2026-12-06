@@ -17,6 +17,7 @@ internal static class BushWalk
     private static readonly List<Collider> Switched = new List<Collider>();
     private static GameWorld _scanned;
     private static float _at;
+    private static GameWorld _seen;
 
     private static bool IsBush(Transform t)
     {
@@ -52,6 +53,12 @@ internal static class BushWalk
         }
 
         var world = Singleton<GameWorld>.Instance;
+        if (world != null && !ReferenceEquals(world, _seen) && Plugin.IsInRaid()) // counted from the raid, not from the loading
+        {
+            _seen = world;
+            _at = Time.unscaledTime + 17f; // staggered: each search of the whole scene gets its own moment
+        }
+
         if (world == null || ReferenceEquals(world, _scanned) || !Plugin.IsInRaid() || Time.unscaledTime < _at)
         {
             return;

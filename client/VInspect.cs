@@ -358,7 +358,7 @@ public static partial class VStash
             back.raycastTarget = false;
             var layer = _tip.gameObject.AddComponent<Canvas>();
             layer.overrideSorting = true;
-            layer.sortingOrder = (_canvas.GetComponent<Canvas>()?.sortingOrder ?? 0) + 9;
+            layer.sortingOrder = (_canvas.GetComponent<Canvas>()?.sortingOrder ?? 0) + 40; // above everything of the window, also the case lists and menus (+30)
             var textNode = MessagesPanel.Node(_tip, "text");
             MessagesPanel.Stretch(textNode);
             _tipText = textNode.gameObject.AddComponent<TextMeshProUGUI>();
@@ -374,6 +374,13 @@ public static partial class VStash
         var effects = item != null ? EffectLines(item) : new List<string>();
         var extra = TipItem != null || TipTitle != null ? TipExtra : null;
         var fits = FitsText(item);
+        var protects = item != null ? ArmorOf(item) : null;
+        if (protects != null)
+        {
+            var condition = "Armor class " + protects.Value.Class + (protects.Value.Condition.Length > 0 ? "\n" + protects.Value.Condition : "");
+            extra = string.IsNullOrEmpty(extra) ? condition : condition + "\n" + extra;
+        }
+
         var door = item != null ? KeyDoors.Describe(item) ?? KeyDoors.TagInfo(item) : null;
         if (!string.IsNullOrEmpty(door))
         {
@@ -382,7 +389,13 @@ public static partial class VStash
 
         if (item != null && TipItem == null && IsWished(item))
         {
-            extra = string.IsNullOrEmpty(extra) ? "On your wishlist" : "On your wishlist\n" + extra; // an item of the window: the blue frame is explained
+            if (WishReasons.Stale)
+            {
+                WishlistSync.ReadReasons();
+            }
+
+            var why = "On your wishlist\n" + WishReasons.For(item.TemplateId.ToString()); // the blue frame is explained: why, how many, for what
+            extra = string.IsNullOrEmpty(extra) ? why : why + "\n" + extra;
         }
 
         if (!string.IsNullOrEmpty(fits))
@@ -602,6 +615,14 @@ public static partial class VStash
         if (_stash != null)
         {
             foreach (var item in _stash.Grid.Items.ToList())
+            {
+                yield return item;
+            }
+        }
+
+        else if (_loot != null)
+        {
+            foreach (var item in OtherGrids().SelectMany(g => g.Items.ToList())) // the parts that lie in the searched body or container
             {
                 yield return item;
             }

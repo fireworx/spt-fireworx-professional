@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.Reflection;
 using EFT.InventoryLogic;
@@ -164,5 +164,51 @@ internal sealed class FoldableComponentPatch : ModulePatch
         }
 
         return template.Width - folded.Width;
+    }
+}
+
+/// <summary>
+/// The game writes the state of a component only for item classes that have it of their own: a folded bag, vest or headset was never saved and came unfolded into the next raid (author
+/// 2026-12-05). It is written into the saved item here, the same way a weapon's is.
+/// </summary>
+internal sealed class FoldedSavePatch : ModulePatch
+{
+    protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(EFT.ItemDeserializer), nameof(EFT.ItemDeserializer.GetItemProperties));
+
+    [PatchPostfix]
+    private static void Postfix(Item item, System.Collections.Generic.Dictionary<string, object> __result)
+    {
+        if (__result != null && Foldables.IsFolded(item))
+        {
+            __result["Foldable"] = new System.Collections.Generic.Dictionary<string, object> { { "Folded", true } };
+        }
+    }
+}
+
+/// <summary>The other way round: the saved state is read into the component of the loaded item.</summary>
+internal sealed class FoldedLoadPatch : ModulePatch
+{
+    protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(EFT.ItemDeserializer), "CreateItem", new[] { typeof(Item), typeof(UnparsedData) });
+
+    [PatchPostfix]
+    private static void Postfix(Item item, UnparsedData properties)
+    {
+        try
+        {
+            if (!Foldables.IsFoldableKind(item, out _) || !(properties?.JToken is Newtonsoft.Json.Linq.JObject saved) || !(saved["Foldable"] is Newtonsoft.Json.Linq.JObject foldable))
+            {
+                return;
+            }
+
+            var component = item.GetItemComponent<FoldableComponent>();
+            if (component != null)
+            {
+                component.Folded = (bool?)foldable["Folded"] ?? false;
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.Trace("Fold load: " + e.Message);
+        }
     }
 }

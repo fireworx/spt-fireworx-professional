@@ -127,6 +127,7 @@ internal sealed class DirectStartMenuPatch : ModulePatch
         // the side selection may not be shown at all (PMC only): the map selection is armed as well
         if (!Plugin.IsInRaid())
         {
+            StartMenu.Prepare(__instance);
             StartScreen.OnMenuShown(); // back from a raid: our start screen covers the menu again
         }
 
@@ -356,5 +357,78 @@ internal sealed class DirectStartAcceptPatch : ModulePatch
         }
 
         Plugin.Log("Direct start: the READY button of the final screen did not become usable within 20 s; press it by hand.");
+    }
+}
+
+/// <summary>
+/// Direct start without the screens (author 2026-12-05): "Escape from Tarkov" opens no side selection, map selection or ready screen. PMC and the open map are set and the game's own
+/// "start matching" is called, which is all the last READY does. When anything does not fit, the screens come as before and are clicked through.
+/// </summary>
+internal sealed class DirectStartNoScreensPatch : ModulePatch
+{
+    protected override MethodBase GetTargetMethod()
+    {
+        return AccessTools.Method(typeof(MainMenuShowOperation), nameof(MainMenuShowOperation.method_44));
+    }
+
+    [PatchPrefix]
+    private static bool Prefix(MainMenuShowOperation __instance)
+    {
+        if (!DirectStart.Armed || !Plugin.DirectStartNoScreens)
+        {
+            return true;
+        }
+
+        try
+        {
+            var settings = __instance.raidSettings_0;
+            var all = __instance.iEftSession.LocationSettings.locations.Values.ToList();
+            var open = all
+                .Where(l => l.Enabled && !l.Locked && l.Id != "factory4_night" && l.Id != "Sandbox_high")
+                .ToList();
+            var current = settings.SelectedLocation;
+            // the map selection lists one factory and one Ground Zero: the variant of the last raid counts as that one
+            var listed = current?.Id == "factory4_night" ? "factory4_day" : current?.Id == "Sandbox_high" ? "Sandbox" : current?.Id;
+            var pick = listed != null ? open.FirstOrDefault(l => l.Id == listed) : null;
+            if (pick == null && open.Count == 1)
+            {
+                pick = open[0];
+            }
+
+            // Ground Zero is always the high one; factory goes by the time in the game (day or night map), as at a fast travel
+            var variant = pick?.Id == "Sandbox" ? "Sandbox_high" : pick?.Id == "factory4_day" ? FastTravel.FactoryByTime() : null;
+            if (variant != null)
+            {
+                pick = all.FirstOrDefault(l => l.Id == variant);
+            }
+
+            if (pick == null)
+            {
+                Plugin.Log("Direct start: no single map to take (" + open.Count + " open), the screens are clicked through.");
+                return true;
+            }
+
+            if (pick.Id.StartsWith("factory4", StringComparison.Ordinal))
+            {
+                settings.SelectedDateTime = pick.Id == "factory4_night" ? JsonType.EDateTime.PAST : JsonType.EDateTime.CURR; // as the map selection does for the two
+            }
+
+            DirectStart.Armed = false;
+            DirectStart.MapArmed = false;
+            DirectStart.ReadyArmed = false;
+            DirectStart.AcceptArmed = false;
+            settings.Side = ESideType.Pmc;
+            settings.SelectedLocation = pick;
+            settings.KeyId = null;
+            DirectStart.RaidPending = true;
+            Plugin.Log("TEST direct start: no screens, PMC on " + pick.Id + ", matching starts.");
+            __instance.method_27().HandleExceptions();
+            return false;
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Direct start without screens failed, the screens are used: " + e);
+            return true;
+        }
     }
 }

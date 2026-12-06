@@ -151,6 +151,7 @@ public static partial class VStash
             {
                 _gearSent = flat;
                 Plugin.Log("TEST gear sync: the worn gear is on the server - ok.");
+                WishCameIn(equipment);
             }
             else
             {
@@ -341,7 +342,7 @@ public static partial class VStash
         {
             if (block.Grid != null)
             {
-                return string.Join(";", block.Grid.Items.Select(i => ItemSig(i) + (i.CurrentAddress is GridItemAddress at ? "@" + at.LocationInGrid.x + "," + at.LocationInGrid.y + "," + (int)at.LocationInGrid.r : "")).OrderBy(s => s, StringComparer.Ordinal));
+                return string.Join(";", block.Grid.Items.Select(i => ItemSig(i) + (i.CurrentAddress is GridItemAddress at ? "@" + at.LocationInGrid.x + "," + at.LocationInGrid.y + "," + (int)at.LocationInGrid.r : "") + (Unsearched(i) ? "?" : "")).OrderBy(s => s, StringComparer.Ordinal));
             }
 
             var item = block.Slot?.ContainedItem;
@@ -356,6 +357,9 @@ public static partial class VStash
     private static string ItemSig(Item item)
     {
         var text = item.Id + "|" + item.StackObjectsCount + "|" + (int)item.PinLockState;
+        // folded or unfolded (a stock, a bag): the size changes and the picture is another one (author 2026-12-05: it stayed the old one)
+        var size = item.CalculateCellSize();
+        text += "|" + size.X + "x" + size.Y + (ItemManipulator.CanFold(item, out var foldable) && foldable.Folded ? "f" : "");
         var fill = FillOf(item);
         if (fill != null)
         {
@@ -543,6 +547,9 @@ public static partial class VStash
         KeepProcessGate();
         BodyTick();
         Builder3D.Tick();
+        DropEmptied();
+        SearchTick();
+        LeftOpen();
         if (_redrawPending && Alive)
         {
             Build(false);
@@ -723,6 +730,7 @@ public static partial class VStash
 
             var watch = System.Diagnostics.Stopwatch.StartNew();
             var stash = await StashScreen.OpenForParts();
+            _openedIn = Singleton<GameWorld>.Instance;
             if (stash == null)
             {
                 NotificationGate.Warn("The stash could not be opened, see log.");
@@ -1268,11 +1276,16 @@ public static partial class VStash
             {
                 var items = MessagesPanel.Node(row, "items");
                 MessagesPanel.Horizontal(items, 6f);
-                var ids = new List<string>();
+                // TAKE comes first, in front of the pictures (author 2026-12-05): always at the same place, however many there are
+                if (canTake)
+                {
+                    var take = parcels.Select(p => (string)p["RootId"]).ToList();
+                    MessagesPanel.Button(items, "TAKE", () => TakeFromMessages(take), true, 130f, false);
+                }
+
                 foreach (var parcel in parcels)
                 {
                     var rootId = (string)parcel["RootId"];
-                    ids.Add(rootId);
                     var root = (parcel["Items"] as JArray)?.FirstOrDefault(i => (string)i["_id"] == rootId);
                     var tpl = (string)root?["_tpl"];
                     if (tpl == null)
@@ -1320,12 +1333,6 @@ public static partial class VStash
                         label.alignment = TextAlignmentOptions.BottomRight;
                         label.raycastTarget = false;
                     }
-                }
-
-                if (canTake)
-                {
-                    var take = ids.ToList();
-                    MessagesPanel.Button(items, "TAKE", () => TakeFromMessages(take), true, 130f, false);
                 }
             }
         }
@@ -1427,7 +1434,15 @@ public static partial class VStash
         var row = MessagesPanel.Node(column, "settings choice");
         MessagesPanel.Horizontal(row, 14f);
         MessagesPanel.Button(row, "MOD SETTINGS", () => SubSettings(0), true, 300f, _settingsSub == 0);
-        MessagesPanel.Button(row, "GAME SETTINGS", () => SubSettings(1), true, 300f, _settingsSub == 1);
+        if (Plugin.IsInRaid())
+        {
+            _settingsSub = 0; // in a raid the settings of the game are reached with Esc (author 2026-12-05)
+        }
+        else
+        {
+            MessagesPanel.Button(row, "GAME SETTINGS", () => SubSettings(1), true, 300f, _settingsSub == 1);
+        }
+
         if (_settingsSub == 0)
         {
             StopGameSettings();
@@ -1565,12 +1580,28 @@ public static partial class VStash
             Plugin.LogError("Virtual stash: the carried gear could not be shown: " + e);
         }
 
+        // the containers are shown whole: what stands right of them (loot, stash) gets the rest (author 2026-12-05: the grids were cut off beside the loot)
+        var wanted = area.GetComponent<LayoutElement>();
+        var scroller = scrollContent.parent != null && scrollContent.parent.parent != null ? scrollContent.parent.parent.gameObject : null;
+        if (wanted != null && scroller != null && scroller.transform.parent == body)
+        {
+            var size = scroller.GetComponent<LayoutElement>() ?? scroller.AddComponent<LayoutElement>();
+            size.minWidth = wanted.minWidth + 16f;
+            if (_mode != Mode.Stash)
+            {
+                // beside a searched container the containers take what they need and no more: the loot column gets all the rest (author 2026-12-05: an airdrop, 10 cells wide, was cut off beside empty room)
+                size.preferredWidth = size.minWidth;
+                size.flexibleWidth = 0f;
+            }
+        }
+
         if (_mode != Mode.Stash)
         {
             // a raid: what is searched on the right, or nothing
             var right = MessagesPanel.Node(body, "loot column");
             MessagesPanel.Flexible(right.gameObject, 1f, 1f);
             MessagesPanel.Vertical(right, 8f, new RectOffset(0, 0, 0, 0));
+            MarkerButton(right);
             if (_mode == Mode.Loot && _loot != null)
             {
                 LootPanel(right);
@@ -1817,19 +1848,8 @@ public static partial class VStash
     {
         var item = slot?.ContainedItem;
         int w = dw, h = dh;
-        if (item != null && !fit)
-        {
-            var size = item.CalculateCellSize();
-            if (size.X > dw || size.Y > dh)
-            {
-                fit = true; // a long weapon (with its parts) is scaled into the place of the slot and no longer runs over the next slot (author 2026-12-04)
-            }
-            else
-            {
-                w = Math.Max(dw, size.X);
-                h = Math.Max(dh, size.Y);
-            }
-        }
+        // every worn piece fills the place of its slot: a long weapon is scaled into it (author 2026-12-04), a slim one (a shotgun of one row) no longer fills only the upper half (2026-12-05)
+        fit = true;
 
         Heading(flow, at, (fixedName ?? (item != null ? item.ShortName.Localized() : name)).ToUpperInvariant(), w * CellSize);
         var cell = MessagesPanel.Node(flow.Area, "slot " + name);
@@ -1842,7 +1862,7 @@ public static partial class VStash
         block.Height = h;
         Blocks.Add(block);
         // an empty slot is a grey place, an occupied one has the faint ground of the items
-        cell.gameObject.AddComponent<Image>().color = item == null ? new Color32(110, 110, 108, 70) : new Color32(231, 229, 212, 14);
+        cell.gameObject.AddComponent<Image>().color = item == null ? Blocked(slot) ? new Color32(160, 62, 55, 120) : new Color32(110, 110, 108, 70) : new Color32(231, 229, 212, 14);
         if (item != null)
         {
             DrawAt(block, item, 0, 0, false, true, fit ? w : 0, fit ? h : 0);
@@ -2033,6 +2053,10 @@ public static partial class VStash
         SlotBox(gear, new Vector2(Col(2), -y), S(EquipmentSlot.Eyewear), "Eyewear", 2, 2);
         var dogtagY = y + 26f + armband.H * CellSize + 10f;
         var dog = SlotBox(gear, new Vector2(Col(0), -dogtagY), S(EquipmentSlot.Dogtag), "Tag", 1, 1, "Tag");
+        if (own)
+        {
+            OwnLevel((RectTransform)Blocks[Blocks.Count - 1].transform);
+        }
         y = Math.Max(y + 26f + 2 * CellSize, dogtagY + 26f + dog.H * CellSize) + 12f;
         var sling = SlotBox(gear, new Vector2(Col(0), -y), S(EquipmentSlot.FirstPrimaryWeapon), "On sling", 5, 2, null, false);
         SlotBox(gear, new Vector2(Col(2), -y), S(EquipmentSlot.Holster), "Holster", 2, 2);
@@ -2047,7 +2071,9 @@ public static partial class VStash
         _gearHeight = own ? -secureAt.y + 26f + 2 * CellSize + 12f + 70f : y + 26f + Math.Max(2, Math.Max(back.H, sheath.H)) * CellSize + 20f;
 
         // the containers: the slot box on the left, its grids to the right of it
-        var flow = new Flow { Area = containerArea, X = 8f, MaxHeight = float.MaxValue }; // a little room at the left edge: the mask of the area cut the first letter off
+        // left of the rig and the backpack a square of 4 x 4 cells with their picture, to take them by (author 2026-12-05); the whole column starts behind it
+        var handle = 2f * CellSize + 14f;
+        var flow = new Flow { Area = containerArea, X = 8f + handle, MaxHeight = float.MaxValue };
         void Container(EquipmentSlot which, string name, Flow into = null, Vector2? place = null)
         {
             var f = into ?? flow;
@@ -2055,7 +2081,14 @@ public static partial class VStash
             var item = slot?.ContainedItem;
             if (item is CompoundItem box && box.Grids != null && box.Grids.Length > 0)
             {
-                ContainerUnit(f, box, place);
+                var square = place == null && (which == EquipmentSlot.TacticalVest || which == EquipmentSlot.Backpack);
+                var top = f.Y;
+                ContainerUnit(f, box, place, !square); // the picture is in the square, not once more behind the grids
+                if (square)
+                {
+                    SlotBox(f, new Vector2(f.X - handle, -top), slot, name, 2, 2);
+                    f.Y = Math.Max(f.Y, top + 26f + 2f * CellSize + 10f);
+                }
             }
             else
             {
@@ -2090,7 +2123,7 @@ public static partial class VStash
             Container(EquipmentSlot.Backpack, "Backpack");
             var holder = containerArea.gameObject.GetComponent<LayoutElement>() ?? containerArea.gameObject.AddComponent<LayoutElement>();
             holder.minHeight = holder.preferredHeight = flow.Y + 20f;
-            holder.minWidth = holder.preferredWidth = flow.ColumnWidth + 24f;
+            holder.minWidth = holder.preferredWidth = flow.X + flow.ColumnWidth + 16f;
         }
         catch (Exception e)
         {
@@ -2494,6 +2527,7 @@ public static partial class VStash
         var rows = Math.Max(1, (tpls.Count + cols - 1) / cols);
         var popup = MessagesPanel.Node(_canvas.transform, "case list");
         _menu = popup;
+        OnTop(popup);
         popup.anchorMin = popup.anchorMax = Vector2.zero;
         popup.pivot = new Vector2(0f, 1f);
         var root = (RectTransform)_canvas.transform;
@@ -2767,6 +2801,12 @@ public static partial class VStash
             h = baseH = forceH;
         }
 
+        if (Unsearched(item))
+        {
+            DrawUnknown(block, item, x, y, rotated);
+            return;
+        }
+
         Items[item.Id] = item;
 
         var box = MessagesPanel.Node(block.transform, item.ShortName.Localized());
@@ -2797,7 +2837,7 @@ public static partial class VStash
         image.raycastTarget = false;
         image.enabled = false;
         var view = picture.gameObject.AddComponent<MessagesIcon>();
-        view.Source = EFT.UI.DragAndDrop.ItemViewFactory.LoadItemIcon(item);
+        view.Source = EFT.UI.DragAndDrop.ItemViewFactory.LoadItemIcon(item, 1, StaleIcons.Remove(item.Id)); // made anew after the hands worked on it
         view.Target = image;
         if (item.PinLockState != EItemPinLockState.Free)
         {
@@ -2816,7 +2856,20 @@ public static partial class VStash
             text.raycastTarget = false;
         }
 
-        var fill = FillOf(item);
+        // armor: its class bottom left, the condition as bar and percent, the single parts in the popup (author 2026-12-05)
+        var armor = item is Weapon ? null : ArmorOf(item); // in containers and on the worn slots as well (author 2026-12-05: the helmet showed nothing)
+        if (armor != null)
+        {
+            ClassLabel(box, armor.Value.Class);
+        }
+
+        var rig = armor != null && item is CompoundItem holds && holds.Grids != null && holds.Grids.Length > 0;
+        if (armor != null && armor.Value.Percent >= 0)
+        {
+            ArmorCondition(box, armor.Value.Percent, rig);
+        }
+
+        var fill = armor != null && !rig ? null : FillOf(item); // a rig keeps how full it is
         if (fill != null)
         {
             // fill level / uses left: a small bar at the bottom and "now/max" at the bottom left
@@ -2912,9 +2965,25 @@ public static partial class VStash
             }
         }
 
-        if (IsWished(item))
+        if (IsWished(item) && !QuestWants(item)) // wished and asked by a quest: the quest colour wins (author 2026-12-05)
         {
             AddFrame(box, new Color32(80, 150, 255, 255), 2f, "wishlist frame", false); // wished: a blue frame, everywhere (stash, gear, containers)
+        }
+
+        if (QuestWants(item))
+        {
+            QuestMark(box, item); // an active quest asks for it
+        }
+
+        // a weapon quest takes it as it is: the quest frame like every quest item (author 2026-12-05); no notice for a weapon that still lies on a body
+        if (QuestNotify.HandInFor(item, !InLoot(item)) != null && !QuestWants(item))
+        {
+            QuestMark(box);
+        }
+
+        if (movable && item is AmmoBox emptyBox && emptyBox.Count == 0)
+        {
+            Emptied[item.Id] = item;
         }
     }
 
@@ -3226,7 +3295,7 @@ public static partial class VStash
         // ammunition into a magazine or an ammunition box that takes it and has room
         if (item is Ammo)
         {
-            if (target is Magazine magazine)
+            if ((target as Magazine ?? Inner(target)) is Magazine magazine)
             {
                 return magazine.Count < magazine.Cartridges.MaxCount && magazine.Cartridges.CheckCompatibility(item);
             }
@@ -3481,7 +3550,8 @@ public static partial class VStash
                 if (item is Ammo)
                 {
                     var caliber = CaliberOf(item);
-                    fits = caliber != null && caliber == CaliberOf(weapon);
+                    fits = caliber != null && caliber == CaliberOf(weapon) || Inner(weapon)?.Cartridges.CheckCompatibility(item) == true
+                           || weapon.Chambers != null && weapon.Chambers.Any(c => c.CheckCompatibility(item));
                 }
                 else
                 {
@@ -3510,7 +3580,7 @@ public static partial class VStash
         {
             if (source is Ammo ammo)
             {
-                return target is Magazine mag && mag.Count < mag.Cartridges.MaxCount && mag.Cartridges.GetMaxAddCount(ammo).Succeeded;
+                return (target as Magazine ?? Inner(target)) is Magazine mag && mag.Count < mag.Cartridges.MaxCount && mag.Cartridges.GetMaxAddCount(ammo).Succeeded;
             }
 
             if (!(target is CompoundItem holder))
@@ -3655,6 +3725,11 @@ public static partial class VStash
 
         if (_menuController == null || !ReferenceEquals(controller, _menuController))
         {
+            if (OnHeldWeapon(item, to, controller) || OnHeldWeapon(occupant, from, controller))
+            {
+                return await RunInHands(what, s => ItemManipulator.Swap(item, to, occupant, from, controller, s), (InventoryController)controller);
+            }
+
             return await Run(what, s => ItemManipulator.Swap(item, to, occupant, from, controller, s), controller);
         }
 
@@ -3669,7 +3744,7 @@ public static partial class VStash
             var trial = ItemManipulator.Swap(item, to, occupant, from, controller, true);
             if (trial.Failed)
             {
-                NotificationGate.Warn("It does not work: " + trial.Error);
+                NotificationGate.Warn(Why(trial.Error?.ToString()));
                 return false;
             }
 
@@ -3789,7 +3864,7 @@ public static partial class VStash
             if (result == null || !result.Succeed)
             {
                 Plugin.Log("Virtual stash: " + what + " does not work: " + result?.Error);
-                NotificationGate.Warn("It does not work: " + (result?.Error ?? "no answer"));
+                NotificationGate.Warn(Why(result?.Error?.ToString()));
                 return false;
             }
 
@@ -3877,6 +3952,11 @@ public static partial class VStash
         if (need <= 0)
         {
             NotificationGate.Warn("The magazine is full.");
+            return false;
+        }
+
+        if (!await HandsFor(magazine))
+        {
             return false;
         }
 
@@ -3980,7 +4060,7 @@ public static partial class VStash
     /// <summary>The cartridges of a magazine are put out as stacks: where the magazine lies, otherwise into the stash.</summary>
     private static async Task<bool> UnloadBox(AmmoBox box)
     {
-        var stacks = box.Cartridges.Items.ToList();
+        var stacks = box.Cartridges.Items.Reverse().ToList(); // only the top of the stack can be taken out (author 2026-12-05: "no room")
         if (stacks.Count == 0)
         {
             NotificationGate.Warn("The box is empty.");
@@ -4035,7 +4115,7 @@ public static partial class VStash
             magazine = real;
         }
 
-        var stacks = magazine.Cartridges.Items.ToList();
+        var stacks = magazine.Cartridges.Items.Reverse().ToList(); // from the top
         if (stacks.Count == 0)
         {
             NotificationGate.Warn("The magazine is empty.");
@@ -4219,7 +4299,7 @@ public static partial class VStash
     {
         for (var round = 0; round < 12 && item.CurrentAddress != null && item.StackObjectsCount > 0; round++)
         {
-            var target = grids.SelectMany(g => g.Items.ToList()).Where(x0 => Stacks(x0))
+            var target = Deep(grids).SelectMany(g => g.Items.ToList()).Where(x0 => Stacks(x0))
                 .FirstOrDefault(x => !ReferenceEquals(x, item) && x.TemplateId == item.TemplateId && x.StackObjectsCount < x.StackMaxSize);
             if (target == null)
             {
@@ -4449,6 +4529,11 @@ public static partial class VStash
             return;
         }
 
+        if (item.QuestItem && await TakeQuestItem(item))
+        {
+            return;
+        }
+
         // a container that is open in its own window takes what is Ctrl + clicked elsewhere (author 2026-12-03); the last one opened first
         var openBox = OpenBoxes.AsEnumerable().Reverse().Select(id => Items.TryGetValue(id, out var found) ? found as CompoundItem : null)
             .FirstOrDefault(b => b != null && b.Grids != null && b.Grids.Length > 0 && !ReferenceEquals(b, item) && !LiesIn(item, b) && !LiesIn(b, item));
@@ -4493,7 +4578,7 @@ public static partial class VStash
         {
             for (var round = 0; round < 12 && item.CurrentAddress != null && item.StackObjectsCount > 0; round++)
             {
-                var target = grids.SelectMany(g => g.Items.ToList()).Where(x0 => Stacks(x0))
+                var target = Deep(grids).SelectMany(g => g.Items.ToList()).Where(x0 => Stacks(x0))
                     .FirstOrDefault(t => !ReferenceEquals(t, item) && t.TemplateId == item.TemplateId && t.StackObjectsCount < t.StackMaxSize);
                 if (target == null)
                 {
@@ -4658,8 +4743,42 @@ public static partial class VStash
         }
     }
 
+    /// <summary>A quest item goes into no bag, pocket or key ring: the game has its own place for it, and it goes there wherever it was meant to go (author 2026-12-05).</summary>
+    private static async Task<bool> TakeQuestItem(Item item)
+    {
+        var quest = GamePlayerOwner.MyPlayer?.Profile?.Inventory?.QuestRaidItems;
+        if (quest?.Grids == null || !Plugin.IsInRaid() || LiesIn(item, quest))
+        {
+            return false;
+        }
+
+        foreach (var grid in quest.Grids)
+        {
+            var place = grid.FindFreeSpace(item);
+            if (place == null)
+            {
+                continue;
+            }
+
+            var to = grid.CreateItemAddress(place);
+            var controller = ControllerFor(item, to);
+            if (await Run("take the quest item " + item.ShortName.Localized(), s => ItemManipulator.Move(item, to, controller, s), controller))
+            {
+                NotificationGate.Message("Quest item taken: " + item.ShortName.Localized());
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static async Task<bool> RunMove(string what, Item item, ItemAddress to, ItemController controller)
     {
+        if (item != null && item.QuestItem && await TakeQuestItem(item))
+        {
+            return true;
+        }
+
         var unusable = UnusableForWeaponSlot(item, to);
         if (unusable != null)
         {
@@ -4670,6 +4789,11 @@ public static partial class VStash
 
         if (_menuController == null || !ReferenceEquals(controller, _menuController))
         {
+            if (OnHeldWeapon(item, to, controller))
+            {
+                return await RunInHands(what, s => ItemManipulator.Move(item, to, controller, s), (InventoryController)controller);
+            }
+
             return await Run(what, s => ItemManipulator.Move(item, to, controller, s), controller);
         }
 
@@ -4685,7 +4809,7 @@ public static partial class VStash
             if (trial.Failed)
             {
                 Plugin.Log("Virtual stash: " + what + " does not work: " + trial.Error);
-                NotificationGate.Warn("It does not work: " + trial.Error);
+                NotificationGate.Warn(Why(trial.Error?.ToString()));
                 return false;
             }
 
@@ -4907,6 +5031,99 @@ public static partial class VStash
         }
     }
 
+    /// <summary>Weapons modded in the hands: their picture is generated again at the next drawing (it stayed empty, author 2026-12-05).</summary>
+    private static readonly HashSet<string> StaleIcons = new HashSet<string>();
+
+    /// <summary>A part (not a round) goes on or off the weapon the player holds right now: the game plays that with the hands.</summary>
+    private static bool OnHeldWeapon(Item item, ItemAddress to, ItemController controller)
+    {
+        var player = GamePlayerOwner.MyPlayer;
+        if (player == null || Plugin.NoModAnimation || _bApplying || !(item is Mod) || !ReferenceEquals(controller, player.InventoryController)
+            || !(player.HandsController?.Item is Weapon held))
+        {
+            return false;
+        }
+
+        return Under(item.CurrentAddress?.Container?.ParentItem, held) || Under(to?.Container?.ParentItem, held);
+    }
+
+    private static bool Under(Item item, Item weapon)
+    {
+        for (var step = 0; item != null && step < 12; step++)
+        {
+            if (ReferenceEquals(item, weapon))
+            {
+                return true;
+            }
+
+            item = item.Parent?.Container?.ParentItem;
+        }
+
+        return false;
+    }
+
+    /// <summary>The operation goes through the game's own transaction, so the hands play it. The window is out of sight meanwhile and closes after it.</summary>
+    private static async Task<bool> RunInHands<T>(string what, Func<bool, OperationResult<T>> make, InventoryController controller) where T : IOperationResult
+    {
+        if (_busy)
+        {
+            return false;
+        }
+
+        _busy = true;
+        var done = false;
+        try
+        {
+            var trial = make(true);
+            if (trial.Failed)
+            {
+                Plugin.Log("Virtual stash: " + what + " does not work: " + trial.Error);
+                NotificationGate.Warn(Why(trial.Error?.ToString()));
+                return false;
+            }
+
+            if (_canvas != null)
+            {
+                _canvas.gameObject.SetActive(false);
+            }
+
+            MessagesPanel.LockInput(false);
+            GamePlayerOwner.MyPlayer?.SetInventoryOpened(false);
+            Plugin.Log("TEST mod animation: " + what + " - the hands do it.");
+            if (GamePlayerOwner.MyPlayer?.HandsController?.Item is Weapon held)
+            {
+                StaleIcons.Add(held.Id);
+            }
+            var run = controller.TryRunNetworkTransaction(trial);
+            if (await Task.WhenAny(run, Task.Delay(20000)) != run)
+            {
+                Plugin.LogError("Virtual stash: " + what + ": the hands did not finish in 20 s.");
+            }
+            else if (run.Result.Failed)
+            {
+                NotificationGate.Warn("It did not work: " + run.Result.Error);
+            }
+            else
+            {
+                done = true;
+                StashScreen.Touch();
+                Plugin.Log("TEST mod animation: " + what + " - done.");
+                await SyncStash();
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Virtual stash: " + what + " failed: " + e);
+        }
+        finally
+        {
+            _busy = false;
+        }
+
+        await CloseAsync();
+        return done;
+    }
+
     private static async Task<bool> Run<T>(string what, Func<bool, OperationResult<T>> make, ItemController controller) where T : IOperationResult
     {
         if (_busy)
@@ -4929,7 +5146,7 @@ public static partial class VStash
             if (trial.Failed)
             {
                 Plugin.Log("Virtual stash: " + what + " does not work: " + trial.Error);
-                NotificationGate.Warn("It does not work: " + trial.Error);
+                NotificationGate.Warn(Why(trial.Error?.ToString()));
                 return false;
             }
 
@@ -5033,7 +5250,7 @@ public static partial class VStash
                 }
 
                 var controller = ControllerFor(item, over.CurrentAddress);
-                if (item is Ammo && over is Magazine fillable)
+                if (item is Ammo && (over as Magazine ?? Inner(over)) is Magazine fillable)
                 {
                     return fillable.Cartridges.MaxCount - fillable.Count > 0;
                 }
@@ -5168,6 +5385,11 @@ public static partial class VStash
         if (over != null && !ReferenceEquals(over, item))
         {
             // on another item: stack with it, or put it into it (a case, a bag)
+            if (item is Ammo && Inner(over) is Magazine built)
+            {
+                over = built; // a pump or bolt gun is loaded directly (author 2026-12-05)
+            }
+
             var controller = ControllerFor(item, over.CurrentAddress);
             if (item is Ammo ammo && over is Magazine magazine)
             {
@@ -5175,6 +5397,12 @@ public static partial class VStash
                 if (room <= 0)
                 {
                     NotificationGate.Warn("The magazine is full.");
+                    Redraw();
+                    return false;
+                }
+
+                if (!await HandsFor(magazine))
+                {
                     Redraw();
                     return false;
                 }
@@ -5288,8 +5516,8 @@ public static partial class VStash
         var move = ControllerFor(item, address);
         if (split && item.StackObjectsCount > 1)
         {
-            var one = 1;
-            return await Run("split " + item.ShortName.Localized(), s => ItemManipulator.SplitMax(item, one, address, move, move, s), move);
+            AskSplit(item, address);
+            return true;
         }
 
         return await RunMove("move " + item.ShortName.Localized(), item, address, move);
@@ -5343,7 +5571,27 @@ public static partial class VStash
         return false;
     }
 
-    private static async Task<bool> UseCarried(Item item, Action use) => await Carry(item) && await AfterUse(use);
+    /// <summary>First directly where the item lies (author 2026-12-05); when the game refuses that, it is put into the gear and used from there.</summary>
+    private static async Task<bool> UseCarried(Item item, Action use)
+    {
+        var away = StashHolds(item) || InLoot(item) || RentStashScreen.Holds(item);
+        var inStash = StashHolds(item);
+        if (await AfterUse(use))
+        {
+            if (away)
+            {
+                Plugin.Log("TEST direct use: " + item.ShortName.Localized() + " used where it lies - ok.");
+                if (inStash)
+                {
+                    await SyncStash();
+                }
+            }
+
+            return true;
+        }
+
+        return away && await Carry(item) && await AfterUse(use);
+    }
 
     /// <summary>After eating or healing: a moment for the game to take effect, then the window is drawn anew (it stays open) and the gear goes to the server.</summary>
     private static async Task<bool> AfterUse(Action use)
@@ -5385,6 +5633,7 @@ public static partial class VStash
 
         var menu = MessagesPanel.Node(_canvas.transform, "menu");
         _menu = menu;
+        OnTop(menu);
         menu.anchorMin = menu.anchorMax = Vector2.zero;
         menu.pivot = new Vector2(0f, 1f);
         RectTransformUtility.ScreenPointToLocalPointInRectangle((RectTransform)_canvas.transform, _menuScreen, null, out var local);
@@ -5452,7 +5701,7 @@ public static partial class VStash
             MessagesPanel.Button(menu, toMaxLabel + " (" + maxUnits + ")", async () =>
             {
                 CloseMenu();
-                await AfterUse(() => GamePlayerOwner.MyPlayer.ActiveHealthController.ApplyItem(food, EBodyPart.Common, (float)maxUnits / maxResource));
+                await UseCarried(food, () => GamePlayerOwner.MyPlayer.ActiveHealthController.ApplyItem(food, EBodyPart.Common, (float)maxUnits / maxResource));
             }, true, 230f, false);
         }
 
@@ -5462,7 +5711,7 @@ public static partial class VStash
             MessagesPanel.Button(menu, units == left ? "ALL (" + units + ")" : units + " of " + left, async () =>
             {
                 CloseMenu();
-                await AfterUse(() => GamePlayerOwner.MyPlayer.ActiveHealthController.ApplyItem(food, EBodyPart.Common, (float)amount / maxResource));
+                await UseCarried(food, () => GamePlayerOwner.MyPlayer.ActiveHealthController.ApplyItem(food, EBodyPart.Common, (float)amount / maxResource));
             }, true, 230f, false);
         }
             PlaceMenu(menu);
@@ -5499,6 +5748,7 @@ public static partial class VStash
 
         var menu = MessagesPanel.Node(_canvas.transform, "menu");
         _menu = menu;
+        OnTop(menu);
         menu.anchorMin = menu.anchorMax = Vector2.zero;
         menu.pivot = new Vector2(0f, 1f);
         RectTransformUtility.ScreenPointToLocalPointInRectangle((RectTransform)_canvas.transform, screen, null, out var local);
@@ -5564,7 +5814,7 @@ public static partial class VStash
                     Plugin.Log("Virtual stash: USE of " + foodItem.ShortName.Localized() + " was not offered by the game (" + foodUse.Error + "), it is offered anyway.");
                 }
 
-                Add("USE", async () => { if (!await Carry(foodItem)) { return false; } OpenUseAmount(foodItem); return true; }); // always: a right click on food must give a way to eat it (author 2026-12-03)
+                Add("USE", () => { OpenUseAmount(foodItem); return Task.FromResult(true); }); // always: a right click on food must give a way to eat it (author 2026-12-03)
 
                 if (interactions.IsInteractionAvailable(EItemInfoButton.UseAll).Succeed)
                 {
@@ -5617,7 +5867,16 @@ public static partial class VStash
             }
             else
             {
-                Add(foldable.Folded ? "UNFOLD" : "FOLD", () => Run("fold " + item.ShortName.Localized(), s => ItemManipulator.Fold(foldable, !foldable.Folded, s), ControllerFor(item, null)));
+                Add(foldable.Folded ? "UNFOLD" : "FOLD", async () =>
+                {
+                    var done = await Run("fold " + item.ShortName.Localized(), s => ItemManipulator.Fold(foldable, !foldable.Folded, s), ControllerFor(item, null));
+                    // the new size can arrive a moment after the operation: the whole window is drawn anew then (author 2026-12-05: the tile kept the old size)
+                    await Task.Delay(350);
+                    var size = item.CalculateCellSize();
+                    Plugin.Log("TEST fold redraw: " + item.ShortName.Localized() + " is " + size.X + "x" + size.Y + (foldable.Folded ? " folded" : " unfolded") + ".");
+                    Redraw();
+                    return done;
+                });
             }
         }
 
@@ -5631,14 +5890,30 @@ public static partial class VStash
         // the magazine sitting in a weapon is not a box of its own: unload it from the weapon's menu
         if (item is Weapon armed)
         {
-            foreach (var inside in armed.GetAllItems().OfType<Magazine>().Where(m => m.Count > 0).ToList())
+            if (Inner(armed) is Magazine inner && inner.Count < inner.Cartridges.MaxCount)
+            {
+                Add("LOAD", () => LoadBest(inner)); // the built-in magazine of a pump or bolt gun
+            }
+
+            foreach (var inside in armed.GetAllItems().OfType<Magazine>().Where(m => m.Count > 0 && !ReferenceEquals(m, Inner(armed))).ToList()) // a built-in one stays in the weapon
             {
                 Add("TAKE OUT MAGAZINE (" + inside.Count + ")", () => TakeMagazine(armed, inside));
             }
 
             if (armed.CurrentAddress is SlotItemAddress && StashScreen.CurrentProfile?.Inventory?.Equipment != null && GamePlayerOwner.MyPlayer != null)
             {
-                Add("RELOAD", () => Reload(armed)); // the next magazine with ammunition of the rig, then the backpack
+                if (Inner(armed) is Magazine tube)
+                {
+                    // a built-in magazine is filled, never changed (author 2026-12-05: RELOAD took the attachment out); its rounds come out with UNLOAD
+                    if (tube.Count > 0)
+                    {
+                        Add("UNLOAD", async () => await HandsFor(tube) && await Unload(tube));
+                    }
+                }
+                else
+                {
+                    Add("RELOAD", () => Reload(armed)); // the next magazine with ammunition of the rig, then the backpack
+                }
             }
 
             if (armed.Chambers != null && armed.Chambers.Any(c => c.ContainedItem != null))
@@ -5926,6 +6201,7 @@ public static partial class VStash
         CloseMenu();
         var menu = MessagesPanel.Node(_canvas.transform, "wishlist menu");
         _menu = menu;
+        OnTop(menu);
         menu.anchorMin = menu.anchorMax = Vector2.zero;
         menu.pivot = new Vector2(0f, 1f);
         var root = (RectTransform)_canvas.transform;
@@ -6024,6 +6300,21 @@ public static partial class VStash
         if (place == null)
         {
             foreach (var grid in OtherGrids().Where(g => g != home?.Grid))
+            {
+                var spot = grid.FindFreeSpace(item);
+                if (spot != null)
+                {
+                    other = grid;
+                    place = spot;
+                    break;
+                }
+            }
+        }
+
+        // a full body or box has no cell for the half: it goes into the own gear (author 2026-12-05)
+        if (place == null)
+        {
+            foreach (var grid in CarriedGrids().Where(g => g != home?.Grid))
             {
                 var spot = grid.FindFreeSpace(item);
                 if (spot != null)

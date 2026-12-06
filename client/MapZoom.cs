@@ -3,7 +3,7 @@ using UnityEngine;
 namespace Professional;
 
 /// <summary>
-/// Zoom of the debug world map (author 2026-11-28): the mouse wheel zooms the grid towards the mouse (1 to 8 times), the middle mouse button drags it. The grid sits in a viewport that
+/// Zoom of the debug world map (author 2026-11-28): the mouse wheel zooms the grid towards the mouse (1 to 24 times), the middle mouse button drags it. The grid sits in a viewport that
 /// cuts off what leaves it, so the bars of the map stay clean.
 /// </summary>
 internal sealed class MapZoom : MonoBehaviour
@@ -98,7 +98,7 @@ internal sealed class MapZoom : MonoBehaviour
         if (inside && Mathf.Abs(wheel) > 0.01f)
         {
             var s = Grid.localScale.x;
-            var next = Mathf.Clamp(s * Mathf.Pow(1.2f, wheel), 1f, 8f);
+            var next = Mathf.Clamp(s * Mathf.Pow(1.2f, wheel), 1f, 24f);
             if (RectTransformUtility.ScreenPointToLocalPointInRectangle(Grid, mouse, cam, out var p))
             {
                 Grid.anchoredPosition += new Vector2(p.x, p.y) * (s - next); // the point under the mouse stays under it

@@ -1,4 +1,4 @@
-using SPTarkov.Server.Core.Helpers.Profile;
+﻿using SPTarkov.Server.Core.Helpers.Profile;
 using SPTarkov.Server.Core.Models.Common;
 using SPTarkov.Server.Core.Models.Eft.Common;
 using SPTarkov.Server.Core.Models.Eft.Common.Tables;
@@ -224,6 +224,11 @@ public static class ProBuilds
         var progress = (ProHideout.Prop(pmc, "Quests") as System.Collections.IEnumerable)?.Cast<object>().ToList() ?? [];
         foreach (var (quest, state, _) in ProQuests.AllQuests(sessionId, pmc, quests))
         {
+            if (!ProQuestTrack.Tracked(sessionId, quest.Id.ToString()))
+            {
+                continue;
+            }
+
             if (state != "Started")
             {
                 continue;

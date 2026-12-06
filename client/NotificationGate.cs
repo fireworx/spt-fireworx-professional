@@ -31,6 +31,9 @@ public static class NotificationGate
 
     public static void Message(string text) => Toasts.Add(text, false);
 
+    /// <summary>A notice of a quest: it stays 15 seconds (author 2026-12-05).</summary>
+    public static void Quest(string text) => Toasts.Add(text, false, 15f);
+
     public static void Install()
     {
         try

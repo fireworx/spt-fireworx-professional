@@ -19,7 +19,7 @@ public class ModMetadata : IModMetadata
     public string ModGuid { get; init; } = "com.fireworx.professional";
     public string Name { get; init; } = "PROFESSIONAL";
     public string Author { get; init; } = "FireWorx";
-    public SemanticVersioning.Version Version { get; init; } = new("2.0.0");
+    public SemanticVersioning.Version Version { get; init; } = new("2.1.0");
     public SemanticVersioning.Range SptVersion { get; init; } = new("~4.1.6");
     public bool HasPrepatcher { get; init; }
     public string? Url { get; init; }
@@ -157,6 +157,11 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
             ValueTask.FromResult<object>(jsonUtil.Serialize(ProNeeds.Get(sessionID, profileHelper, hideoutTable, questHelper, jsonUtil, services)) ?? "{}"),
         typeof(UnlockRequest) // body is ignored
     ),
+    new RouteAction<QuestTrackRequest>(
+        "/pro/quests/track",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProQuestTrack.Set(sessionID, payload)) ?? "{}")
+    ),
     new RouteAction(
         "/pro/questzones",
         (_, _, sessionID, _, _) =>
@@ -227,6 +232,16 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
         (_, _, sessionID, _, _) =>
             ValueTask.FromResult<object>(jsonUtil.Serialize(ProWishCraft.List(sessionID, profileHelper)) ?? "{}"),
         typeof(UnlockRequest) // body is ignored
+    ),
+    new RouteAction<BotKeepRequest>(
+        "/pro/bots/save",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProBotKeep.Save(sessionID, payload)) ?? "{}")
+    ),
+    new RouteAction<BotKeepRequest>(
+        "/pro/bots/load",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProBotKeep.Load(sessionID, payload)) ?? "{}")
     ),
     new RouteAction<WishlistSyncRequest>(
         "/pro/wishlist/sync",
@@ -1265,6 +1280,16 @@ public static class ProMail
             {
                 response.Error = "Unknown quest";
                 return response;
+            }
+
+            // the server learns of the hand-in at once, not only when the profile of the raid arrives (author 2026-12-05: a finished quest still stood in the briefing); the raid end writes the same state again
+            var finished = pmc.Quests?.FirstOrDefault(q => q.QId == questId);
+            if (finished != null && finished.Status != SPTarkov.Server.Core.Models.Enums.QuestStatusEnum.Success)
+            {
+                finished.Status = SPTarkov.Server.Core.Models.Enums.QuestStatusEnum.Success;
+                finished.StatusTimers ??= new Dictionary<SPTarkov.Server.Core.Models.Enums.QuestStatusEnum, double>();
+                finished.StatusTimers[SPTarkov.Server.Core.Models.Enums.QuestStatusEnum.Success] = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                ProLog.Info("TEST quest finished: " + request.QuestId + " is marked as done in the server's profile at once - ok.");
             }
 
             var done = Rewarded.GetOrAdd(sessionId.ToString(), _ => []);

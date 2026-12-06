@@ -77,6 +77,12 @@ public sealed class RulesRequest : SPTarkov.Server.Core.Models.Utils.IRequestDat
     /// <summary>The settings Loose and Container Loot Percent of the client (null keeps the last value).</summary>
     public int? LooseLootPercent { get; set; }
     public int? ContainerLootPercent { get; set; }
+    /// <summary>The setting Bot Preload Percent of the client (null keeps the last value).</summary>
+    public int? BotPreload { get; set; }
+    /// <summary>The airdrop settings of the client (null keeps the last value).</summary>
+    public int? AirdropFrequency { get; set; }
+    public int? AirdropMax { get; set; }
+    public int? AirdropFill { get; set; }
     /// <summary>The multiplier of the ammo stacks (setting Ammo Stack Multiplier of the client): Tidy up merges ammo up to the original stack size times this; 0 keeps the last value.</summary>
     public int AmmoStacks { get; set; }
     /// <summary>The multiplier of the barter item stacks (setting Barter Stack Multiplier of the client); Tidy up merges barter items up to this many (1 = they do not stack).</summary>
@@ -176,6 +182,8 @@ public class ProRules(HideoutTable table) : IOnLoad
         var response = new RulesResponse();
         try
         {
+            ProAirdrops.Apply(request.AirdropFrequency, request.AirdropMax, request.AirdropFill);
+
             if (request.KeyUses.HasValue && request.KeyUses.Value != KeyUses)
             {
                 KeyUses = request.KeyUses.Value;
@@ -223,6 +231,11 @@ public class ProRules(HideoutTable table) : IOnLoad
             if (request.LooseLootPercent.HasValue && request.ContainerLootPercent.HasValue)
             {
                 ProAllContainers.SetAmounts(request.LooseLootPercent.Value, request.ContainerLootPercent.Value);
+            }
+
+            if (request.BotPreload.HasValue)
+            {
+                ProBotPreload.Set(request.BotPreload.Value);
             }
 
             if (request.RollingLoot.HasValue)
@@ -496,7 +509,7 @@ public sealed class QuestFirPatch : SPTarkov.Reflection.Patching.AbstractPatch
 
                     foreach (var condition in list)
                     {
-                        if (ProHideout.Prop(condition, "ConditionType")?.ToString() == "HandoverItem" && ProHideout.Prop(condition, "OnlyFoundInRaid") is true)
+                        if (ProHideout.Prop(condition, "ConditionType")?.ToString() is "HandoverItem" or "FindItem" && ProHideout.Prop(condition, "OnlyFoundInRaid") is true)
                         {
                             ProCraft.Set(condition, "OnlyFoundInRaid", false);
                             changed++;
@@ -549,7 +562,8 @@ public class ProQuestRules(IServiceProvider services) : IOnLoad
 
                         foreach (var condition in list)
                         {
-                            if (ProHideout.Prop(condition, "ConditionType")?.ToString() == "HandoverItem"
+                            // also the finding objectives (author 2026-12-05: found in raid is switched off as a whole; the counter of "find N stims" stood still until the raid ended)
+                            if (ProHideout.Prop(condition, "ConditionType")?.ToString() is "HandoverItem" or "FindItem"
                                 && ProHideout.Prop(condition, "OnlyFoundInRaid") is true)
                             {
                                 ProCraft.Set(condition, "OnlyFoundInRaid", false);

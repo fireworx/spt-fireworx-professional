@@ -29,6 +29,8 @@ public sealed class LootMarker
     public double Y { get; set; }
     public double Z { get; set; }
     public string Text { get; set; } = "";
+    /// <summary>A Loot marker belongs to one container ("c:" + its id) or body ("b:" + the id of its equipment).</summary>
+    public string Target { get; set; } = "";
 }
 
 public sealed class LootBody
@@ -268,7 +270,7 @@ public static class ProPersistentLoot
 
                 File.Delete(meta);
                 File.Delete(lootFile);
-                foreach (var extra in new[] { ".doors.json", ".cars.json", ".markers.json", ".bodyitems.json", ".bodytimes.json", ".keydoors.json", ".fueltime", ".loosetimes.json", ".loosefill", ".containerfill" })
+                foreach (var extra in new[] { ".doors.json", ".cars.json", ".markers.json", ".bots.json", ".bodyitems.json", ".bodytimes.json", ".keydoors.json", ".fueltime", ".loosetimes.json", ".loosefill", ".containerfill" })
                 {
                     var old = System.IO.Path.Combine(Dir(profile), Safe(map) + extra);
                     if (File.Exists(old))
@@ -741,7 +743,7 @@ public static class ProPersistentLoot
             var removed = 0;
             foreach (var key in keys)
             {
-                foreach (var extra in new[] { ".meta", ".loot.json", ".doors.json", ".cars.json", ".markers.json", ".bodyitems.json", ".bodytimes.json", ".keydoors.json", ".fueltime", ".loosetimes.json", ".loosefill", ".containerfill" })
+                foreach (var extra in new[] { ".meta", ".loot.json", ".doors.json", ".cars.json", ".markers.json", ".bots.json", ".bodyitems.json", ".bodytimes.json", ".keydoors.json", ".fueltime", ".loosetimes.json", ".loosefill", ".containerfill" })
                 {
                     var file = System.IO.Path.Combine(Dir(profile), key + extra);
                     if (File.Exists(file))

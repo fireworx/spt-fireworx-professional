@@ -52,7 +52,7 @@ internal static class WeaponSway
         }
 
         _movement ??= context.GetType().GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
-            .Where(f => (f.Name.Contains("WalkInertia") || f.Name.Contains("SprintBrakeInertia") || f.Name == "TiltInertia" || f.Name == "_poseInertia" || f.Name == "_currentPoseInertia") && (f.FieldType == typeof(float) || f.FieldType == typeof(Vector2))).ToArray();
+            .Where(f => (f.Name.Contains("WalkInertia") || f.Name.Contains("SprintBrakeInertia") || f.Name == "_poseInertia" || f.Name == "_currentPoseInertia") && (f.FieldType == typeof(float) || f.FieldType == typeof(Vector2))).ToArray();
         foreach (var field in _movement)
         {
             var now = field.GetValue(context);
@@ -74,7 +74,8 @@ internal static class WeaponSway
         var sway = Plugin.WeaponSwayRemoval;
         var inertia = Plugin.WeaponInertiaRemoval;
         var aim = Plugin.InstantAimingPercent;
-        if (sway <= 0 && inertia <= 0 && aim <= 0 && !Plugin.NoWeaponWalkBob)
+        var movement = 100 - Plugin.MovementInertiaPercent; // what is taken away of the inertia of the movement
+        if (sway <= 0 && inertia <= 0 && movement <= 0 && aim <= 0 && !Plugin.NoWeaponWalkBob)
         {
             return;
         }
@@ -98,10 +99,10 @@ internal static class WeaponSway
                 animation.MotionReact.SwayFactors = Scaled(animation.MotionReact, "F", animation.MotionReact.SwayFactors, v => v * (1f - inertia / 100f));
             }
 
-            // the inertia of the movement as well: the weight no longer makes starting, stopping, turning and the sprint brake sluggish
-            if (inertia > 0)
+            // the inertia of the movement (its own slider since 2026-12-05): how sluggish starting, stopping, turning and the sprint brake are with weight
+            if (movement > 0)
             {
-                MovementInertia(player, inertia);
+                MovementInertia(player, movement);
             }
 
             // aiming: from the game's own speed (0 %) to at once (100 %)

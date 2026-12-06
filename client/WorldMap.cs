@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
@@ -452,7 +452,7 @@ internal static class WorldMap
                 {
                     foreach (var door in doorState.Doors.Where(d => string.Equals(d.Map, key, StringComparison.OrdinalIgnoreCase)))
                     {
-                        var names = door.Entries.Where(e => e != DoorBinds.Hideout && (!Plugin.OnlyMetTraders || Discovery.KnowsTrader(e))).Select(doorState.NameOf).ToList();
+                        var names = door.Entries.Where(e => e != DoorBinds.Hideout && (debug || !Plugin.OnlyMetTraders || Discovery.KnowsTrader(e))).Select(doorState.NameOf).ToList(); // the Transit Editor (admin) shows every trader
                         if (names.Count == 0)
                         {
                             continue;
@@ -483,7 +483,9 @@ internal static class WorldMap
             name.rectTransform.offsetMin = new Vector2(8f, 6f);
             name.rectTransform.offsetMax = new Vector2(-8f, -6f);
             var sub = isHere ? (travel ? "START" : "YOU ARE HERE") : visited ? "" : "not visited yet";
-            var traders = string.Join(", ", Discovery.TradersOn(key).Select(ZoneService.TraderName));
+            var traders = string.Join(", ", debug && doorState != null
+                ? doorState.Doors.Where(d => string.Equals(d.Map, key, StringComparison.OrdinalIgnoreCase)).SelectMany(d => d.Entries).Where(e => e != DoorBinds.Hideout).Distinct().Select(doorState.NameOf)
+                : Discovery.TradersOn(key).Select(ZoneService.TraderName));
             if (traders.Length > 0)
             {
                 sub += (sub.Length > 0 ? "\n" : "") + traders;
@@ -677,6 +679,11 @@ internal static class WorldMap
     /// one map and a point of another; then the direction is chosen: there (A to B), back (B to A) or both. The point of the first map becomes where its way leaves and where the way back arrives, the
     /// point of the other map the same the other way round (what the transits of the game do too).
     /// </summary>
+    private static TransitEdit.Transit _moving;
+    private static Vector3 _movingFrom;
+
+    private static float Flat(Vector3 a, Vector3 b) => Vector2.Distance(new Vector2(a.x, a.z), new Vector2(b.x, b.z));
+
     private static void BuildDebug(RectTransform rect, TMP_Text font, Dictionary<string, TileInfo> tiles, InventoryScreen screen)
     {
         var all = TransitEdit.Cache ?? new List<TransitEdit.Transit>();
@@ -901,9 +908,8 @@ internal static class WorldMap
             var mapA = _pickA.Value.Map;
             var mapB = _pickB.Value.Map;
             var nameB = FastTravel.MapName(mapB);
-            TransitEdit.Transit Find(string from, string to) => all.FirstOrDefault(t => string.Equals(t.Map, from, StringComparison.OrdinalIgnoreCase) && string.Equals(t.Dest, to, StringComparison.OrdinalIgnoreCase));
-            var ab = Find(mapA, mapB);
-            var ba = Find(mapB, mapA);
+            var ab = TransitEdit.WayAt(mapA, mapB, _pickA.Value.World);
+            var ba = TransitEdit.WayAt(mapB, mapA, _pickB.Value.World);
             if (_pickB.Value.Text == "Random spawn")
             {
                 info.text = saved + nameA + " > " + nameB + ": the way ends at a random spawn point of " + nameB + " (one way). NEEDS makes the way (if missing) and sets what it asks for.";
@@ -922,6 +928,82 @@ internal static class WorldMap
             random.Button.onClick.AddListener(() => TransitEdit.Link(_pickA.Value.Map, _pickA.Value.World, _pickA.Value.Rot, _pickB.Value.Map, _pickB.Value.World, _pickB.Value.Rot, 4, again));
             both.Button.onClick.RemoveAllListeners();
             both.Button.onClick.AddListener(() => TransitEdit.Link(_pickA.Value.Map, _pickA.Value.World, _pickA.Value.Rot, _pickB.Value.Map, _pickB.Value.World, _pickB.Value.Rot, 3, again));
+        };
+
+        // every way that starts at the picked point, one line each, also when they lie exactly on each other: MOVE (then press the point it shall start at) and DELETE
+        var inner = refresh;
+        RectTransform waysPanel = null;
+        refresh = () =>
+        {
+            if (_moving != null && _pickA != null && string.Equals(_pickA.Value.Map, _moving.Map, StringComparison.OrdinalIgnoreCase) && Flat(_pickA.Value.World, _movingFrom) > 1f)
+            {
+                var way = _moving;
+                _moving = null;
+                TransitEdit.MoveTo(way.Id, way.Map, way.Dest, way.TwoWay, _pickA.Value.World, _pickA.Value.Rot, again);
+            }
+
+            inner();
+            if (waysPanel != null)
+            {
+                UnityEngine.Object.Destroy(waysPanel.gameObject);
+                waysPanel = null;
+            }
+
+            if (_pickA == null || _pickB != null)
+            {
+                return;
+            }
+
+            var here = all.Where(t => string.Equals(t.Map, _pickA.Value.Map, StringComparison.OrdinalIgnoreCase) && Flat(t.Position, _pickA.Value.World) < 8f).OrderBy(t => t.Dest).ToList();
+            // and what ends here (a way of another map whose arrival is this point): shown too, else its line looks like one that starts here
+            var coming = all.Where(t => string.Equals(t.Dest, _pickA.Value.Map, StringComparison.OrdinalIgnoreCase) && t.HasArrival && Flat(t.Arrival, _pickA.Value.World) < 8f).OrderBy(t => t.Map).ToList();
+            var outgoing = here.Count;
+            here.AddRange(coming);
+            if (here.Count == 0)
+            {
+                return;
+            }
+
+            waysPanel = NewRect("WaysHere", rect);
+            waysPanel.anchorMin = new Vector2(0.01f, 0.11f);
+            waysPanel.anchorMax = new Vector2(0.43f, 0.11f + 0.045f * here.Count);
+            waysPanel.offsetMin = waysPanel.offsetMax = Vector2.zero;
+            waysPanel.gameObject.AddComponent<Image>().color = new Color(0.1f, 0.1f, 0.1f, 1f);
+            for (var i = 0; i < here.Count; i++)
+            {
+                var way = here[i];
+                var arrives = i >= outgoing;
+                var line = NewRect("way", waysPanel);
+                line.anchorMin = new Vector2(0f, 1f - (i + 1f) / here.Count);
+                line.anchorMax = new Vector2(1f, 1f - (float)i / here.Count);
+                line.offsetMin = line.offsetMax = Vector2.zero;
+                var name = NewLabel(line, font, (arrives ? "ARRIVES here from " + FastTravel.MapName(way.Map) : "STARTS here to " + FastTravel.MapName(way.Dest)) + (way.TwoWay ? "  (two ways)" : "  (one way)") + (!arrives && _moving?.Id == way.Id ? "  - press the new point" : ""), 15f, arrives ? new Color(0.7f, 0.7f, 0.7f) : Color.white, TextAlignmentOptions.MidlineLeft);
+                name.rectTransform.anchorMin = Vector2.zero;
+                name.rectTransform.anchorMax = new Vector2(0.62f, 1f);
+                name.rectTransform.offsetMin = new Vector2(12f, 0f);
+                name.rectTransform.offsetMax = Vector2.zero;
+                if (arrives)
+                {
+                    continue; // moved and deleted at the point it starts from
+                }
+
+                var move = MakeButton(line, font, _moving?.Id == way.Id ? "CANCEL" : "MOVE", 0.63f, 0.80f);
+                move.Button.onClick.AddListener(() =>
+                {
+                    _moving = _moving?.Id == way.Id ? null : way;
+                    _movingFrom = _pickA?.World ?? way.Position;
+                    refresh?.Invoke();
+                });
+                var drop = MakeButton(line, font, "DELETE", 0.81f, 0.99f);
+                drop.Button.onClick.AddListener(() =>
+                {
+                    if (Asked(way.Id, "Press DELETE again to delete the way to " + FastTravel.MapName(way.Dest) + "."))
+                    {
+                        _moving = null;
+                        TransitEdit.Delete(way.Id, again);
+                    }
+                });
+            }
         };
 
         reset.Button.onClick.AddListener(() =>
@@ -945,6 +1027,37 @@ internal static class WorldMap
             TransitEdit.LastResult = null;
             refresh();
         });
+        // the points lie above the lines of the ways: a line over a point caught the clicks meant for it (author 2026-12-06)
+        var first = tiles.Values.Select(t => t.Rect).FirstOrDefault(r => r != null);
+        if (first != null && first.parent is RectTransform grid)
+        {
+            Canvas.ForceUpdateCanvases();
+            var top = NewRect("PointsOnTop", grid);
+            top.anchorMin = Vector2.zero;
+            top.anchorMax = Vector2.one;
+            top.offsetMin = top.offsetMax = Vector2.zero;
+            top.SetAsLastSibling();
+            foreach (var p in points)
+            {
+                if (p.Dot != null)
+                {
+                    p.Dot.transform.SetParent(top, true);
+                    // the dot was small by the scale of its map: that goes into its size, because choosing a point sets the scale back to one (the points were huge, 2026-12-06)
+                    var dotRect = p.Dot.rectTransform;
+                    var scale = Mathf.Abs(dotRect.localScale.x);
+                    if (scale > 0.00001f)
+                    {
+                        dotRect.sizeDelta *= scale;
+                        dotRect.localScale = Vector3.one;
+                        var outline = p.Dot.GetComponent<Outline>();
+                        if (outline != null)
+                        {
+                            outline.effectDistance *= scale;
+                        }
+                    }
+                }
+            }
+        }
         refresh();
     }
     private static string _rightAsked;
@@ -964,10 +1077,10 @@ internal static class WorldMap
         var a = _pickA.Value;
         var b = _pickB.Value;
         var random = b.Text == "Random spawn";
-        var missing = !(TransitEdit.Cache ?? new List<TransitEdit.Transit>()).Any(t => string.Equals(t.Map, a.Map, StringComparison.OrdinalIgnoreCase) && string.Equals(t.Dest, b.Map, StringComparison.OrdinalIgnoreCase));
+        var missing = TransitEdit.WayAt(a.Map, b.Map, a.World) == null;
         if (!missing || !random && b.Text != "Hideout")
         {
-            TransitNeedsMenu.Open(a.Map, b.Map, again);
+            TransitNeedsMenu.Open(a.Map, b.Map, again, a.World, b.World);
             return;
         }
 
@@ -975,7 +1088,7 @@ internal static class WorldMap
         {
             await TransitEdit.Load();
             again();
-            TransitNeedsMenu.Open(a.Map, b.Map, again);
+            TransitNeedsMenu.Open(a.Map, b.Map, again, a.World, b.World);
         });
     }
 

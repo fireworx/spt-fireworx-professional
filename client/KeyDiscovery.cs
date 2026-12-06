@@ -1,4 +1,5 @@
-using System;
+﻿using System;
+using EFT.InventoryLogic;
 using System.Collections.Generic;
 using EFT;
 using EFT.Interactive;
@@ -36,6 +37,14 @@ internal class KeyDiscoveryPatch : ModulePatch
             // a door that needs a key counts in every state (author 2026-11-25: an unknown door that stands open is known too when looked at)
             if (string.IsNullOrEmpty(key))
             {
+                // the game only says "Locked": say that there is no key for it, and note what it is (author 2026-12-05: safes)
+                if (target.DoorState == EDoorState.Locked && (!Reminded.TryGetValue(target.GetInstanceID(), out var when) || UnityEngine.Time.unscaledTime - when > 20f))
+                {
+                    Reminded[target.GetInstanceID()] = UnityEngine.Time.unscaledTime;
+                    NotificationGate.Message("Locked: no key is set for this one.");
+                    Plugin.Log("TEST locked without key: " + target.GetType().Name + " " + target.name + " (id " + target.Id + ", can be breached " + (target is Door door && door.CanBeBreached) + ").");
+                }
+
                 return;
             }
 
@@ -44,8 +53,17 @@ internal class KeyDiscoveryPatch : ModulePatch
             DynamicMapsCompat.DoorKnown(key, target.transform.position); // this door shows on the map from now on
             if (!Told.Add(key))
             {
+                // a known door says which key it needs whenever it is looked at again (author 2026-12-05); not over and over while one stands there
+                if (locked && (!Reminded.TryGetValue(target.GetInstanceID(), out var at) || UnityEngine.Time.unscaledTime - at > 20f))
+                {
+                    Reminded[target.GetInstanceID()] = UnityEngine.Time.unscaledTime;
+                    NotificationGate.Message("Locked, needs: " + KeyName(key));
+                }
+
                 return;
             }
+
+            Reminded[target.GetInstanceID()] = UnityEngine.Time.unscaledTime;
 
             _ = Tell(key, locked);
         }
@@ -55,24 +73,36 @@ internal class KeyDiscoveryPatch : ModulePatch
         }
     }
 
+    private static readonly Dictionary<int, float> Reminded = new Dictionary<int, float>();
+    private static readonly Dictionary<string, string> Names = new Dictionary<string, string>();
+
+    internal static string KeyName(string key)
+    {
+        if (Names.TryGetValue(key, out var known))
+        {
+            return known;
+        }
+
+        try
+        {
+            var item = Comfort.Common.Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), key, null);
+            var full = item.Name.Localized();
+            var shortName = item.ShortName.Localized();
+            return Names[key] = string.IsNullOrEmpty(full) || full == shortName ? shortName : full + " (" + shortName + ")";
+        }
+        catch (Exception)
+        {
+            return key; // the id alone
+        }
+    }
+
     private static async System.Threading.Tasks.Task Tell(string key, bool locked)
     {
         try
         {
             var reply = Newtonsoft.Json.Linq.JObject.Parse(await RequestHandler.PostJsonAsync("/pro/keys/discover", "{\"KeyId\":\"" + key + "\"}"));
             var already = (bool?)reply["AlreadyKnown"] ?? false; // known from an earlier session: no message again (author 2026-11-28)
-            string name = key;
-            try
-            {
-                var item = Comfort.Common.Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), key, null);
-                var full = item.Name.Localized();
-                var shortName = item.ShortName.Localized();
-                name = string.IsNullOrEmpty(full) || full == shortName ? shortName : full + " (" + shortName + ")";
-            }
-            catch (Exception)
-            {
-                // the id alone
-            }
+            var name = KeyName(key);
 
             Plugin.Log("TEST key discovery: a " + (locked ? "locked" : "open") + " door or container needs " + name + " (" + key + ") - ok.");
             if (!already)
@@ -125,4 +155,72 @@ internal class KeyDiscoveryContainerLookPatch : ModulePatch
 
     [PatchPostfix]
     private static void Postfix(LootableContainer container) => KeyDiscoveryPatch.Handle(container);
+}
+
+/// <summary>The key that is used on a door or container, with the uses it has left when keys wear (author 2026-12-05, always on).</summary>
+internal class KeyUsedPatch : ModulePatch
+{
+    private static string _last;
+    private static float _lastAt;
+
+    protected override MethodBase GetTargetMethod()
+    {
+        return AccessTools.Method(typeof(WorldInteractiveObject), nameof(WorldInteractiveObject.UnlockOperation));
+    }
+
+    [PatchPostfix]
+    private static void Postfix(KeyComponent key, Player player, Diz.LanguageExtensions.Option<UnlockResult> __result)
+    {
+        try
+        {
+            if (key == null || player == null || !player.IsYourPlayer || __result.Failed)
+            {
+                return;
+            }
+
+            var most = key.Template.MaximumNumberOfUsage;
+            var left = most - key.NumberOfUsages;
+            var text = "Key used: " + KeyDiscoveryPatch.KeyName(key.Template.KeyId) + (most <= 0 ? "" : left <= 0 ? " - used up, it is gone" : " - " + left + " of " + most + " use(s) left");
+            if (text == _last && UnityEngine.Time.unscaledTime - _lastAt < 3f)
+            {
+                return;
+            }
+
+            _last = text;
+            _lastAt = UnityEngine.Time.unscaledTime;
+            NotificationGate.Message(text);
+            Plugin.Log("TEST key used: " + text);
+        }
+        catch (Exception e)
+        {
+            Plugin.Trace("Key used: " + e.Message);
+        }
+    }
+}
+
+/// <summary>Everything that can be locked goes through this one (trunks, safes and whatever else is neither door nor container): the same notices there (author 2026-12-05: a safe on Ground Zero).</summary>
+internal class KeyDiscoveryAnyLookPatch : ModulePatch
+{
+    private static readonly HashSet<int> Noted = new HashSet<int>();
+
+    protected override MethodBase GetTargetMethod()
+    {
+        return AccessTools.Method(typeof(InteractionContextHelper), "GetAvailableActions", new[] { typeof(GamePlayerOwner), typeof(WorldInteractiveObject) });
+    }
+
+    [PatchPostfix]
+    private static void Postfix(WorldInteractiveObject worldInteractiveObject)
+    {
+        if (worldInteractiveObject == null || worldInteractiveObject.DoorState != EDoorState.Locked)
+        {
+            return;
+        }
+
+        if (Noted.Add(worldInteractiveObject.GetInstanceID()))
+        {
+            Plugin.Log("TEST locked thing looked at: " + worldInteractiveObject.GetType().Name + " " + worldInteractiveObject.name + " (id " + worldInteractiveObject.Id + ", key " + (string.IsNullOrEmpty(worldInteractiveObject.KeyId) ? "none" : worldInteractiveObject.KeyId) + ").");
+        }
+
+        KeyDiscoveryPatch.Handle(worldInteractiveObject);
+    }
 }

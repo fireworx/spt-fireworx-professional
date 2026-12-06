@@ -1233,7 +1233,7 @@ internal static class HideoutHub
                     Window("FILTERS", StationsWindow.Open, area, null, area);
                     break;
                 case 20:
-                    Window("CRAFT", HideoutCraft.Open, area, v => CraftView(v, area), area);
+                    // the farm makes its coins by itself from the graphics cards: there is nothing to craft (author 2026-12-05)
                     Window("FARM", StationsWindow.Open, area, null, area);
                     break;
                 case 9:

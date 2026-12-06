@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using SPTarkov.Server.Core.Helpers.Profile;
 using SPTarkov.Server.Core.Models.Common;
 using SPTarkov.Server.Core.Models.Spt.Tables;
@@ -209,6 +209,11 @@ public static class ProNeeds
 
             foreach (var (quest, state, suffix) in ProQuests.AllQuests(sessionId, pmc, quests))
             {
+                if (!ProQuestTrack.Tracked(sessionId, quest.Id.ToString()))
+                {
+                    continue; // not tracked (author 2026-12-05)
+                }
+
                 if (state != "Started")
                 {
                     continue;
@@ -356,6 +361,11 @@ public static class ProNeeds
             var inCases = 0;
             foreach (var (quest, state, suffix) in ProQuests.AllQuests(sessionId, pmc, quests))
             {
+                if (!ProQuestTrack.Tracked(sessionId, quest.Id.ToString()))
+                {
+                    continue; // not tracked (author 2026-12-05)
+                }
+
                 if (state != "Started")
                 {
                     continue;

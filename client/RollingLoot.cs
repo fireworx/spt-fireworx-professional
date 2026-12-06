@@ -99,22 +99,17 @@ internal static class RollingLoot
     private static bool _filling;
 
     // once per raid: the containers, and what each holds before the player touches it; something else put in later makes it the player's
-    private static void Watch()
+    private static void Watch(LootableContainer c)
     {
-        Containers = UnityEngine.Object.FindObjectsOfType<LootableContainer>(true).Where(c => c != null && c.ItemOwner?.RootItem != null && !string.IsNullOrEmpty(c.Id)).ToList();
-        foreach (var container in Containers)
+        var before = new HashSet<string>(c.ItemOwner.RootItem.GetAllItems().Select(i => (string)i.Id));
+        c.ItemOwner.AddItemEvent += args =>
         {
-            var c = container;
-            var before = new HashSet<string>(c.ItemOwner.RootItem.GetAllItems().Select(i => (string)i.Id));
-            c.ItemOwner.AddItemEvent += args =>
+            var me = Singleton<GameWorld>.Instance?.MainPlayer;
+            if (!_filling && me != null && me.IsInventoryOpened && args.Item != null && !before.Contains(args.Item.Id))
             {
-                var me = Singleton<GameWorld>.Instance?.MainPlayer;
-                if (!_filling && me != null && me.IsInventoryOpened && args.Item != null && !before.Contains(args.Item.Id))
-                {
-                    SeenStore.Add("own:" + c.Id);
-                }
-            };
-        }
+                SeenStore.Add("own:" + c.Id);
+            }
+        };
     }
 
     // each asked container is emptied and gets the content it has in the fresh map
@@ -253,10 +248,43 @@ internal static class RollingLoot
         }
 
         _setUpAt = Time.unscaledTime + 20f;
+        if (Plugin.Instance != null)
+        {
+            Plugin.Instance.StartCoroutine(Note(_world));
+        }
+    }
+
+    // the doors in one frame, the containers over the next ones (author 2026-12-05: it held the game for 0.3 s)
+    private static System.Collections.IEnumerator Note(GameWorld world)
+    {
         _doors = UnityEngine.Object.FindObjectsOfType<Door>(true).Where(d => d != null && !string.IsNullOrEmpty(d.KeyId)).ToList();
-        Watch();
-        _setUp = Containers.Count > 0;
-        Plugin.Log("TEST rolling loot: " + Containers.Count + " container(s) and " + _doors.Count + " door(s) with a key noted - ok.");
+        yield return null;
+        var found = UnityEngine.Object.FindObjectsOfType<LootableContainer>(true).Where(c => c != null && c.ItemOwner?.RootItem != null && !string.IsNullOrEmpty(c.Id)).ToList();
+        var slice = System.Diagnostics.Stopwatch.StartNew();
+        foreach (var container in found)
+        {
+            if (slice.Elapsed.TotalMilliseconds > 3.0)
+            {
+                yield return null;
+                slice.Restart();
+                if (!ReferenceEquals(world, _world))
+                {
+                    yield break;
+                }
+            }
+
+            if (container != null)
+            {
+                Watch(container);
+            }
+        }
+
+        if (ReferenceEquals(world, _world))
+        {
+            Containers = found;
+            _setUp = Containers.Count > 0;
+            Plugin.Log("TEST rolling loot: " + Containers.Count + " container(s) and " + _doors.Count + " door(s) with a key noted - ok.");
+        }
     }
 
     internal static void Tick()

@@ -94,6 +94,8 @@ internal static class QuestMarkers
         return true;
     }
 
+    internal static void QuestsChanged() => _askAt = 0f;
+
     internal static void Tick()
     {
         try

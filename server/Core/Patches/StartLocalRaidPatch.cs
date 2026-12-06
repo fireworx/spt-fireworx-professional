@@ -33,6 +33,11 @@ public sealed class StartLocalRaidPatch : AbstractPatch
 
         try
         {
+            if (response?.LocationLoot != null)
+            {
+                response.LocationLoot = Professional.Server.ProWaveTrim.Trim(response.LocationLoot);
+            }
+
             var serverOwnerSessionId = FikaAdapter.GetRaidOwnerSessionId(sessionId);
             if (!ProService.ShouldApplyProfiRules(serverOwnerSessionId))
             {

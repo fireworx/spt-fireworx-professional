@@ -76,24 +76,15 @@ internal class NoFireInInventoryPatch : ModulePatch
         }
     }
 
-    /// <summary>A slot whose part the weapon cannot do without: a required slot, the grip and the stock.</summary>
-    internal static bool IsVitalSlot(EFT.InventoryLogic.Slot slot)
-    {
-        var id = slot?.ID ?? "";
-        return slot != null && (slot.Required || id.StartsWith("mod_stock", StringComparison.OrdinalIgnoreCase) || id.StartsWith("mod_pistol_grip", StringComparison.OrdinalIgnoreCase));
-    }
+    /// <summary>A slot whose part the weapon cannot do without, as the game itself says it: a required slot (author 2026-12-05: "ask the original system"; stock and grip are no longer added by us).</summary>
+    internal static bool IsVitalSlot(EFT.InventoryLogic.Slot slot) => slot != null && slot.Required;
 
     /// <summary>The names of the vital parts a weapon lacks; empty when it is complete.</summary>
     internal static string MissingPartsOf(EFT.InventoryLogic.Weapon weapon)
     {
         var names = new System.Collections.Generic.List<string>();
-        foreach (var slot in weapon.AllSlots)
+        foreach (var slot in weapon.MissingVitalParts) // the game's own answer
         {
-            if (slot.ContainedItem != null || !IsVitalSlot(slot))
-            {
-                continue;
-            }
-
             var id = slot.ID ?? "";
             names.Add(id.StartsWith("mod_", StringComparison.OrdinalIgnoreCase) ? id.Substring(4).Replace("_", " ") : id);
         }

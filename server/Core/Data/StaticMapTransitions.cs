@@ -37,6 +37,14 @@ public static class StaticMapTransitions
             }
         }
 
+        // a way with an end of its own (Transit Editor) goes there, before everything about the pair of maps
+        var way = state.TransitState;
+        if (way?.ExitName != null && ProTransits.OwnArrivals.TryGetValue(way.ExitName, out var own) && ProLocations.NormaliseMapName(way.ToMap) == location)
+        {
+            ProLog.Info("TEST transit arrival: way " + way.ExitName + " ends at its own place" + (own.Random ? " (random spawn)" : "") + " on " + location + " - ok.");
+            return own.Random ? null : new ManualSpawnPoint { X = own.X, Y = own.Y, Z = own.Z, Rotation = own.R };
+        }
+
         // if we cannot map the exit directly to a spawn location, we fall back to the below switch.
         if (GetTransitSpecificSpawnLocation(state, location, out var customTransitSpawn))
         {

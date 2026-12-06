@@ -116,6 +116,105 @@
       "Z": 202.38629,
       "R": 331.17947,
       "Size": 2
+    },
+    {
+      "Id": "SPOT_924EF0",
+      "Map": "interchange",
+      "X": 274.3,
+      "Y": 23.279999,
+      "Z": 395.93,
+      "R": 0,
+      "Size": 0
+    },
+    {
+      "Id": "SPOT_339755",
+      "Map": "customs",
+      "X": -335.24,
+      "Y": 2.11,
+      "Z": -205.68,
+      "R": 0,
+      "Size": 0
+    },
+    {
+      "Id": "SPOT_42363D",
+      "Map": "interchange",
+      "X": 263.1,
+      "Y": 24.1,
+      "Z": -444.4,
+      "R": 0,
+      "Size": 0
+    },
+    {
+      "Id": "SPOT_809EE4",
+      "Map": "streets",
+      "X": 286.67078,
+      "Y": 3.3935013,
+      "Z": 505.53998,
+      "R": 0,
+      "Size": 0
+    },
+    {
+      "Id": "SPOT_790101",
+      "Map": "woods",
+      "X": -667.58307,
+      "Y": 9.517731,
+      "Z": 134.60043,
+      "R": 258.63113,
+      "Size": 2
+    },
+    {
+      "Id": "SPOT_3190E5",
+      "Map": "customs",
+      "X": 192.66653,
+      "Y": 4.200531,
+      "Z": -259.14343,
+      "R": 218.77124,
+      "Size": 2
+    },
+    {
+      "Id": "SPOT_E9B869",
+      "Map": "streets",
+      "X": -181.86172,
+      "Y": 0.4878253,
+      "Z": 47.941666,
+      "R": 282.28082,
+      "Size": 2
+    },
+    {
+      "Id": "SPOT_DE45D8",
+      "Map": "streets",
+      "X": -2.4460516,
+      "Y": 2.1133633,
+      "Z": 458.4378,
+      "R": 13.02152,
+      "Size": 2
+    },
+    {
+      "Id": "SPOT_E1858B",
+      "Map": "customs",
+      "X": -337.02045,
+      "Y": -0.42604688,
+      "Z": -87.46493,
+      "R": 308.76004,
+      "Size": 2
+    },
+    {
+      "Id": "SPOT_652260",
+      "Map": "customs",
+      "X": -336.1898,
+      "Y": 0.87988555,
+      "Z": -200.10118,
+      "R": 264.02792,
+      "Size": 0
+    },
+    {
+      "Id": "SPOT_7CA81E",
+      "Map": "interchange",
+      "X": -318.782,
+      "Y": 21.365,
+      "Z": 268.296,
+      "R": 207.341,
+      "Size": 0
     }
   ],
   "Transits": [
@@ -130,7 +229,8 @@
       "TwoWay": true,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_605177",
@@ -143,7 +243,8 @@
       "TwoWay": true,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_B97C46",
@@ -156,7 +257,8 @@
       "TwoWay": true,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_E72D39",
@@ -169,7 +271,8 @@
       "TwoWay": true,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_FA3407",
@@ -182,7 +285,8 @@
       "TwoWay": true,
       "Deleted": false,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_019A7A",
@@ -195,7 +299,8 @@
       "TwoWay": true,
       "Deleted": false,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_LH_SL",
@@ -208,7 +313,8 @@
       "TwoWay": true,
       "Deleted": false,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_SL_LH",
@@ -221,7 +327,8 @@
       "TwoWay": true,
       "Deleted": false,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_00D6D7",
@@ -234,7 +341,8 @@
       "TwoWay": true,
       "Deleted": false,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_DBC4C3",
@@ -247,7 +355,8 @@
       "TwoWay": true,
       "Deleted": false,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_53258B",
@@ -260,7 +369,8 @@
       "TwoWay": true,
       "Deleted": false,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_10E136",
@@ -273,7 +383,8 @@
       "TwoWay": true,
       "Deleted": false,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_180B83",
@@ -286,7 +397,8 @@
       "TwoWay": true,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_59BCF8",
@@ -299,7 +411,8 @@
       "TwoWay": true,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_77D6CB",
@@ -310,9 +423,10 @@
       "Z": -205.68,
       "R": 0,
       "TwoWay": true,
-      "Deleted": false,
+      "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_5F0BBB",
@@ -323,9 +437,10 @@
       "Z": 395.93,
       "R": 0,
       "TwoWay": true,
-      "Deleted": false,
+      "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_B32887",
@@ -336,9 +451,10 @@
       "Z": 505.53998,
       "R": 0,
       "TwoWay": true,
-      "Deleted": false,
+      "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_BE27ED",
@@ -349,9 +465,10 @@
       "Z": -444.4,
       "R": 0,
       "TwoWay": true,
-      "Deleted": false,
+      "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_9FFBB5",
@@ -364,7 +481,8 @@
       "TwoWay": true,
       "Deleted": false,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_CD52BA",
@@ -377,7 +495,8 @@
       "TwoWay": true,
       "Deleted": false,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_SL_RS",
@@ -390,7 +509,8 @@
       "TwoWay": true,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_RS_SL",
@@ -403,7 +523,8 @@
       "TwoWay": true,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_5A386F",
@@ -416,7 +537,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_87A6CE",
@@ -429,7 +551,8 @@
       "TwoWay": true,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_957A55",
@@ -442,7 +565,8 @@
       "TwoWay": true,
       "Deleted": false,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_52BFD1",
@@ -455,7 +579,8 @@
       "TwoWay": true,
       "Deleted": false,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_SL_CU",
@@ -468,7 +593,8 @@
       "TwoWay": true,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_E8B6C3",
@@ -481,7 +607,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_3F15AE",
@@ -494,7 +621,8 @@
       "TwoWay": true,
       "Deleted": false,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_782347",
@@ -507,7 +635,8 @@
       "TwoWay": true,
       "Deleted": false,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_8F511E",
@@ -520,7 +649,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_5BCA71",
@@ -533,7 +663,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_1268A2",
@@ -546,7 +677,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_D1D75D",
@@ -559,7 +691,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_A23A27",
@@ -572,7 +705,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_54466E",
@@ -585,7 +719,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_HX_gate0",
@@ -598,7 +733,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_HX_gateo",
@@ -611,7 +747,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_HX_gate3",
@@ -624,7 +761,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_HX_gatem",
@@ -637,7 +775,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_HX_cellars",
@@ -650,7 +789,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_D4F250",
@@ -663,7 +803,8 @@
       "TwoWay": true,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_7B788E",
@@ -676,7 +817,8 @@
       "TwoWay": true,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_FC_LA",
@@ -689,7 +831,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_LA_ST",
@@ -702,7 +845,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_ST_LA",
@@ -715,7 +859,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_2376E5",
@@ -728,7 +873,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_40E085",
@@ -741,7 +887,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_8706D4",
@@ -754,7 +901,8 @@
       "TwoWay": true,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_FD70CE",
@@ -767,7 +915,8 @@
       "TwoWay": true,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_6FD94F",
@@ -780,7 +929,8 @@
       "TwoWay": true,
       "Deleted": false,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_4DE27E",
@@ -793,7 +943,8 @@
       "TwoWay": true,
       "Deleted": false,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_986FA7",
@@ -806,7 +957,8 @@
       "TwoWay": true,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_3BCFC5",
@@ -819,7 +971,8 @@
       "TwoWay": true,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_7C1EF9",
@@ -832,7 +985,8 @@
       "TwoWay": true,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_E3E180",
@@ -844,8 +998,9 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": false,
-      "Size": 0,
-      "Needs": null
+      "Size": 2,
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_7BF1F5",
@@ -858,7 +1013,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_0A3E1F",
@@ -871,7 +1027,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_D7C78C",
@@ -884,7 +1041,8 @@
       "TwoWay": true,
       "Deleted": false,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_29ED4E",
@@ -897,7 +1055,8 @@
       "TwoWay": true,
       "Deleted": false,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_541DEB",
@@ -910,7 +1069,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 2,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_9955E7",
@@ -923,7 +1083,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 2,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_D5EBB9",
@@ -936,7 +1097,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 2,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_3D8C83",
@@ -949,7 +1111,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 2,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_B61225",
@@ -962,7 +1125,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 2,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_6CED25",
@@ -975,7 +1139,8 @@
       "TwoWay": false,
       "Deleted": false,
       "Size": 2,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_58E6D8",
@@ -992,8 +1157,13 @@
         {
           "Tpl": "679b9819a2f2dd4da9023512",
           "Count": 1
+        },
+        {
+          "Tpl": "68f1ad32317cc52f4c0b6fae",
+          "Count": 1
         }
-      ]
+      ],
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_A1BD51",
@@ -1008,10 +1178,15 @@
       "Size": 0,
       "Needs": [
         {
-          "Tpl": "5c94bbff86f7747ee735c08f",
+          "Tpl": "65711b07a330b8c9060f7b01",
+          "Count": 1
+        },
+        {
+          "Tpl": "6738034e9d22459ad7cd1b81",
           "Count": 1
         }
-      ]
+      ],
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_841C90",
@@ -1024,7 +1199,8 @@
       "TwoWay": false,
       "Deleted": false,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_E5FA05",
@@ -1037,7 +1213,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_E54CF3",
@@ -1050,7 +1227,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_WD_ST",
@@ -1063,7 +1241,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_005078",
@@ -1076,7 +1255,8 @@
       "TwoWay": false,
       "Deleted": false,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_711601",
@@ -1093,8 +1273,13 @@
         {
           "Tpl": "5c94bbff86f7747ee735c08f",
           "Count": 1
+        },
+        {
+          "Tpl": "6738034e9d22459ad7cd1b81",
+          "Count": 1
         }
-      ]
+      ],
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_0E0D88",
@@ -1107,7 +1292,8 @@
       "TwoWay": true,
       "Deleted": false,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_F6CCDB",
@@ -1120,7 +1306,8 @@
       "TwoWay": true,
       "Deleted": false,
       "Size": 0,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_1BCCC0",
@@ -1132,8 +1319,9 @@
       "R": 0,
       "TwoWay": true,
       "Deleted": false,
-      "Size": 0,
-      "Needs": null
+      "Size": 2,
+      "Needs": null,
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_09BC76",
@@ -1146,7 +1334,8 @@
       "TwoWay": false,
       "Deleted": true,
       "Size": 0,
-      "Needs": []
+      "Needs": [],
+      "Arrival": null
     },
     {
       "Id": "PRO_CT_08E7BA",
@@ -1159,7 +1348,238 @@
       "TwoWay": false,
       "Deleted": false,
       "Size": 2,
-      "Needs": null
+      "Needs": null,
+      "Arrival": null
+    },
+    {
+      "Id": "PRO_CT_173AA3",
+      "Map": "Customs",
+      "Dest": "Interchange",
+      "X": -336.1898,
+      "Y": 0.87988555,
+      "Z": -200.10118,
+      "R": 264.02792,
+      "TwoWay": true,
+      "Deleted": true,
+      "Size": 0,
+      "Needs": null,
+      "Arrival": null
+    },
+    {
+      "Id": "PRO_CT_145671",
+      "Map": "Interchange",
+      "Dest": "Customs",
+      "X": 274.3,
+      "Y": 23.279999,
+      "Z": 395.93,
+      "R": 0,
+      "TwoWay": true,
+      "Deleted": true,
+      "Size": 0,
+      "Needs": null,
+      "Arrival": null
+    },
+    {
+      "Id": "PRO_CT_1E9748",
+      "Map": "Interchange",
+      "Dest": "Streets",
+      "X": 263.1,
+      "Y": 24.1,
+      "Z": -444.4,
+      "R": 0,
+      "TwoWay": true,
+      "Deleted": true,
+      "Size": 0,
+      "Needs": null,
+      "Arrival": null
+    },
+    {
+      "Id": "PRO_CT_F13457",
+      "Map": "Streets",
+      "Dest": "Interchange",
+      "X": 286.67078,
+      "Y": 3.3935013,
+      "Z": 505.53998,
+      "R": 0,
+      "TwoWay": true,
+      "Deleted": true,
+      "Size": 0,
+      "Needs": null,
+      "Arrival": null
+    },
+    {
+      "Id": "PRO_CT_268C73",
+      "Map": "Customs",
+      "Dest": "Woods",
+      "X": 192.66653,
+      "Y": 4.200531,
+      "Z": -259.14343,
+      "R": 218.77124,
+      "TwoWay": true,
+      "Deleted": false,
+      "Size": 2,
+      "Needs": null,
+      "Arrival": {
+        "X": -667.58307,
+        "Y": 9.517731,
+        "Z": 134.60043,
+        "R": 258.63113,
+        "Random": false
+      }
+    },
+    {
+      "Id": "PRO_CT_EA9825",
+      "Map": "Woods",
+      "Dest": "Customs",
+      "X": -667.58307,
+      "Y": 9.517731,
+      "Z": 134.60043,
+      "R": 258.63113,
+      "TwoWay": true,
+      "Deleted": false,
+      "Size": 2,
+      "Needs": null,
+      "Arrival": {
+        "X": 192.66653,
+        "Y": 4.200531,
+        "Z": -259.14343,
+        "R": 218.77124,
+        "Random": false
+      }
+    },
+    {
+      "Id": "PRO_IC_GZ",
+      "Map": "Interchange",
+      "Dest": "GroundZero",
+      "X": 0,
+      "Y": 0,
+      "Z": 0,
+      "R": 0,
+      "TwoWay": false,
+      "Deleted": true,
+      "Size": 0,
+      "Needs": null,
+      "Arrival": null
+    },
+    {
+      "Id": "PRO_CT_F1FC35",
+      "Map": "Customs",
+      "Dest": "Interchange",
+      "X": -337.02045,
+      "Y": -0.42604688,
+      "Z": -87.46493,
+      "R": 308.76004,
+      "TwoWay": true,
+      "Deleted": false,
+      "Size": 2,
+      "Needs": null,
+      "Arrival": {
+        "X": 274.3,
+        "Y": 23.279999,
+        "Z": 395.93,
+        "R": 0,
+        "Random": false
+      }
+    },
+    {
+      "Id": "PRO_CT_3C7F01",
+      "Map": "Interchange",
+      "Dest": "Customs",
+      "X": 274.3,
+      "Y": 23.279999,
+      "Z": 395.93,
+      "R": 0,
+      "TwoWay": true,
+      "Deleted": false,
+      "Size": 0,
+      "Needs": null,
+      "Arrival": {
+        "X": -337.02045,
+        "Y": -0.42604688,
+        "Z": -87.46493,
+        "R": 308.76004,
+        "Random": false
+      }
+    },
+    {
+      "Id": "PRO_CT_91A34F",
+      "Map": "Interchange",
+      "Dest": "Streets",
+      "X": 263.1,
+      "Y": 24.1,
+      "Z": -444.4,
+      "R": 0,
+      "TwoWay": true,
+      "Deleted": false,
+      "Size": 0,
+      "Needs": null,
+      "Arrival": {
+        "X": -2.4460516,
+        "Y": 2.1133633,
+        "Z": 458.4378,
+        "R": 13.02152,
+        "Random": false
+      }
+    },
+    {
+      "Id": "PRO_CT_47A54D",
+      "Map": "Streets",
+      "Dest": "Interchange",
+      "X": -2.4460516,
+      "Y": 2.1133633,
+      "Z": 458.4378,
+      "R": 13.02152,
+      "TwoWay": true,
+      "Deleted": false,
+      "Size": 2,
+      "Needs": null,
+      "Arrival": {
+        "X": 263.1,
+        "Y": 24.1,
+        "Z": -444.4,
+        "R": 0,
+        "Random": false
+      }
+    },
+    {
+      "Id": "PRO_CT_D8D6F5",
+      "Map": "Customs",
+      "Dest": "Streets",
+      "X": -336.1898,
+      "Y": 0.87988555,
+      "Z": -200.10118,
+      "R": 264.02792,
+      "TwoWay": true,
+      "Deleted": false,
+      "Size": 0,
+      "Needs": null,
+      "Arrival": {
+        "X": 286.67078,
+        "Y": 3.3935013,
+        "Z": 505.53998,
+        "R": 0,
+        "Random": false
+      }
+    },
+    {
+      "Id": "PRO_CT_48F3D3",
+      "Map": "Streets",
+      "Dest": "Customs",
+      "X": 286.67078,
+      "Y": 3.3935013,
+      "Z": 505.53998,
+      "R": 0,
+      "TwoWay": true,
+      "Deleted": false,
+      "Size": 0,
+      "Needs": null,
+      "Arrival": {
+        "X": -336.1898,
+        "Y": 0.87988555,
+        "Z": -200.10118,
+        "R": 264.02792,
+        "Random": false
+      }
     }
   ],
   "Arrivals": [

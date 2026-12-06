@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using BepInEx.Bootstrap;
 using UnityEngine;
@@ -20,9 +20,8 @@ internal static class StartScreen
 
     private static bool _visible;
 
-    /// <summary>The black start screen is shown; never when the setting "Start Screen" is off (the menu of the game is seen as it is).</summary>
-    // with a mod installed that does not work with this one the screen shows also when it is switched off (author 2026-11-29)
-    internal static bool Visible { get => _visible && (Plugin.StartScreenOn || Incompatible.Any); private set => _visible = value; }
+    /// <summary>Our start menu is up: it replaces the main menu of the game, always (author 2026-12-05: no original menu).</summary>
+    internal static bool Visible { get => _visible; private set => _visible = value; }
 
     /// <summary>START was pressed (or the autostart timer ran out): the raid is being started in the background, the briefing takes the screen over.</summary>
     internal static bool Go { get; private set; }
@@ -32,59 +31,28 @@ internal static class StartScreen
     /// <summary>The raid was left through a quest exit (the player confirmed it): back at the menu the next raid starts by itself after a short wait (author 2026-11-27).</summary>
     internal static bool ContinueAfterRaid;
     private static float _timerAt, _goAt;
-    private static bool _firstStart = true, _raidSeen;
+    private static bool _firstStart = true;
 
     /// <summary>Seconds left on the autostart timer, 0 when it does not run.</summary>
     internal static int TimerLeft => _timerAt > 0f ? Mathf.Max(0, Mathf.CeilToInt(_timerAt - Time.unscaledTime)) : 0;
 
-    /// <summary>The character is being created (side, name, voice): the game's own screens must be reachable, so this screen stays away until the menu shows (author 2026-11-26).</summary>
-    internal static bool Creating { get; private set; }
-
-    internal static void Install()
+    /// <summary>START of the game's menu: our start menu.</summary>
+    internal static void Open()
     {
-        var harmony = new HarmonyLib.Harmony("pro.startscreen");
-        var count = 0;
-        foreach (var method in typeof(EFT.CreateProfileOperation).GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly)
-                     .Where(m => m.Name == "ShowSideSelectionScreen" || m.Name == "PrepareCharacterCreationScreen"))
-        {
-            harmony.Patch(method, prefix: new HarmonyLib.HarmonyMethod(typeof(StartScreen), nameof(CharacterCreation)));
-            count++;
-        }
-
-        Plugin.Log("Start screen: the character creation is followed (patched " + count + " method(s)).");
+        Go = false;
+        _timerAt = 0f;
+        _firstStart = true; // the autostart counts from here
+        Visible = true;
+        Plugin.Log("TEST start screen: opened from the game's menu - ok.");
     }
 
-    private static void CharacterCreation()
+    /// <summary>BACK: the game's menu again.</summary>
+    internal static void Back()
     {
-        if (Creating)
-        {
-            return;
-        }
-
-        Creating = true;
         Visible = false;
         Go = false;
         _timerAt = 0f;
-        _firstStart = false;
         Restore();
-        DirectStart.Armed = false;
-        DirectStart.MapArmed = false;
-        DirectStart.ReadyArmed = false;
-        Plugin.Log("Start screen: a character is being created, this screen steps aside until the menu shows.");
-    }
-
-    internal static void Begin()
-    {
-        try
-        {
-            Visible = !Creating;
-            Plugin.Log("Start screen: shown (the first thing of the game), autostart " + (Plugin.StartAutostart ? "on: START is pressed by itself after " + TimerSeconds + " s" : "off") + ".");
-        }
-        catch (Exception e)
-        {
-            Visible = false;
-            Plugin.LogError("Start screen: " + e.Message);
-        }
     }
 
     /// <summary>START (or the timer): the raid is started in the background through the original menu, which the player never sees.</summary>
@@ -97,7 +65,7 @@ internal static class StartScreen
             return;
         }
 
-        if (Creating)
+        if (!StartMenu.Ready)
         {
             return;
         }
@@ -115,40 +83,30 @@ internal static class StartScreen
     internal static void Hide()
     {
         Visible = false;
-        _raidSeen = true;
+        Go = false; // START is used up: left set, the menu after the raid started the next one by itself (author 2026-12-06)
         Restore();
         Plugin.Log("Start screen: the briefing has taken over.");
     }
 
-    /// <summary>After a raid the main menu shows again: our screen covers it (author 2026-11-25: back to our menu after EXIT), no automatic start this time.</summary>
+    /// <summary>The main menu of the game shows: it is seen as it is; only after a quest exit our start menu comes by itself to go on (author 2026-11-27).</summary>
     internal static void OnMenuShown()
     {
         SoftcoreWeight.Reset(); // the settings are established at once (a new character has new templates), and the server learns them
         Plugin.PushRules();
-        if (Creating)
+        if (!Visible)
         {
-            // the character is made and the menu is there: our menu shows now, without an automatic start this time
-            Creating = false;
-            Visible = true;
-            Plugin.Log("Start screen: the character is created, the screen is shown (no autostart).");
-            return;
+            Go = false; // the menu shows without our start menu: nothing is to start by itself
         }
 
-        if (_raidSeen)
+        if (ContinueAfterRaid && Plugin.StartAutostart)
         {
-            _raidSeen = false;
-            Go = false;
-            _timerAt = 0f;
-            Visible = true;
-            Plugin.Log("Start screen: shown again (back from a raid).");
-            if (ContinueAfterRaid && Plugin.StartAutostart)
-            {
-                _timerAt = Time.unscaledTime + 3f;
-                Plugin.Log("TEST quest exit: the next raid starts by itself in 3 s - ok.");
-            }
-
-            ContinueAfterRaid = false;
+            Open();
+            _firstStart = false;
+            _timerAt = Time.unscaledTime + 3f;
+            Plugin.Log("TEST quest exit: the next raid starts by itself in 3 s - ok.");
         }
+
+        ContinueAfterRaid = false;
     }
 
     /// <summary>Called every frame while the screen is shown: the autostart timer, the briefing taking over, and the way out when the start does not work.</summary>
@@ -808,13 +766,14 @@ internal static class StartScreenGui
             return;
         }
 
-        StartScreen.Tick();
-        if (!StartScreen.Visible)
+        if (Plugin.IsInRaid() && !StartScreen.Go)
         {
+            StartScreen.Hide();
             return;
         }
 
-        if (StartScreen.SettingsOpen() || StartScreen.GameSettingsOpen() || StartScreen.ModSettingsOpen())
+        StartScreen.Tick();
+        if (!StartScreen.Visible || StartScreen.SettingsOpen() || StartScreen.GameSettingsOpen() || StartScreen.ModSettingsOpen())
         {
             return;
         }
@@ -892,7 +851,6 @@ internal static class StartScreenGui
                 StartScreen.Exit();
             }
 
-            GUI.Label(new Rect(0f, h - Mathf.Max(30f, h / 30f), w, Mathf.Max(24f, h / 36f)), VersionLabel.Current ?? VersionLabel.Own, new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = Mathf.Max(11, h / 70), font = font, normal = { textColor = new Color32(231, 229, 212, 120) } });
             StartScreen.Credit(h, w, font);
             GUI.color = previous;
             return;
@@ -921,27 +879,26 @@ internal static class StartScreenGui
         }
 
         GUI.enabled = true;
+        if (GUI.Button(new Rect(x, y + bh + 16f, bw, bh), "MOD SETTINGS", button))
+        {
+            StartScreen.OpenModSettings();
+        }
+
+        if (GUI.Button(new Rect(x, y + (bh + 16f) * 2f, bw, bh), "BACK", button))
+        {
+            StartScreen.Back();
+        }
+
+        if (GUI.Button(new Rect(x, y + (bh + 16f) * 3f, bw, bh), "EXIT", button))
+        {
+            StartScreen.Exit();
+        }
 
         var check = new GUIStyle(GUI.skin.toggle) { fontSize = Mathf.Max(14, h / 50), font = StartScreen.GameFont(), normal = { textColor = StartScreen.Ink }, onNormal = { textColor = StartScreen.Ink }, hover = { textColor = StartScreen.Gold }, onHover = { textColor = StartScreen.Gold } };
         var auto = GUI.Toggle(new Rect(x + bw + 18f, y + bh * 0.2f, bw, bh * 0.6f), Plugin.StartAutostart, "  Autostart" + (StartScreen.TimerLeft > 0 ? " (" + StartScreen.TimerLeft + " s)" : ""), check);
         if (auto != Plugin.StartAutostart)
         {
             Plugin.SetStartAutostart(auto);
-        }
-
-        if (GUI.Button(new Rect(x, y + bh + 16f, bw, bh), "SETTINGS", button))
-        {
-            StartScreen.OpenGameSettings();
-        }
-
-        if (GUI.Button(new Rect(x, y + (bh + 16f) * 2f, bw, bh), "MOD SETTINGS", button))
-        {
-            StartScreen.OpenModSettings();
-        }
-
-        if (GUI.Button(new Rect(x, y + (bh + 16f) * 3f, bw, bh), "EXIT", button))
-        {
-            StartScreen.Exit();
         }
 
         // at the very bottom: the versions (SPT and the rest as the menu writes them, and ours; before the menu has made its label only ours)

@@ -14,7 +14,7 @@ namespace Professional;
 
 /// <summary>
 /// Automatic bot cap (author 2026-11-29): the most bots alive on a map that the frame rate allows. The frame rate below the target minus 10 percent for 3 seconds: the cap goes down by 1; at the target for some minutes with the cap used up: up by 1. It needs ABPS (places the bots, sets the cap at the raid
-/// start) and ORBIT (lets far bots sleep). The cap of the game (BotSpawner.MaxBots) is read at every spawn, so it can be changed in the running raid. Every change is also written into the setting
+/// start) (ORBIT, which lets far bots sleep, helps but is not needed since 2026-12-05). The cap of the game (BotSpawner.MaxBots) is read at every spawn, so it can be changed in the running raid. Every change is also written into the setting
 /// Half of the cap is for scavs, the rest (the odd one too) for PMCs (author 2026-11-29): the soft cap of ABPS is set while the raid runs, its settings file keeps its value.
 /// 'Max Bots - map' of ABPS (author 2026-11-29), so it counts directly at the next raid. Raising it only counts at the next spawn, lowering it removes nobody.
 /// Day and night cycle (author 2026-11-30): the cap of the moment follows the clock of the game, the full maximum at 12:00, nothing new at 0:00 (only a few so the map is not empty); it works without
@@ -23,7 +23,6 @@ namespace Professional;
 internal static class BotCap
 {
     private const string Abps = "com.acidphantasm.botplacementsystem";
-    private const string Orbit = "com.chazut.orbit";
     private const float Warmup = 180f;      // the first minutes of a raid load and spawn: not measured
     private const float Quiet = 60f;        // after a change: a lower cap removes nobody, so give it time before the next step
 
@@ -57,9 +56,9 @@ internal static class BotCap
         {
             if (_installed == null)
             {
-                var missing = new[] { Abps, Orbit }.Where(g => !Chainloader.PluginInfos.ContainsKey(g)).ToList();
+                var missing = new[] { Abps }.Where(g => !Chainloader.PluginInfos.ContainsKey(g)).ToList();
                 _installed = missing.Count == 0;
-                Plugin.Log(missing.Count == 0 ? "TEST bots: ABPS and ORBIT are installed - ok." : "Bot cap: off, not installed: " + string.Join(", ", missing) + ".");
+                Plugin.Log(missing.Count == 0 ? "TEST bots: ABPS is installed - ok." : "Bot cap: off, not installed: " + string.Join(", ", missing) + ".");
             }
 
             return _installed.Value;

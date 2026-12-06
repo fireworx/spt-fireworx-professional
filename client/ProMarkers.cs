@@ -24,8 +24,17 @@ internal static class ProMarkers
         /// <summary>"Loot" (set in the loot screen) or "POI" (set on the way); a marker of the first version is called "Marker" and counts as a POI.</summary>
         public string Text = Poi;
 
+        /// <summary>A Loot marker belongs to one container ("c:" + its id) or body ("b:" + the id of its equipment), not to a place (author 2026-12-05).</summary>
+        public string Target = "";
+
         public bool IsLoot => Text == Loot;
     }
+
+    /// <summary>What a Loot marker set now would belong to, and where that is (set by the window that shows it).</summary>
+    internal static string LootTarget;
+    internal static Vector3 LootTargetAt;
+
+    internal static Marker OfTarget(string target) => string.IsNullOrEmpty(target) ? null : User.FirstOrDefault(m => m.IsLoot && m.Target == target);
 
     internal const string Loot = "Loot";
     internal const string Poi = "POI";
@@ -55,7 +64,7 @@ internal static class ProMarkers
 
     internal static JArray Snapshot()
     {
-        return new JArray(User.Select(m => new JObject { ["X"] = m.Position.x, ["Y"] = m.Position.y, ["Z"] = m.Position.z, ["Text"] = m.Text }));
+        return new JArray(User.Select(m => new JObject { ["X"] = m.Position.x, ["Y"] = m.Position.y, ["Z"] = m.Position.z, ["Text"] = m.Text, ["Target"] = m.Target }));
     }
 
     /// <summary>The kept markers and bodies of the map came from the server (at the start of a raid).</summary>
@@ -64,7 +73,7 @@ internal static class ProMarkers
         User.Clear();
         foreach (var m in reply["Markers"] as JArray ?? new JArray())
         {
-            User.Add(new Marker { Position = new Vector3((float)m["X"], (float)m["Y"], (float)m["Z"]), Text = (string)m["Text"] ?? Poi });
+            User.Add(new Marker { Position = new Vector3((float)m["X"], (float)m["Y"], (float)m["Z"]), Text = (string)m["Text"] ?? Poi, Target = (string)m["Target"] ?? "" });
         }
 
         Bodies = (reply["Bodies"] as JArray ?? new JArray()).Select(b => (new Vector3((float)b["X"], (float)b["Y"], (float)b["Z"]), (bool?)b["Mine"] ?? false)).ToList();
@@ -81,7 +90,13 @@ internal static class ProMarkers
             return;
         }
 
-        var near = Near(player.Position, LootScreen);
+        if (LootScreen && string.IsNullOrEmpty(LootTarget))
+        {
+            NotificationGate.Message("Only containers and bodies can be marked.");
+            return;
+        }
+
+        var near = LootScreen ? OfTarget(LootTarget) : Near(player.Position, false);
         if (near != null)
         {
             User.Remove(near);
@@ -89,7 +104,7 @@ internal static class ProMarkers
         }
         else
         {
-            User.Add(new Marker { Position = player.Position, Text = LootScreen ? Loot : Poi });
+            User.Add(new Marker { Position = LootScreen ? LootTargetAt : player.Position, Text = LootScreen ? Loot : Poi, Target = LootScreen ? LootTarget : "" });
             NotificationGate.Message((LootScreen ? "Loot" : "POI") + " marker set.");
         }
 
@@ -202,7 +217,7 @@ internal static class ProMarkers
         var player = GamePlayerOwner.MyPlayer;
         if (_label != null && player != null)
         {
-            _label.text = Near(player.Position, LootScreen) != null ? (LootScreen ? "REMOVE LOOT MARKER" : "REMOVE POI") : (LootScreen ? "MARK LOOT" : "MARK POI");
+            _label.text = (LootScreen ? OfTarget(LootTarget) : Near(player.Position, false)) != null ? (LootScreen ? "REMOVE LOOT MARKER" : "REMOVE POI") : (LootScreen ? "MARK LOOT" : "MARK POI");
         }
     }
 }

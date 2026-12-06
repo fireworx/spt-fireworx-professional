@@ -23,6 +23,17 @@ public sealed class ChooseRaidLocationsPatch : AbstractPatch
     {
         var serverOwnerSessionId = FikaAdapter.GetRaidOwnerSessionId(sessionId);
         RewriteResponse(serverOwnerSessionId, __result);
+        try
+        {
+            foreach (MongoId key in __result?.Locations?.Keys.ToList() ?? [])
+            {
+                __result!.Locations![key] = Professional.Server.ProWaveTrim.Trim(__result.Locations[key]);
+            }
+        }
+        catch (Exception e)
+        {
+            ProLogger.Error($"Trimming the waves failed: {e}");
+        }
     }
 
     private static void RewriteResponse(MongoId sessionId, LocationsGenerateAllResponse response)

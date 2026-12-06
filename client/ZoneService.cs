@@ -563,6 +563,7 @@ public static class ZoneService
     private static readonly Dictionary<string, string> TraderByLabel = new Dictionary<string, string>();
     private static readonly Dictionary<string, object> PortraitJobs = new Dictionary<string, object>();
     private static Dictionary<string, string> TraderAvatars;
+    private static readonly Dictionary<string, float> PortraitRetry = new Dictionary<string, float>();
 
     private static Func<Sprite> PortraitFor(string label)
     {
@@ -578,8 +579,15 @@ public static class ZoneService
     {
         try
         {
+            // a destroyed picture or a loading that gave nothing is tried again, the latter after half a minute
+            if (PortraitJobs.TryGetValue(id, out var old) && (old is Sprite gone && gone == null || old == null && Time.unscaledTime >= (PortraitRetry.TryGetValue(id, out var when) ? when : 0f)))
+            {
+                PortraitJobs.Remove(id);
+            }
+
             if (!PortraitJobs.TryGetValue(id, out var job))
             {
+                PortraitRetry[id] = Time.unscaledTime + 5f;
                 job = StartPortrait(id);
                 PortraitJobs[id] = job;
             }
@@ -606,30 +614,45 @@ public static class ZoneService
     }
 
     /// <summary>The portrait from the server: the picture the trader screen itself uses (/files/trader/avatar/ID).</summary>
+    private static System.Threading.Tasks.Task _avatarList;
+
+    private static async System.Threading.Tasks.Task ReadAvatars()
+    {
+        var reply = Newtonsoft.Json.Linq.JObject.Parse(await RequestHandler.GetJsonAsync("/client/trading/api/traderSettings"));
+        var found = new Dictionary<string, string>();
+        foreach (var entry in reply["data"] as Newtonsoft.Json.Linq.JArray ?? new Newtonsoft.Json.Linq.JArray())
+        {
+            var key = (string)entry["_id"];
+            var avatar = (string)entry["avatar"];
+            if (!string.IsNullOrEmpty(key) && !string.IsNullOrEmpty(avatar))
+            {
+                found[key] = avatar;
+            }
+        }
+
+        TraderAvatars = found;
+    }
+
     private static async System.Threading.Tasks.Task<Sprite> LoadPortrait(string id)
     {
         var paths = new List<string>();
         try
         {
-            // the server knows the file of each trader (vanilla ones are named after the trader, not the id)
-            if (TraderAvatars == null)
-            {
-                TraderAvatars = new Dictionary<string, string>();
-                var reply = Newtonsoft.Json.Linq.JObject.Parse(await RequestHandler.GetJsonAsync("/client/trading/api/traderSettings"));
-                foreach (var entry in reply["data"] as Newtonsoft.Json.Linq.JArray ?? new Newtonsoft.Json.Linq.JArray())
-                {
-                    var key = (string)entry["_id"];
-                    var avatar = (string)entry["avatar"];
-                    if (!string.IsNullOrEmpty(key) && !string.IsNullOrEmpty(avatar))
-                    {
-                        TraderAvatars[key] = avatar;
-                    }
-                }
-            }
+            // the server knows the file of each trader (vanilla ones are named after the trader, not the id); every picture waits for the same list (asked for at the same moment, the second one saw an
+            // empty list, found no file and stayed black, author 2026-12-05)
+            await (_avatarList ??= ReadAvatars());
+        }
+        catch (Exception e)
+        {
+            _avatarList = null; // asked for again the next time
+            Plugin.Trace("Trader portrait: could not read the trader settings: " + e.Message);
+        }
 
-            Plugin.Trace("Trader portrait: the server names " + (TraderAvatars.TryGetValue(id, out var shown) ? shown : "no avatar") + " for " + id
-                + " (" + TraderAvatars.Count + " traders with an avatar).");
-            if (TraderAvatars.TryGetValue(id, out var known))
+        try
+        {
+            Plugin.Trace("Trader portrait: the server names " + (TraderAvatars != null && TraderAvatars.TryGetValue(id, out var shown) ? shown : "no avatar") + " for " + id
+                + " (" + TraderAvatars?.Count + " traders with an avatar).");
+            if (TraderAvatars != null && TraderAvatars.TryGetValue(id, out var known))
             {
                 var full = known.StartsWith("/") ? known : "/" + known;
                 paths.Add(full);
@@ -661,7 +684,11 @@ public static class ZoneService
                 var loaded = converter?.GetMethod("LoadImage", new[] { typeof(Texture2D), typeof(byte[]) })?.Invoke(null, new object[] { texture, bytes });
                 if (loaded is true)
                 {
-                    return Sprite.Create(texture, new Rect(0f, 0f, texture.width, texture.height), new Vector2(0.5f, 0.5f));
+                    // kept out of the clean-up of unused assets (memory cleaners destroyed the portraits and the rows stayed black, author 2026-12-05)
+                    texture.hideFlags = HideFlags.HideAndDontSave;
+                    var made = Sprite.Create(texture, new Rect(0f, 0f, texture.width, texture.height), new Vector2(0.5f, 0.5f));
+                    made.hideFlags = HideFlags.HideAndDontSave;
+                    return made;
                 }
 
                 Plugin.Trace("Trader portrait: " + path + " is not a picture the game can read (" + bytes.Length + " bytes).");
@@ -1003,7 +1030,6 @@ public static class ZoneService
         if (_openFrames > 10 && (group == null || !group.gameObject.activeInHierarchy))
         {
             _traderScreenOpen = false;
-            KnownQuests.Visit(_openTraderId); // also what appeared while the screen was open (a follow-up quest)
             _openFrames = 0;
             _unityLogUntil = Time.realtimeSinceStartup + 5f;
             return;
@@ -1098,7 +1124,6 @@ public static class ZoneService
             _traderScreenOpen = true;
             _openTraderId = traderId;
             _openFrames = 0;
-            KnownQuests.Visit(traderId); // what he offers is known now
             if (Plugin.DebugUnityErrors)
             {
                 _unityLogUntil = Time.realtimeSinceStartup + 900f; // keep forwarding errors while the screen is open

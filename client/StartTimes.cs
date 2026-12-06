@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using Comfort.Common;
 using EFT;
@@ -18,11 +18,63 @@ public static class StartTimes
     private static bool _logReady;
     private static readonly System.Collections.Generic.List<string> Pending = new System.Collections.Generic.List<string>();
 
+    /// <summary>What the game holds in memory right now, for the log (author 2026-12-06: 18 GB before the map is there; the lines show at which step it grows).</summary>
+    internal static string Memory()
+    {
+        try
+        {
+            // asked from Windows: the Process class of this runtime answers 0 (found in the log 2026-12-06)
+            var counters = new Counters { cb = (uint)System.Runtime.InteropServices.Marshal.SizeOf(typeof(Counters)) };
+            if (!GetProcessMemoryInfo(GetCurrentProcess(), out counters, counters.cb))
+            {
+                return "";
+            }
+
+            const double Gb = 1073741824.0;
+            return " [memory " + (counters.WorkingSetSize.ToUInt64() / Gb).ToString("0.0") + " GB in use, " + (counters.PagefileUsage.ToUInt64() / Gb).ToString("0.0") + " GB committed, "
+                   + (GC.GetTotalMemory(false) / Gb).ToString("0.0") + " GB script objects, " + (UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong() / Gb).ToString("0.0") + " GB engine]";
+        }
+        catch (Exception)
+        {
+            return "";
+        }
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct Counters
+    {
+        public uint cb, PageFaultCount;
+        public UIntPtr PeakWorkingSetSize, WorkingSetSize, QuotaPeakPagedPoolUsage, QuotaPagedPoolUsage, QuotaPeakNonPagedPoolUsage, QuotaNonPagedPoolUsage, PagefileUsage, PeakPagefileUsage;
+    }
+
+    [System.Runtime.InteropServices.DllImport("psapi.dll")]
+    private static extern bool GetProcessMemoryInfo(IntPtr process, out Counters counters, uint size);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    private static float _memoryAt;
+
+    /// <summary>Once a minute a line with the memory, so growth over a session can be seen.</summary>
+    internal static void MemoryTick()
+    {
+        if (Time.realtimeSinceStartup < _memoryAt)
+        {
+            return;
+        }
+
+        _memoryAt = Time.realtimeSinceStartup + 60f;
+        if (_logReady)
+        {
+            Plugin.Log("TEST memory: " + (Singleton<GameWorld>.Instance != null ? "in " + Singleton<GameWorld>.Instance.LocationId : "in the menu") + Memory());
+        }
+    }
+
     internal static void Mark(string what)
     {
         var now = Time.realtimeSinceStartup;
         var since = (float)(DateTime.Now - Process.GetCurrentProcess().StartTime).TotalSeconds;
-        var line = "TEST start: " + what + " at " + since.ToString("0.0") + " s after the process start, unity clock " + now.ToString("0.0") + " s (+" + (now - _last).ToString("0.0") + " s since the last mark).";
+        var line = "TEST start: " + what + " at " + since.ToString("0.0") + " s after the process start, unity clock " + now.ToString("0.0") + " s (+" + (now - _last).ToString("0.0") + " s since the last mark)." + Memory();
         _last = now;
         if (!_logReady)
         {

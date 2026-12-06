@@ -44,6 +44,18 @@ public sealed class TransitChange
     public float Size { get; set; }
     /// <summary>What the way needs (items to carry); null = as the shipped data (nothing), an empty list = nothing.</summary>
     public List<TransitNeed>? Needs { get; set; }
+    /// <summary>The arrival of this way alone (author 2026-12-05: several ways between the same two maps, each with its own end); null = the arrival of the pair of maps.</summary>
+    public ArrivalPlace? Arrival { get; set; }
+}
+
+public sealed class ArrivalPlace
+{
+    public float X { get; set; }
+    public float Y { get; set; }
+    public float Z { get; set; }
+    public float R { get; set; }
+    /// <summary>The way ends at a random player spawn point of the map.</summary>
+    public bool Random { get; set; }
 }
 
 /// <summary>Where the player arrives on the destination map when he comes from another map.</summary>
@@ -141,6 +153,8 @@ public sealed class TransitSetRequest : SPTarkov.Server.Core.Models.Utils.IReque
 {
     /// <summary>Empty: a new transit; else the transit to move.</summary>
     public string Id { get; set; } = "";
+    /// <summary>The end of this way; null keeps what it has.</summary>
+    public ArrivalPlace? Arrival { get; set; }
     public string Map { get; set; } = "";
     public string Dest { get; set; } = "";
     public float X { get; set; }
@@ -325,8 +339,20 @@ public static class ProTransits
         ExfilService.RemoveCustomExfil(raid, id);
     }
 
+    /// <summary>The ways that have an arrival of their own, by their id.</summary>
+    internal static readonly Dictionary<string, ArrivalPlace> OwnArrivals = new(StringComparer.OrdinalIgnoreCase);
+
     private static void ApplyTransit(TransitChange change)
     {
+        if (change.Deleted || change.Arrival == null)
+        {
+            OwnArrivals.Remove(change.Id);
+        }
+        else
+        {
+            OwnArrivals[change.Id] = change.Arrival;
+        }
+
         foreach (var raid in Variants(ProLocations.NormaliseMapName(change.Map)))
         {
             ApplyTransitOn(raid, change);
@@ -466,7 +492,13 @@ public static class ProTransits
                     Needs = transit.Requirements.Where(r => r.Type == CustomExfilRequirementType.HasItem).Select(r => new TransitNeed { Tpl = r.Id, Count = r.Count }).ToList(),
                 });
                 var spawn = StaticTransitionsConfig.GetSpawn(pair.Key, dest);
-                if (spawn != null)
+                if (OwnArrivals.TryGetValue(transit.Identifier, out var own))
+                {
+                    all[^1].HasArrival = true;
+                    all[^1].Random = own.Random;
+                    (all[^1].AX, all[^1].AY, all[^1].AZ) = own.Random ? (0f, 0f, 0f) : (own.X, own.Y, own.Z);
+                }
+                else if (spawn != null)
                 {
                     all[^1].AX = (float)spawn.X;
                     all[^1].AY = (float)spawn.Y;
@@ -600,6 +632,10 @@ public static class ProTransits
             existing.R = request.R;
             existing.TwoWay = request.TwoWay;
             existing.Deleted = false;
+            if (request.Arrival != null)
+            {
+                existing.Arrival = request.Arrival; // not given (MOVE): the way keeps the end it has
+            }
             if (existing.Size <= 0f)
             {
                 // made from a free point: its zone keeps that point's size
@@ -611,8 +647,11 @@ public static class ProTransits
 
             // a pair places its points: the departure of the one is the arrival of the other (unless that arrival was set by hand or comes with the shipped data)
             var partner = ExfilsConfig.Maps.TryGetValue(to, out var toEntry) ? toEntry.Transits.FirstOrDefault(t => ProLocations.NormaliseMapName(t.DestinationLocation) == from) : null;
+            if (existing.Arrival == null)
+            {
             AutoArrival(data, from, to, partner == null ? null : new ArrivalChange { X = partner.X, Y = partner.Y, Z = partner.Z, R = partner.RotationY });
             AutoArrival(data, to, from, new ArrivalChange { X = request.X, Y = request.Y, Z = request.Z, R = request.R });
+            }
             Write(data);
             ProLog.Info("TEST transit: " + (string.IsNullOrEmpty(request.Id) ? "made" : "moved") + " " + id + " " + from + " -> " + to + (request.TwoWay ? " (two ways)" : " (one way)") + " by " + sessionId + " - ok.");
             response.Ok = true;

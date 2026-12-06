@@ -37,8 +37,33 @@ public static class WishlistSync
         _due = Time.unscaledTime + 1.5f;
     }
 
+    private static Player _heard;
+    private static float _pushAt = -1f;
+
+    /// <summary>
+    /// Pickups and drops outside the window (author 2026-12-05): a few seconds after the inventory reported a change, the carried gear is compared with the server again (crash safety;
+    /// a wished item that came in updates the wishlist there). No polling: only the events of the inventory.
+    /// </summary>
+    private static void Listen()
+    {
+        var player = Singleton<GameWorld>.Instance?.MainPlayer;
+        if (player != null && !ReferenceEquals(player, _heard) && Plugin.IsInRaid() && player.InventoryController != null)
+        {
+            _heard = player;
+            player.InventoryController.AddItemEvent += _ => _pushAt = Time.unscaledTime + 3f;
+            player.InventoryController.RemoveItemEvent += _ => _pushAt = Time.unscaledTime + 3f;
+        }
+
+        if (_pushAt > 0f && Time.unscaledTime >= _pushAt && !VStash.IsOpen) // an open window sends by itself, at the latest when it closes
+        {
+            _pushAt = -1f;
+            _ = VStash.PushGear();
+        }
+    }
+
     public static void Tick()
     {
+        Listen();
         var world = Singleton<GameWorld>.Instance;
         if (world != null && world != _world && Plugin.IsInRaid())
         {
@@ -75,6 +100,20 @@ public static class WishlistSync
         return type.GetFields(all).FirstOrDefault(f => f.FieldType.Name == "WishlistManager")?.GetValue(profile);
     }
 
+    /// <summary>Reads the needs anew only to know the reasons (nothing of the wishlist is changed).</summary>
+    internal static async void ReadReasons()
+    {
+        WishReasons.Asked();
+        try
+        {
+            await Desired();
+        }
+        catch (Exception e)
+        {
+            Plugin.Trace("Wish reasons: " + e.Message);
+        }
+    }
+
     /// <summary>The items that are missing: from the needs the server lists, with what is carried counted in.</summary>
     private static async Task<List<string>> Desired()
     {
@@ -98,6 +137,7 @@ public static class WishlistSync
             return have + stash;
         }
 
+        WishReasons.Take(reply, Have);
         var list = new List<string>();
         foreach (var station in reply["Stations"] as JArray ?? new JArray())
         {
@@ -173,6 +213,7 @@ public static class WishlistSync
                         var tpl = (string)key["Tpl"];
                         if (Have(tpl, (int?)key["Stash"] ?? 0) + Keyring.Count(tpl) < wanted) // the keys of the ring count too (author 2026-11-29)
                         {
+                            WishReasons.Key(tpl, (string)map["Name"] ?? (string)map["Map"], Have(tpl, (int?)key["Stash"] ?? 0) + Keyring.Count(tpl), wanted);
                             list.Add(tpl);
                         }
                     }
@@ -285,6 +326,11 @@ public static class WishlistSync
                 {
                     Plugin.Trace("Wishlist: could not add " + tpl + " here: " + (e.InnerException ?? e).Message);
                 }
+            }
+
+            if (added.Count > 0 || removed.Count > 0)
+            {
+                VStash.WishesChanged(); // the blue frames of the open window follow at once
             }
 
             Plugin.Log("Wishlist: " + desired.Count + " wanted, " + added.Count + " added, " + removed.Count + " removed.");

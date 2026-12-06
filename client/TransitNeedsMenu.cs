@@ -14,17 +14,17 @@ namespace Professional;
 /// </summary>
 internal static class TransitNeedsMenu
 {
-    internal static void Open(string mapA, string mapB, Action changed)
+    internal static void Open(string mapA, string mapB, Action changed, UnityEngine.Vector3 pointA, UnityEngine.Vector3 pointB)
     {
-        MessagesPanel.Open("WHAT THE WAY NEEDS", "TRANSIT", "SELECT", Groups(mapA, mapB, changed), null, false);
+        MessagesPanel.Open("WHAT THE WAY NEEDS", "TRANSIT", "SELECT", Groups(mapA, mapB, changed, pointA, pointB), null, false);
     }
 
-    private static List<MessagesPanel.Group> Groups(string mapA, string mapB, Action changed)
+    private static List<MessagesPanel.Group> Groups(string mapA, string mapB, Action changed, UnityEngine.Vector3 pointA, UnityEngine.Vector3 pointB)
     {
         var groups = new List<MessagesPanel.Group>();
-        foreach (var (from, to) in new[] { (mapA, mapB), (mapB, mapA) })
+        foreach (var (from, to, point) in new[] { (mapA, mapB, pointA), (mapB, mapA, pointB) })
         {
-            var transit = (TransitEdit.Cache ?? new List<TransitEdit.Transit>()).FirstOrDefault(t => string.Equals(t.Map, from, StringComparison.OrdinalIgnoreCase) && string.Equals(t.Dest, to, StringComparison.OrdinalIgnoreCase));
+            var transit = TransitEdit.WayAt(from, to, point); // the way of the picked point, not just any between the two maps
             var group = new MessagesPanel.Group { Key = from + ">" + to, Name = FastTravel.MapName(from) + " > " + FastTravel.MapName(to) };
             if (transit == null)
             {
@@ -90,6 +90,28 @@ internal static class TransitNeedsMenu
                     MessagesPanel.Close();
                     var all = current.ToList();
                     all.Add(tpl);
+                    TransitEdit.SetNeeds(id, all, changed);
+                    return Task.FromResult(false);
+                },
+            });
+        }
+
+        // keys in the key ring and maps in the map case are not "carried", but are meant too (author 2026-12-05)
+        var carried = new HashSet<string>(LocalTrade.CarriedItems(player).Select(i => i.TemplateId.ToString()));
+        foreach (var (tpl, from) in Keyring.Snapshot().Select(k => (k.Tpl, "key ring")).Concat(MapCase.Snapshot().Select(m => (m, "map case")))
+                     .Where(x => !carried.Contains(x.Item1) && !current.Contains(x.Item1)).GroupBy(x => x.Item1).Select(g => g.First()).OrderBy(x => x.Item2).ThenBy(x => FastTravel.ItemName(x.Item1)))
+        {
+            var chosen = tpl;
+            group.Rows.Add(new MessagesPanel.Row
+            {
+                Label = FastTravel.ItemName(chosen) + "   (" + from + ")",
+                Verb = "NEEDS",
+                NoBulk = true,
+                Act = () =>
+                {
+                    MessagesPanel.Close();
+                    var all = current.ToList();
+                    all.Add(chosen);
                     TransitEdit.SetNeeds(id, all, changed);
                     return Task.FromResult(false);
                 },

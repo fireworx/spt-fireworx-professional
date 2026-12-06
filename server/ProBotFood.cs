@@ -9,7 +9,7 @@ namespace Professional.Server;
 /// at the start of the server (the weights of the generation: how many food items and drinks a bot gets, 0 to 3). The game's own weights are about 60 % for nothing.
 /// </summary>
 [Injectable(TypePriority = 100005)]
-public class ProBotFood(IServiceProvider services) : IOnLoad
+public class ProBotFood(SPTarkov.Server.Core.Models.Spt.Tables.BotTable bots) : IOnLoad
 {
     private static readonly string[] Types = ["assault", "marksman", "assaultgroup", "cursedassault", "pmcbear", "pmcusec"];
 
@@ -17,21 +17,9 @@ public class ProBotFood(IServiceProvider services) : IOnLoad
     {
         try
         {
-            var dbType = typeof(SPTarkov.Server.Core.Models.Utils.IRequestData).Assembly.GetTypes().FirstOrDefault(x => x.Name == "DatabaseService" && x.IsClass);
-            var database = dbType == null ? null : services.GetService(dbType);
-            // the bots are found by name: GetBots, or GetTables().Bots (the name differs between versions); what was found is written to botfood.txt
-            object? bots = null;
-            var tried = new List<string>();
-            foreach (var method in dbType?.GetMethods().Where(m => m.GetParameters().Length == 0 && (m.Name == "GetBots" || m.Name == "GetTables")) ?? [])
-            {
-                var result = database == null ? null : method.Invoke(database, null);
-                tried.Add(method.Name + (result == null ? "=null" : "=" + result.GetType().Name));
-                bots ??= method.Name == "GetBots" ? result : result?.GetType().GetProperty("Bots")?.GetValue(result);
-            }
-
+            // the bot types are a table of their own in this server version (there is no database service)
             var types = bots?.GetType().GetProperty("Types")?.GetValue(bots) as IDictionary;
-            var names = string.Join(",", (dbType?.GetMethods().Select(m => m.Name).Where(n => n.StartsWith("Get", StringComparison.Ordinal)).Distinct() ?? []).Take(60));
-            File.WriteAllText(System.IO.Path.Combine(ProLog.Folder, "botfood-methods.txt"), "database " + (database != null) + "; tried " + string.Join(" ", tried) + "; bots " + bots?.GetType().Name + "; methods: " + names);
+            File.WriteAllText(System.IO.Path.Combine(ProLog.Folder, "botfood-methods.txt"), "bot table " + (bots != null) + "; members: " + string.Join(",", bots?.GetType().GetProperties().Select(x => x.Name) ?? []));
             var changed = 0;
             foreach (var key in (types?.Keys.Cast<object>() ?? []).ToList())
             {

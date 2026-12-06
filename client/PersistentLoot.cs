@@ -493,6 +493,7 @@ internal static class PersistentLoot
             var hours = clock == null ? 0d : Math.Max(0d, (clock.Calculate() - clock.StatedGameDateTime).TotalHours);
             var body = new JObject { ["Map"] = map, ["ElapsedHours"] = hours, ["Loot"] = loot, ["Doors"] = doors, ["Cars"] = VehicleFuel.Snapshot(), ["Markers"] = ProMarkers.Snapshot() }.ToString(Newtonsoft.Json.Formatting.None);
             var reply = RequestHandler.PostJson("/pro/persistentloot/save", body);
+            BotPersistence.Save();
             Plugin.Log("Persistent loot: " + loose + " loose item(s), " + containers + " container(s) and " + corpses + " bot bodies and " + doors.Count + " door(s) and containers of " + map + " sent (" + (body.Length / 1024) + " KB, " + Math.Round(hours, 2) + " raid hours, " + status + "): " + (reply ?? "").Substring(0, Math.Min(80, (reply ?? "").Length)));
         }
         catch (Exception e)

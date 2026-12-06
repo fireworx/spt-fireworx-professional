@@ -6,6 +6,7 @@ using EFT;
 using EFT.UI;
 using EFT.UI.Matchmaker;
 using HarmonyLib;
+using UnityEngine;
 using Newtonsoft.Json.Linq;
 using SPT.Common.Http;
 
@@ -93,7 +94,7 @@ internal static class Briefing
             }
 
             Phases.Add((text, ValidProgress(value.progress)));
-            Plugin.Log("TEST briefing loading: phase " + Phases.Count + " \"" + text + "\"" + (ValidProgress(value.progress).HasValue ? " " + Math.Round(value.progress.Value * 100f) + " %" : "") + " after " + Math.Round(UnityEngine.Time.unscaledTime - _loadingSince) + " s - ok.");
+            Plugin.Log("TEST briefing loading: phase " + Phases.Count + " \"" + text + "\"" + (ValidProgress(value.progress).HasValue ? " " + Math.Round(value.progress.Value * 100f) + " %" : "") + " after " + Math.Round(UnityEngine.Time.unscaledTime - _loadingSince) + " s - ok." + StartTimes.Memory());
         }
         catch (Exception e)
         {
@@ -135,11 +136,11 @@ internal static class Briefing
             // quests of this map, of traders the player has met
             var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/quests/overview", "{}"));
             var quests = (reply["Quests"] as JArray ?? new JArray())
-                .Where(q => Discovery.KnowsTrader((string)q["TraderId"]) && KnownQuests.Show(q) && (q["Maps"] as JArray ?? new JArray()).Any(m => QuestOverview.MapKeyOf((string)m) == map))
+                .Where(q => KnownQuests.Listed(q) && (q["Maps"] as JArray ?? new JArray()).Any(m => QuestOverview.MapKeyOf((string)m) == map))
                 .OrderBy(q => (string)q["Status"] == "Active" ? 0 : 1).ThenBy(q => (string)q["Name"])
                 .ToList();
             // quests without a map of their own (many repeatable ones) can be done here too: one line for them
-            var anyMap = (reply["Quests"] as JArray ?? new JArray()).Count(q => Discovery.KnowsTrader((string)q["TraderId"]) && KnownQuests.Show(q) && !(q["Maps"] as JArray ?? new JArray()).Any(m => QuestOverview.MapKeyOf((string)m) != null));
+            var anyMap = (reply["Quests"] as JArray ?? new JArray()).Count(q => KnownQuests.Listed(q) && !(q["Maps"] as JArray ?? new JArray()).Any(m => QuestOverview.MapKeyOf((string)m) != null));
             if (quests.Count > 0)
             {
                 lines.Add("# QUESTS ON THIS MAP (" + quests.Count + ")");
@@ -247,10 +248,46 @@ internal static class Briefing
         Plugin.Log("Briefing: the raid start screen is followed (patched " + count + " method(s)), the loading status " + (setter != null ? "too" : "NOT found") + ".");
     }
 
-    private static void ScreenShown(object[] __args)
+    private static CanvasGroup _gameScreen;
+    private static bool _replaced;
+
+    /// <summary>The briefing replaces the game's loading screen (author 2026-12-05): while it is up that screen draws nothing; without it the screen is as before.</summary>
+    internal static void ReplaceLoadingScreen()
+    {
+        if (_gameScreen == null)
+        {
+            return;
+        }
+
+        var replace = TransitNotice.Active;
+        if (replace == _replaced)
+        {
+            return;
+        }
+
+        _replaced = replace;
+        _gameScreen.alpha = replace ? 0f : 1f;
+        _gameScreen.blocksRaycasts = !replace;
+        if (replace)
+        {
+            Plugin.Log("TEST briefing: the game's loading screen is taken out, ours stands in its place - ok.");
+        }
+    }
+
+    private static void ScreenShown(MatchmakerTimeHasCome __instance, object[] __args)
     {
         try
         {
+            _gameScreen = __instance.GetComponent<CanvasGroup>();
+            if (_gameScreen == null)
+            {
+                _gameScreen = __instance.gameObject.AddComponent<CanvasGroup>();
+            }
+
+            _replaced = false;
+            _gameScreen.alpha = 1f;
+            _gameScreen.blocksRaycasts = true;
+
             foreach (var arg in __args ?? new object[0])
             {
                 var settings = arg?.GetType().GetField("RaidSettings", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(arg)

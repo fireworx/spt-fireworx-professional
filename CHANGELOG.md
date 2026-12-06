@@ -1,5 +1,43 @@
 # Changelog
 
+## 2.1.0
+
+**Note when updating:** the game now starts and ends a raid in its own main menu. Only **START** (the former *Escape
+from Tarkov*) and EXIT can be used there, plus the settings in the bottom bar; START opens the start menu of the mod.
+Raids are planned for one hour and made 24 hours long once they run. `pro.json` and the default transit network are
+overwritten by the update, back up your changes first.
+
+### Fixed
+- **Long loading and very high memory use:** with the endless raid the bot mods filled two weeks with waves (about
+  50,000 per map, 200 MB of map data at every start). Loading from the profile to the menu dropped from about 95 s
+  to a few seconds.
+- The weapon in the hands plays the game's animation when a part is attached or taken off, and its picture follows.
+- The folded state of backpacks, vests and headsets is saved.
+- Quest items can be taken in the PRO window (they go to the game's own place for them) and are shown under
+  QUESTS > QUEST ITEMS. Quests opened during a raid can be accepted.
+- Airdrops, loot columns, safes, quest lists and message windows: many smaller fixes.
+
+### New
+- **Direct start:** no side, map or ready screen; factory by the time of day, Ground Zero always the high level map.
+  The briefing stands in place of the loading screen; no result screens after a raid
+  (setting `Skip Raid Result Screens`).
+- **Airdrops:** frequency, drops per raid and how full the crate is; a notice for the plane and the landing with
+  distance and direction; the crate on the map.
+- **Notices:** where a transit zone leads, which key a locked door needs, which key was used and how often it still
+  works, what bots spawn (debug menu).
+- **Wishlist:** the popup over an item says why it is on the list (quest, hideout station, craft, weapon build,
+  stock, key) with the amounts.
+- **Keys and safes:** locked safes without a key of their own take the Store safe key.
+- **Loot markers** belong to one container or body, vanish with a cleared body and can all be deleted for a map.
+- **Quests:** progress and tracking per quest, quests by trader, gear and time notices, survive objectives counted
+  at the trader, quests of the BTR driver always listed.
+- **Immersion sliders:** instant leaning, weight slowdown, fall damage, movement inertia.
+- **Bots:** persistence of living PMCs and scavs, `Keep Raid Full`, `Bot Preload Percent`; the automatic bot cap no
+  longer needs ORBIT.
+- **Transit Editor:** several ways between two maps, each with its own arrival; a list of the ways at a point with
+  move and delete; points above the lines, more zoom, every trader shown; needs from the key ring and map case.
+- A new default transit network.
+
 ## 2.0.0
 
 **Note when updating:** The mod has its **own window** now and no longer uses the inventory, stash, loot, trader and

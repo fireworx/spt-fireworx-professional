@@ -32,15 +32,15 @@ internal static class Toasts
     private static GameObject _canvas;
     private static RectTransform _list;
     private static readonly List<Entry> Entries = new List<Entry>();
-    private static readonly ConcurrentQueue<(string Text, bool Warn)> Pending = new ConcurrentQueue<(string, bool)>();
+    private static readonly ConcurrentQueue<(string Text, bool Warn, float Seconds)> Pending = new ConcurrentQueue<(string, bool, float)>();
 
     /// <summary>From any thread: the message is shown with the next frame.</summary>
-    internal static void Add(string text, bool warn)
+    internal static void Add(string text, bool warn, float seconds = 0f) // 0 = by the length of the text
     {
         if (!string.IsNullOrWhiteSpace(text))
         {
             Plugin.Log("Toast: " + text.Trim().Replace("\n", " | ") + (warn ? "  (warning)" : "")); // what the game or the mod says (to find out where a message comes from)
-            Pending.Enqueue((text.Trim(), warn));
+            Pending.Enqueue((text.Trim(), warn, seconds));
         }
     }
 
@@ -50,7 +50,7 @@ internal static class Toasts
         {
             try
             {
-                Show(item.Text, item.Warn);
+                Show(item.Text, item.Warn, item.Seconds);
             }
             catch (Exception e)
             {
@@ -123,7 +123,7 @@ internal static class Toasts
         fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
     }
 
-    private static void Show(string text, bool warn)
+    private static void Show(string text, bool warn, float seconds)
     {
         EnsureCanvas();
         var now = Time.unscaledTime;
@@ -178,7 +178,7 @@ internal static class Toasts
         Entries.Add(new Entry
         {
             Root = root.gameObject, Group = group, Label = label, Text = text, Born = now,
-            Life = Mathf.Clamp(2.8f + text.Length * 0.03f, 3f, 5f),
+            Life = seconds > 0f ? seconds : Mathf.Clamp(2.8f + text.Length * 0.03f, 3f, 5f),
         });
     }
 }

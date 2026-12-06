@@ -1136,7 +1136,7 @@ public static class SearchGuard
 
                 try
                 {
-                    harmony.Patch(method, prefix: new HarmonyMethod(typeof(SearchGuard), unknown ? nameof(UnknownPre) : nameof(KnownPre)));
+                    harmony.Patch(method, prefix: new HarmonyMethod(typeof(SearchGuard), unknown ? nameof(UnknownPre) : examined ? nameof(ExaminedPre) : nameof(KnownPre)));
                     patched++;
                     Plugin.Log("Search guard: patched " + type.FullName + "." + method.Name + ".");
                 }
@@ -1222,7 +1222,18 @@ public static class SearchGuard
         }
     }
 
-    private static bool Guarding => StashScreen.Active || LocalTrade.Active || VStash.IsOpen;
+    private static bool Guarding => StashScreen.Active || LocalTrade.Active || (VStash.IsOpen && !VStash.Searching); // a looted body or container is searched (author 2026-12-05)
+
+    private static bool ExaminedPre(ref bool __result, object[] __args)
+    {
+        if (!(StashScreen.Active || LocalTrade.Active || VStash.IsOpen) && !CaseTiles.HoldsAny(__args))
+        {
+            return true;
+        }
+
+        __result = true;
+        return false;
+    }
 
     private static bool KnownPre(ref bool __result, object[] __args)
     {

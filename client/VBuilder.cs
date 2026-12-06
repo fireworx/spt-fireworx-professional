@@ -1226,7 +1226,23 @@ public static partial class VStash
     // ------------------------------------------------------------------ actions
 
     /// <summary>BUILD IT: what the plan has and you own goes onto the real weapon (one change after the other, the old part to a free place), what is missing is said.</summary>
+    /// <summary>While the builder applies several parts the window has to stay: no hands animation then.</summary>
+    private static bool _bApplying;
+
     private static async Task ApplyPlan(BWeapon current)
+    {
+        _bApplying = true;
+        try
+        {
+            await ApplyParts(current);
+        }
+        finally
+        {
+            _bApplying = false;
+        }
+    }
+
+    private static async Task ApplyParts(BWeapon current)
     {
         if (_busy || _bReal == null)
         {

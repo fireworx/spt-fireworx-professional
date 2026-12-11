@@ -11,18 +11,39 @@ namespace Professional;
 internal static class MailKeepSync
 {
     private static float _next = 5f;
+    private static bool _hooked, _again;
 
+    /// <summary>Sent once when the server is reachable and then only when the setting is changed (no timer): the sending waits and repeats only while the server is not there yet.</summary>
     internal static void Tick()
     {
-        if (Time.unscaledTime < _next)
+        if (!_hooked)
+        {
+            if (Plugin.Instance == null)
+            {
+                return;
+            }
+
+            _hooked = true;
+            _again = true;
+            Plugin.Instance.Config.SettingChanged += (_, args) =>
+            {
+                if (args.ChangedSetting.Definition.Key == "Messages Never Expire")
+                {
+                    _again = true;
+                    _next = 0f;
+                }
+            };
+        }
+
+        if (!_again || Time.unscaledTime < _next)
         {
             return;
         }
 
-        _next = Time.unscaledTime + 60f;
         try
         {
             RequestHandler.PostJson("/pro/settings/mail", "{\"Forever\":" + (Plugin.MessagesNeverExpire ? "true" : "false") + "}");
+            _again = false;
         }
         catch (Exception)
         {

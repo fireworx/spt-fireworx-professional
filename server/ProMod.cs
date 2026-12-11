@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Linq;
 using SPTarkov.DI.Annotations;
 using SPTarkov.Server.Core.DI;
@@ -19,7 +19,7 @@ public class ModMetadata : IModMetadata
     public string ModGuid { get; init; } = "com.fireworx.professional";
     public string Name { get; init; } = "PROFESSIONAL";
     public string Author { get; init; } = "FireWorx";
-    public SemanticVersioning.Version Version { get; init; } = new("2.1.0");
+    public SemanticVersioning.Version Version { get; init; } = new("2.2.0");
     public SemanticVersioning.Range SptVersion { get; init; } = new("~4.1.6");
     public bool HasPrepatcher { get; init; }
     public string? Url { get; init; }
@@ -58,7 +58,8 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
     SPTarkov.Server.Core.Models.Spt.Tables.TradersTable tradersTable,
     IServiceProvider services,
     SPTarkov.Server.Core.Controllers.InventoryController inventoryController,
-    SPTarkov.Server.Core.Routers.EventOutputHolder outputHolder) : StaticRouter(jsonUtil, ProProduction.Wrap(profileHelper, ProMailStore.Wrap(profileHelper, services, ProStashStore.Wrap(profileHelper, services, hideoutTable, [
+    SPTarkov.Server.Core.Routers.EventOutputHolder outputHolder,
+    SPTarkov.Server.Core.Servers.Ws.SptWebSocketConnectionHandler webSockets) : StaticRouter(jsonUtil, ProProduction.Wrap(profileHelper, ProMailStore.Wrap(profileHelper, services, ProStashStore.Wrap(profileHelper, services, hideoutTable, [
     // exfil identifier -> trader ids bound to it (trader_locations.json + other mods' AddTraderLocations)
     new RouteAction(
         "/pro/map",
@@ -91,6 +92,19 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
             return ValueTask.FromResult<object>(jsonUtil.Serialize(map) ?? "{}");
         },
         typeof(UnlockRequest) // body is ignored
+    ),
+    // moving a character to a new version of the game (author 2026-12-11): export, the files to import, import (inside the stash store: the stash is attached)
+    new RouteAction<TransferRequest>(
+        "/pro/stash/transfer/export",
+        (_, _, sessionID, _, _) => ValueTask.FromResult(jsonUtil.Serialize(ProTransfer.Export(sessionID, profileHelper, jsonUtil, (SPTarkov.Server.Core.Helpers.Items.ItemHelper)services.GetService(typeof(SPTarkov.Server.Core.Helpers.Items.ItemHelper))!, ProTransfer.ThisVersion)) ?? "{}")
+    ),
+    new RouteAction<TransferRequest>(
+        "/pro/stash/transfer/info",
+        (_, _, _, _, _) => ValueTask.FromResult(jsonUtil.Serialize(ProTransfer.Info()) ?? "{}")
+    ),
+    new RouteAction<TransferRequest>(
+        "/pro/stash/transfer/import",
+        (_, payload, sessionID, _, _) => ValueTask.FromResult(jsonUtil.Serialize(ProTransfer.Import(sessionID, payload, profileHelper, jsonUtil, (SPTarkov.Server.Core.Helpers.Items.ItemHelper)services.GetService(typeof(SPTarkov.Server.Core.Helpers.Items.ItemHelper))!, hideoutController, outputHolder)) ?? "{}")
     ),
     // enable a trader for the running raid so its screen can be opened (Profi disables all but
     // the trader of the exit you used, and only re-enables at raid end)
@@ -194,7 +208,7 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
     new RouteAction<SettingProfileRequest>(
         "/pro/settings/save",
         (_, payload, _, _, _) =>
-            ValueTask.FromResult(jsonUtil.Serialize(ProSettingProfiles.Save(payload)) ?? "{}")
+            ValueTask.FromResult(jsonUtil.Serialize(ProSettingProfiles.SaveAndTell(payload, webSockets)) ?? "{}")
     ),
     new RouteAction<SettingProfileRequest>(
         "/pro/settings/load",

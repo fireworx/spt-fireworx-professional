@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 
 namespace Professional.Server;
 
@@ -37,6 +37,30 @@ public static class ProSettingProfiles
     {
         var text = new string((name ?? "").Where(c => char.IsLetterOrDigit(c) || c == ' ' || c == '-' || c == '_').ToArray()).Trim();
         return text.Length > 40 ? text[..40].Trim() : text;
+    }
+
+    /// <summary>The name of the profile that the host of a Fika group fills with his current settings (PLAN-FIKA step 2).</summary>
+    public const string FikaName = "FIKA";
+
+    /// <summary>Saves; the profile FIKA is announced at once on the open websocket of every player (a ping with the extra field pro), so the others fetch it without asking all the time.</summary>
+    public static SettingProfileResponse SaveAndTell(SettingProfileRequest request, SPTarkov.Server.Core.Servers.Ws.SptWebSocketConnectionHandler webSockets)
+    {
+        var response = Save(request);
+        if (response.Ok && string.Equals(Clean(request.Name), FikaName, StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var ping = new SPTarkov.Server.Core.Models.Eft.Ws.WsPing { EventType = SPTarkov.Server.Core.Models.Eft.Ws.NotificationEventType.ping };
+                ping.ExtensionData["pro"] = "fika-settings";
+                _ = webSockets.SendMessageToAll(ping);
+            }
+            catch (Exception e)
+            {
+                ProLog.Error("Fika settings announcement", e);
+            }
+        }
+
+        return response;
     }
 
     public static SettingProfileResponse List()

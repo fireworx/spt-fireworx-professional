@@ -40,7 +40,7 @@ internal static class DebugAccess
             }
 
             Allowed = allowed;
-            _next = Time.unscaledTime + 300f;
+            _next = float.MaxValue; // answered once per start: the admin list is a file of the server, no asking again
         }
         catch (Exception)
         {

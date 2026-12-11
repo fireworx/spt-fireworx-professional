@@ -85,17 +85,12 @@ public static class MapCase
             _ = Refresh();
         }
 
-        if (_patched || _gaveUp || Time.unscaledTime < _next)
+        if (_patched || _gaveUp)
         {
             return;
         }
 
-        _next = Time.unscaledTime + 5f;
-        if (++_tries > 24)
-        {
-            _gaveUp = true;
-            return;
-        }
+        _gaveUp = true; // once, at the first frame: all plugins are loaded then, DynamicMaps is there or it is not
 
         try
         {

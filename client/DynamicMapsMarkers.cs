@@ -21,30 +21,21 @@ namespace Professional;
 internal static class DynamicMapsMarkers
 {
     private static bool _done;
-    private static int _tries;
-    private static float _next;
 
-    /// <summary>Called every frame: looks for the mod and, once it is loaded, hooks it (a few tries).</summary>
+    /// <summary>Looks for the mod once, at the first frame (all plugins are loaded by then, no waiting and no retries), and hooks it.</summary>
     internal static void Tick()
     {
-        if (_done || Time.unscaledTime < _next)
-        {
-            return;
-        }
-
-        _next = Time.unscaledTime + 5f;
-        if (++_tries > 12)
-        {
-            _done = true;
-            return;
-        }
-
-        if (!AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == "DynamicMaps"))
+        if (_done)
         {
             return;
         }
 
         _done = true;
+        if (!AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == "DynamicMaps"))
+        {
+            return;
+        }
+
         try
         {
             Install();

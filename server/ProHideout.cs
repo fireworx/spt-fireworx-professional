@@ -702,6 +702,31 @@ internal static class HideoutOwnStore
         }
     }
 
+    /// <summary>Everything handed in ahead of time (a copy): station number to template id to count (the transfer exports it).</summary>
+    internal static Dictionary<string, Dictionary<string, int>> All(PmcData pmc)
+    {
+        lock (Lock)
+        {
+            return Data(pmc).ToDictionary(e => e.Key, e => new Dictionary<string, int>(e.Value));
+        }
+    }
+
+    /// <summary>Replaces everything handed in ahead of time (the transfer imports it).</summary>
+    internal static void Replace(PmcData pmc, Dictionary<string, Dictionary<string, int>> paid)
+    {
+        lock (Lock)
+        {
+            var data = Data(pmc);
+            data.Clear();
+            foreach (var (area, list) in paid.Where(e => e.Value.Count > 0))
+            {
+                data[area] = new Dictionary<string, int>(list);
+            }
+
+            Save(pmc);
+        }
+    }
+
     internal static void Clear(PmcData pmc, object areaType)
     {
         lock (Lock)

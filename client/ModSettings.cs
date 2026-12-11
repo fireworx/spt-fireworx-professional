@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using BepInEx.Configuration;
@@ -184,8 +184,9 @@ internal static class ModSettings
     private const string PersistSection = "Z Persistent loot";
     private const string EmergencySection = "Z Emergency";
     private const string ProfilesSection = "Z Profiles";
+    private const string TransferSection = "Z Transfer";
 
-    private static List<string> Sections() => _entries.Select(SectionOf).Distinct().Concat(new[] { PersistSection, EmergencySection, ProfilesSection }).OrderBy(s => s.StartsWith("Z ", StringComparison.Ordinal) ? 1 : 0).ToList();
+    private static List<string> Sections() => _entries.Select(SectionOf).Distinct().Concat(new[] { PersistSection, EmergencySection, ProfilesSection, TransferSection }).OrderBy(s => s.StartsWith("Z ", StringComparison.Ordinal) ? 1 : 0).ToList();
 
     private static readonly Dictionary<string, string> MapTitles = new Dictionary<string, string>
     {
@@ -205,6 +206,204 @@ internal static class ModSettings
     private static string _armedUpdate;
 
     private static string KeyOf(ConfigEntryBase entry) => SectionOf(entry) + "|" + entry.Definition.Key;
+
+    // ---- settings of the host in a Fika group (author 2026-12-06, PLAN-FIKA step 2): what the host has set right now is sent to the server as the profile FIKA and put on the other players in memory only ----
+    public const string FikaProfile = "FIKA";
+    private static Dictionary<string, string> _forcedValues = new();
+    private static readonly Dictionary<string, string> Originals = new();
+    private static HashSet<string> _forced = new();
+    private static string _lastReply = "";
+    private static float _pushAt;
+    private static volatile bool _fetchNow;
+    private static bool _applying, _hooked;
+
+    /// <summary>The host is the one whose game talks to a server on his own machine.</summary>
+    private static bool IsHost()
+    {
+        var url = SPT.Common.Http.RequestHandler.Host ?? "";
+        return url.Contains("127.0.0.1") || url.Contains("localhost");
+    }
+
+    private static bool Shared(ConfigEntryBase entry) =>
+        !(entry.Description?.Tags?.Contains("Hidden") ?? false) && entry.SettingType != typeof(KeyCode) && entry.SettingType != typeof(KeyboardShortcut) && !entry.Definition.Section.StartsWith("Z ", StringComparison.Ordinal);
+
+    /// <summary>Every frame (cheap): the host sends its settings after a change, the others ask for them every few seconds.</summary>
+    public static void FikaTick()
+    {
+        if (!Plugin.FikaHere || Plugin.Instance == null)
+        {
+            return;
+        }
+
+        if (!_hooked)
+        {
+            _hooked = true;
+            var config = Plugin.Instance.Config;
+            config.SettingChanged += (_, _) => { if (!_applying && IsHost()) _pushAt = Time.unscaledTime + 2f; };
+            var harmony = new HarmonyLib.Harmony("com.fireworx.professional.fikasettings");
+            harmony.Patch(typeof(ConfigFile).GetMethod("Save", Type.EmptyTypes),
+                new HarmonyLib.HarmonyMethod(typeof(ModSettings), nameof(SavePrefix)), new HarmonyLib.HarmonyMethod(typeof(ModSettings), nameof(SavePostfix)));
+            if (IsHost())
+            {
+                _pushAt = Time.unscaledTime + 5f;
+            }
+            else
+            {
+                _fetchNow = true; // once at the start; after that the server announces every change on the websocket
+                ServerPush.On("fika-settings", () => _fetchNow = true);
+            }
+        }
+
+        if (IsHost())
+        {
+            if (_pushAt > 0f && Time.unscaledTime >= _pushAt)
+            {
+                _pushAt = 0f;
+                PushToServer();
+            }
+
+            return;
+        }
+
+        if (_fetchNow)
+        {
+            _fetchNow = false;
+            Fetch();
+        }
+    }
+
+    private static async void PushToServer()
+    {
+        try
+        {
+            var config = Plugin.Instance.Config;
+            var values = new Dictionary<string, string>();
+            foreach (var k in config.Keys.ToList())
+            {
+                if (Shared(config[k]))
+                {
+                    values[k.Section + "|" + k.Key] = config[k].GetSerializedValue();
+                }
+            }
+
+            await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/settings/save", Newtonsoft.Json.JsonConvert.SerializeObject(new { Name = FikaProfile, Values = values }));
+            Plugin.Log("TEST fika settings: host sent " + values.Count + " settings as profile '" + FikaProfile + "' - ok.");
+        }
+        catch (Exception e)
+        {
+            Plugin.Trace("Fika settings: send failed: " + e.Message);
+        }
+    }
+
+    private static async void Fetch()
+    {
+        try
+        {
+            var text = await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/settings/load", Newtonsoft.Json.JsonConvert.SerializeObject(new { Name = FikaProfile }));
+            if (text == _lastReply)
+            {
+                return;
+            }
+
+            var reply = Newtonsoft.Json.Linq.JObject.Parse(text);
+            if (!((bool?)reply["Ok"] ?? false))
+            {
+                return;
+            }
+
+            _lastReply = text;
+            var values = reply["Values"] as Newtonsoft.Json.Linq.JObject ?? new Newtonsoft.Json.Linq.JObject();
+            _forcedValues = values.Properties().ToDictionary(p => p.Name, p => (string)p.Value);
+            ApplyForced();
+            Plugin.Log("TEST fika settings: " + _forced.Count + " settings of the host applied in memory, own config file untouched - ok.");
+            if (_list != null)
+            {
+                FillList();
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.Trace("Fika settings: fetch failed: " + e.Message);
+        }
+    }
+
+    private static void ApplyForced()
+    {
+        _applying = true;
+        try
+        {
+            var config = Plugin.Instance.Config;
+            var forced = new HashSet<string>();
+            foreach (var k in config.Keys.ToList())
+            {
+                var entry = config[k];
+                var key = k.Section + "|" + k.Key;
+                if (!_forcedValues.TryGetValue(key, out var value) || !Shared(entry))
+                {
+                    continue;
+                }
+
+                if (!Originals.ContainsKey(key))
+                {
+                    Originals[key] = entry.GetSerializedValue();
+                }
+
+                try
+                {
+                    entry.SetSerializedValue(value);
+                    forced.Add(key);
+                }
+                catch (Exception e)
+                {
+                    Plugin.Trace("Fika settings: " + key + " could not be set: " + e.Message);
+                }
+            }
+
+            _forced = forced;
+        }
+        finally
+        {
+            _applying = false;
+        }
+    }
+
+    // the config file is written with the own values, never with the ones of the host
+    private static void SavePrefix()
+    {
+        if (Originals.Count == 0)
+        {
+            return;
+        }
+
+        _applying = true;
+        var config = Plugin.Instance.Config;
+        foreach (var k in config.Keys.ToList())
+        {
+            if (Originals.TryGetValue(k.Section + "|" + k.Key, out var own))
+            {
+                config[k].SetSerializedValue(own);
+            }
+        }
+    }
+
+    private static void SavePostfix()
+    {
+        if (Originals.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            ApplyForced();
+        }
+        finally
+        {
+            _applying = false;
+        }
+    }
+
+    private static bool IsForced(ConfigEntryBase entry) => _forced.Count > 0 && _forced.Contains(KeyOf(entry));
 
     private static void ProfileNameBox(RectTransform line)
     {
@@ -669,6 +868,12 @@ internal static class ModSettings
             return;
         }
 
+        if (_section == TransferSection)
+        {
+            FillTransfer();
+            return;
+        }
+
         foreach (var entry in _entries.Where(e => SectionOf(e) == _section))
         {
             Row(entry);
@@ -680,7 +885,109 @@ internal static class ModSettings
         }
     }
 
-    private static string _armedRestore;
+    private static string _armedRestore, _armedImport, _transferNote;
+
+    // moving the character to a new version of the game (author 2026-12-11): EXPORT here, IMPORT in the new version
+    private static async void FillTransfer()
+    {
+        var list = _list;
+        var holder = MessagesPanel.Node(list, "transfer");
+        MessagesPanel.Vertical(holder, 8f, new RectOffset(0, 0, 6, 8));
+        MessagesPanel.Heading(holder, "MOVE THE CHARACTER TO A NEW VERSION");
+        MessagesPanel.Text(holder, "EXPORT writes the stash, the worn gear, the levels of the hideout with the materials already handed in for the next level, the key ring, the map case and the rented stashes into one file. "
+            + "Copy that file into the folder 'import' of PRO in the new version and press IMPORT there: the stash, the gear, the key ring, the map case and the rented stashes are replaced by those of the file, "
+            + "the hideout is built up to its levels (never down); handed-in materials count for the next level as far as the new version asks for them, the rest comes back by mail. Items the new version does not have are left out and listed; what was in or on them comes by mail. Everything is backed up first. Restart the game after an import.", 17f, MessagesPanel.Dim, false);
+        if (!string.IsNullOrEmpty(_transferNote))
+        {
+            MessagesPanel.Text(holder, _transferNote, 17f, MessagesPanel.Gold, false);
+        }
+
+        var inRaid = Plugin.IsInRaid();
+        var line = MessagesPanel.Node(holder, "export");
+        MessagesPanel.Horizontal(line, 14f);
+        MessagesPanel.Button(line, "EXPORT", () => Transfer("export", null), !inRaid, 200f, false);
+        var info = MessagesPanel.Text(holder, inRaid ? "Not in a raid." : "Reading the import folder ...", 17f, MessagesPanel.Dim, false);
+        if (inRaid)
+        {
+            return;
+        }
+
+        try
+        {
+            var reply = Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/stash/transfer/info", "{}"));
+            if (_list != list || info == null)
+            {
+                return;
+            }
+
+            var files = (reply["Files"] as Newtonsoft.Json.Linq.JArray ?? new Newtonsoft.Json.Linq.JArray()).Select(f => (string)f).ToList();
+            info.text = files.Count == 0 ? "No file to import in " + (string)reply["Folder"] + "." : "Files to import (from " + (string)reply["Folder"] + "):";
+            foreach (var file in files)
+            {
+                var row = MessagesPanel.Node(holder, "import " + file);
+                MessagesPanel.Horizontal(row, 14f);
+                var label = MessagesPanel.Text(row, file, 18f, MessagesPanel.Ink, false);
+                label.enableWordWrapping = false;
+                MessagesPanel.Fixed(label.gameObject, 620f);
+                var armed = _armedImport == file;
+                MessagesPanel.Button(row, armed ? "SURE? REPLACES" : "IMPORT", () =>
+                {
+                    if (_armedImport != file)
+                    {
+                        _armedImport = file;
+                        FillList();
+                        return;
+                    }
+
+                    _armedImport = null;
+                    Transfer("import", file);
+                }, true, 240f, armed);
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Mod settings: transfer: " + e.Message);
+            if (info != null)
+            {
+                info.text = "Could not read the import folder: " + e.Message;
+            }
+        }
+    }
+
+    private static async void Transfer(string what, string file)
+    {
+        try
+        {
+            NotificationGate.Message(what == "export" ? "Exporting ..." : "Importing " + file + " ...");
+            var reply = Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/stash/transfer/" + what, Newtonsoft.Json.JsonConvert.SerializeObject(new { File = file ?? "" })));
+            if (!((bool?)reply["Ok"] ?? false))
+            {
+                _transferNote = (what == "export" ? "Export failed: " : "Import failed: ") + (string)reply["Error"];
+                NotificationGate.Warn(_transferNote);
+            }
+            else
+            {
+                var skipped = (reply["Skipped"] as Newtonsoft.Json.Linq.JArray ?? new Newtonsoft.Json.Linq.JArray()).Select(x => (string)x).ToList();
+                _transferNote = what == "export"
+                    ? "Written: " + (string)reply["File"] + " in " + (string)reply["Folder"] + " (" + (int)reply["Stash"] + " stash items, " + (int)reply["Equipment"] + " worn, " + (int)reply["Areas"] + " hideout areas, " + (int)reply["Paid"] + " stations with handed-in materials, " + (int)reply["Rent"] + " rented stashes)."
+                    : "Imported " + (string)reply["File"] + ": " + (int)reply["Stash"] + " stash items, " + (int)reply["Equipment"] + " worn, " + (int)reply["Areas"] + " hideout areas built up, " + (int)reply["Paid"] + " stations with handed-in materials" + ((int)reply["Refunded"] > 0 ? " (" + (int)reply["Refunded"] + " items back by mail)" : "") + ", " + (int)reply["Keys"] + " keys, " + (int)reply["Maps"] + " maps, " + (int)reply["Rent"] + " rented stashes."
+                      + (skipped.Count > 0 ? " Left out (not in this version): " + string.Join(", ", skipped) + "." : "")
+                      + ((int?)reply["Rescued"] > 0 ? " What was in or on them (" + (int)reply["Rescued"] + " items) comes by mail." : "") + " Restart the game now.";
+                NotificationGate.Message(what == "export" ? "Export written." : "Import done - restart the game.");
+                Plugin.Log("TEST transfer " + what + ": " + _transferNote + " - ok.");
+            }
+        }
+        catch (Exception e)
+        {
+            _transferNote = "Transfer failed: " + e.Message;
+            Plugin.LogError("Mod settings: transfer " + what + ": " + e.Message);
+        }
+
+        if (_canvas != null && _section == TransferSection)
+        {
+            FillList();
+        }
+    }
 
     // the backups of the stash, written at every start of the server (author 2026-11-29): RESTORE (two presses) orders one, it is carried out at the next start
     private static async void FillBackups()
@@ -778,14 +1085,21 @@ internal static class ModSettings
 
         try
         {
-            Control(line, entry);
+            if (IsForced(entry))
+            {
+                MessagesPanel.Text(line, entry.GetSerializedValue() + "  (set by the host)", 18f, MessagesPanel.Dim, false);
+            }
+            else
+            {
+                Control(line, entry);
+            }
         }
         catch (Exception e)
         {
             Plugin.LogError("Mod settings: " + entry.Definition.Key + ": " + e.Message);
         }
 
-        var changed = !Equals(entry.BoxedValue, entry.DefaultValue);
+        var changed = !Equals(entry.BoxedValue, entry.DefaultValue) && !IsForced(entry);
         MessagesPanel.Button(line, "RESET", () =>
         {
             entry.BoxedValue = entry.DefaultValue;

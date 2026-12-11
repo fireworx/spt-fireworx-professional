@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.2.0
+
+**Note when updating:** this release brings the **export** for the move to the SPT 5.0 version of PROFESSIONAL: mod
+settings, section **Z Transfer**.
+
+### New
+- **Transfer to SPT 5.0:** EXPORT writes the stash, the worn gear, the levels of the hideout (with the materials
+  already handed in for the next level), the key ring, the map case and the rented stashes into one file in the
+  folder `export` of the mod. The 5.0 version imports it.
+- **Busy hands:** healing, eating, drinking, putting a weapon away and changing parts of the weapon in the hands are
+  not done while the hands are busy (healing, reloading, drawing); a notice says so and the window stays open.
+- **Using with the hands:** without Instant Healing / Instant Eating, meds, food and drink used in the PRO window
+  (also a med dropped on a body part) are taken into the hands with the game's animation.
+- **Fika:** the settings profile FIKA of the host is forced on the other players and locked; the host's current
+  settings are sent live. With Fika the solo start flow, kept loot, kept bots and Keep Raid Full stay off.
+
+### Fixed
+- A weapon in the hands that was sold to a trader stayed in the hands, and nothing else could be taken out after it.
+  It is now put away first.
+- No more asking at intervals: save notices, station levels, the mail setting, debug access and key uses come when
+  they change.
+
 ## 2.1.0
 
 **Note when updating:** the game now starts and ends a raid in its own main menu. Only **START** (the former *Escape

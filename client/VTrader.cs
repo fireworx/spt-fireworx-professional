@@ -1226,6 +1226,16 @@ public static partial class VStash
             // 1. sell: the server books it and says what the trader pays; the items go, the money comes
             if (SellTable.Count > 0)
             {
+                // what is in the hands is put away first, with the game's own animation (author 2026-12-11: a sold weapon stayed in the hands and nothing else could be taken out after it)
+                foreach (var (item, _) in SellTable.ToList())
+                {
+                    if (VStash.InHands(item) && !await VStash.ReleaseHands(item))
+                    {
+                        NotificationGate.Warn(item.ShortName.Localized() + " is still in your hands, it is not sold.");
+                        return;
+                    }
+                }
+
                 var sale = await PostTrader("sell", new JObject
                 {
                     ["Trader"] = _traderSel,

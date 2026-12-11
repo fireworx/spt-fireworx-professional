@@ -31,7 +31,7 @@ internal static class StationLevels
 
     private static bool _wasNear;
 
-    /// <summary>Asks the server only while the player stands at the hideout door (the menu is only there): at once when he arrives, then every 5 s, and after building.</summary>
+    /// <summary>Asks the server only while the player stands at the hideout door (the menu is only there): at once when he arrives, and after building or a change of the levels (no timer); asked again after 5 s only when the answer failed.</summary>
     internal static void Tick()
     {
         if (!Plugin.IsInRaid())
@@ -52,7 +52,7 @@ internal static class StationLevels
             return;
         }
 
-        _next = Time.unscaledTime + 5f;
+        _next = float.MaxValue; // answered: not asked again until he arrives anew or a build calls Invalidate
         Fetch();
     }
 
@@ -67,6 +67,7 @@ internal static class StationLevels
             var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/station/overview", "{}"));
             if (!((bool?)reply["Ok"] ?? false))
             {
+                _next = Time.unscaledTime + 5f;
                 return;
             }
 
@@ -87,6 +88,7 @@ internal static class StationLevels
         catch (Exception e)
         {
             Plugin.LogError("Station levels: " + e.Message);
+            _next = Time.unscaledTime + 5f;
         }
         finally
         {

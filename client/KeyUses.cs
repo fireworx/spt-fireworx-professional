@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using Comfort.Common;
 using EFT;
 using EFT.InventoryLogic;
@@ -14,16 +14,21 @@ internal static class KeyUses
 {
     private static readonly Dictionary<string, int> Originals = new Dictionary<string, int>();
     private static int _applied = int.MinValue;
-    private static float _next;
+    private static bool _hooked, _dirty = true;
 
     internal static void Tick()
     {
-        if (Time.unscaledTime < _next)
+        if (!_hooked && Plugin.Instance != null)
         {
-            return;
+            _hooked = true;
+            Plugin.Instance.Config.SettingChanged += (_, args) => { if (args.ChangedSetting.Definition.Key == "Key Uses") _dirty = true; };
         }
 
-        _next = Time.unscaledTime + 5f;
+        if (!_dirty)
+        {
+            return; // set once the game's item table is there, then only when the setting is changed
+        }
+
         var wanted = Plugin.KeyUsesSetting;
         if (wanted == _applied || !Singleton<ItemFactory>.Instantiated)
         {
@@ -55,6 +60,7 @@ internal static class KeyUses
             }
 
             _applied = wanted;
+            _dirty = false;
             Plugin.Log("TEST key uses: " + changed + " key(s) set to " + (wanted < 0 ? "the game's own uses" : wanted == 0 ? "no limit" : wanted + " uses") + " (" + Originals.Count + " keys known) - ok.");
         }
         catch (System.Exception e)

@@ -83,6 +83,7 @@ Taking and sending items gives no Looting/Searching XP either.
 
 ## Safety and comfort
 
+* **Transfer to SPT 5.0:** the mod settings, section Z Transfer, export the stash, the worn gear, the hideout levels (with materials handed in), the key ring, the map case and the rented stashes into one file (folder `export` of the mod) for the import in the 5.0 version of PROFESSIONAL.
 * **Stash backups:** at every server start the stash, rented stashes, key ring and map case are copied to `backups/` in the mod folder (the last ten). Restore one in the mod settings, section Debug (admin).
 * **Stock to keep:** press `KEEP` at an item in the handbook; while fewer full ones lie in the stash, the item or the ingredients of its craft are wishlisted.
 * **Auto Bot Cap** (section Bots, off by default, needs ABPS): the bot limit of a map follows the frame rate, half of it scavs, half PMCs.

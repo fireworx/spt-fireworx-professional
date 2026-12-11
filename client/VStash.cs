@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
@@ -51,7 +51,7 @@ public static partial class VStash
 
     /// <summary>An item that is in the hands (or part of what is in the hands): it must be put away first.</summary>
     /// <summary>A weapon (or what holds the item in the hands) is taken out of the hands by itself: the hands go empty, then the move goes on.</summary>
-    private static async Task<bool> ReleaseHands(Item item)
+    internal static async Task<bool> ReleaseHands(Item item)
     {
         var player = GamePlayerOwner.MyPlayer;
         if (player == null)
@@ -59,9 +59,14 @@ public static partial class VStash
             return true;
         }
 
+        if (!HandsFree("putting away " + item.ShortName.Localized()))
+        {
+            return false;
+        }
+
         try
         {
-            player.Proceed(false, _ => { }, true); // empty hands
+            player.SetEmptyHands(_ => { }); // empty hands the game's own way: the weapon is put away with its animation
             for (var wait = 0; wait < 30 && InHands(item); wait++)
             {
                 await Task.Delay(100);
@@ -77,7 +82,53 @@ public static partial class VStash
         return free;
     }
 
-    private static bool InHands(Item item)
+    /// <summary>
+    /// The hands are busy (healing, eating, reloading, changing a part, taking out or putting away): the text for the notification, or null when they are free.
+    /// What wants the hands then is not done and the window stays open (author 2026-12-11).
+    /// </summary>
+    internal static string HandsBusy()
+    {
+        try
+        {
+            var hands = GamePlayerOwner.MyPlayer?.HandsController;
+            if (hands == null || !Plugin.IsInRaid())
+            {
+                return null;
+            }
+
+            if (hands.Item is Meds || hands.Item is FoodDrink)
+            {
+                return "Your hands are busy (" + hands.Item.ShortName.Localized() + ").";
+            }
+
+            if (!hands.CanRemove() || hands.IsInInteractionStrictCheck())
+            {
+                return "Your hands are busy right now.";
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.Trace("Hands busy check: " + e.Message);
+        }
+
+        return null;
+    }
+
+    /// <summary>The check before something that needs the hands: false and a notification when they are busy.</summary>
+    internal static bool HandsFree(string what)
+    {
+        var busy = HandsBusy();
+        if (busy == null)
+        {
+            return true;
+        }
+
+        NotificationGate.Warn(busy);
+        Plugin.Log("TEST hands busy: " + what + " not done, " + busy);
+        return false;
+    }
+
+    internal static bool InHands(Item item)
     {
         try
         {
@@ -2411,7 +2462,13 @@ public static partial class VStash
             }
 
             Plugin.Log("TEST body: " + meds.ShortName.Localized() + " dropped on " + part + " - used there.");
-            await AfterUse(() => health.DoMedEffect(meds, part, 1f));
+            await AfterUse(() =>
+            {
+                if (!UseInHands(meds, part, 1f))
+                {
+                    health.DoMedEffect(meds, part, 1f);
+                }
+            });
         }
         catch (Exception e)
         {
@@ -5074,6 +5131,11 @@ public static partial class VStash
         var done = false;
         try
         {
+            if (!HandsFree(what))
+            {
+                return false;
+            }
+
             var trial = make(true);
             if (trial.Failed)
             {
@@ -5082,12 +5144,7 @@ public static partial class VStash
                 return false;
             }
 
-            if (_canvas != null)
-            {
-                _canvas.gameObject.SetActive(false);
-            }
-
-            MessagesPanel.LockInput(false);
+            // the window stays open (author 2026-12-11); the game lets the hands work only with its inventory closed
             GamePlayerOwner.MyPlayer?.SetInventoryOpened(false);
             Plugin.Log("TEST mod animation: " + what + " - the hands do it.");
             if (GamePlayerOwner.MyPlayer?.HandsController?.Item is Weapon held)
@@ -5120,7 +5177,7 @@ public static partial class VStash
             _busy = false;
         }
 
-        await CloseAsync();
+        Redraw();
         return done;
     }
 
@@ -5576,6 +5633,12 @@ public static partial class VStash
     {
         var away = StashHolds(item) || InLoot(item) || RentStashScreen.Holds(item);
         var inStash = StashHolds(item);
+        if (away && WantsHands(item))
+        {
+            // used with the hands: it has to be carried first
+            return await Carry(item) && await AfterUse(use);
+        }
+
         if (await AfterUse(use))
         {
             if (away)
@@ -5591,6 +5654,44 @@ public static partial class VStash
         }
 
         return away && await Carry(item) && await AfterUse(use);
+    }
+
+    /// <summary>In a raid without Instant Healing / Instant Eating the player uses meds, food and drink with the hands, as in the game.</summary>
+    private static bool WantsHands(Item item) => (item is Meds || item is FoodDrink) && Plugin.IsInRaid() && !SoftcoreMeds.Wants(item) && GamePlayerOwner.MyPlayer != null;
+
+    /// <summary>
+    /// Meds, food or drink into the hands with the game's animation (author 2026-12-11: without the instant settings the player has to be seen healing, eating and drinking);
+    /// the window stays open; with busy hands nothing is done and a notification tells it. False: not used this way (menu, instant setting on, or not something for the hands), the caller uses it directly.
+    /// </summary>
+    private static bool UseInHands(Item item, EBodyPart? part, float amount)
+    {
+        if (!WantsHands(item))
+        {
+            return false;
+        }
+
+        var player = GamePlayerOwner.MyPlayer;
+        var variant = item.GetRandomAnimationVariant();
+        if (!HandsFree("using " + item.ShortName.Localized()))
+        {
+            return true; // not done: the hands are busy (told), the window stays open
+        }
+
+        var name = item.ShortName.Localized();
+        if (item is FoodDrink food)
+        {
+            player.SetInHands(food, amount, variant, r => Plugin.Log("TEST hands use: " + name + " eaten or drunk with the hands (" + (r.Failed ? "failed: " + r.Error : "animation") + ")."));
+        }
+        else if (item is Meds meds && part.HasValue && part.Value != EBodyPart.Common)
+        {
+            player.SetInHands(meds, part.Value, variant, r => Plugin.Log("TEST hands use: " + name + " used on " + part.Value + " with the hands (" + (r.Failed ? "failed: " + r.Error : "animation") + ")."));
+        }
+        else
+        {
+            player.TryProceed(item, r => Plugin.Log("TEST hands use: " + name + " used with the hands (" + (r.Failed ? "failed: " + r.Error : "animation") + ")."), true);
+        }
+
+        return true;
     }
 
     /// <summary>After eating or healing: a moment for the game to take effect, then the window is drawn anew (it stays open) and the gear goes to the server.</summary>
@@ -5701,7 +5802,13 @@ public static partial class VStash
             MessagesPanel.Button(menu, toMaxLabel + " (" + maxUnits + ")", async () =>
             {
                 CloseMenu();
-                await UseCarried(food, () => GamePlayerOwner.MyPlayer.ActiveHealthController.ApplyItem(food, EBodyPart.Common, (float)maxUnits / maxResource));
+                await UseCarried(food, () =>
+                {
+                    if (!UseInHands(food, null, (float)maxUnits / maxResource))
+                    {
+                        GamePlayerOwner.MyPlayer.ActiveHealthController.ApplyItem(food, EBodyPart.Common, (float)maxUnits / maxResource);
+                    }
+                });
             }, true, 230f, false);
         }
 
@@ -5711,7 +5818,13 @@ public static partial class VStash
             MessagesPanel.Button(menu, units == left ? "ALL (" + units + ")" : units + " of " + left, async () =>
             {
                 CloseMenu();
-                await UseCarried(food, () => GamePlayerOwner.MyPlayer.ActiveHealthController.ApplyItem(food, EBodyPart.Common, (float)amount / maxResource));
+                await UseCarried(food, () =>
+                {
+                    if (!UseInHands(food, null, (float)amount / maxResource))
+                    {
+                        GamePlayerOwner.MyPlayer.ActiveHealthController.ApplyItem(food, EBodyPart.Common, (float)amount / maxResource);
+                    }
+                });
             }, true, 230f, false);
         }
             PlaceMenu(menu);
@@ -5829,7 +5942,13 @@ public static partial class VStash
                     Plugin.Log("Virtual stash: USE of " + medsItem.ShortName.Localized() + " was not offered by the game (" + medsUse.Error + "), it is offered anyway.");
                 }
 
-                Add("USE", () => UseCarried(medsItem, () => ItemUiContext.Instance.UseItem(medsItem)));
+                Add("USE", () => UseCarried(medsItem, () =>
+                {
+                    if (!UseInHands(medsItem, null, 1f))
+                    {
+                        ItemUiContext.Instance.UseItem(medsItem);
+                    }
+                }));
 
                 if (interactions.IsInteractionAvailable(EItemInfoButton.HealAll).Succeed)
                 {

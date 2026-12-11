@@ -14,7 +14,7 @@ namespace Professional;
 /// Addon for the Profi mod: trader exits no longer end the raid, they offer the trader screen;
 /// the hideout exit offers a menu. Profi itself is not modified, its exfil trigger is patched on top.
 /// </summary>
-[BepInPlugin("com.fireworx.professional", "FireWorx-PROFESSIONAL", "2.1.0")]
+[BepInPlugin("com.fireworx.professional", "FireWorx-PROFESSIONAL", "2.2.0")]
 public class Plugin : BaseUnityPlugin
 {
     public static Plugin Instance { get; private set; }
@@ -219,8 +219,14 @@ public class Plugin : BaseUnityPlugin
     public static int BotPreloadPercent => _botPreload?.Value ?? 100;
     private static ConfigEntry<bool> _botsPersist;
     private static ConfigEntry<bool> _keepFull;
-    public static bool KeepRaidFull => _keepFull?.Value ?? false;
-    public static bool BotsPersist => _botsPersist?.Value ?? false;
+    /// <summary>
+    /// Fika (multiplayer) is installed (author 2026-12-06, PLAN-FIKA). Then the raid starts the way Fika has it (its host / join screens), and what would write the world of one player
+    /// alone (kept loot, kept bots, bots added to the raid, the changed start flow) stays off until the addon FireWorx-PRO-Fika takes over.
+    /// </summary>
+    public static bool FikaHere => BepInEx.Bootstrap.Chainloader.PluginInfos.ContainsKey("com.fika.core");
+
+    public static bool KeepRaidFull => !FikaHere && (_keepFull?.Value ?? false);
+    public static bool BotsPersist => !FikaHere && (_botsPersist?.Value ?? false);
     private static ConfigEntry<int> _botNightMin;
     public static bool BotDayNightCycle => _botCycle?.Value ?? false;
     public static int BotNightMinimum => _botNightMin?.Value ?? 5;
@@ -338,12 +344,12 @@ public class Plugin : BaseUnityPlugin
     public static float GymCooldownDays => _gymCooldownDays?.Value ?? 3f;
     public static bool GymSevere => _gymSevere?.Value ?? false;
     public static float GymDrainFactor => _gymDrainFactor?.Value ?? 3f;
-    public static bool DirectStart => _directStart?.Value ?? true;
+    public static bool DirectStart => !FikaHere && (_directStart?.Value ?? true);
     private static ConfigEntry<bool> _skipResults;
-    public static bool SkipResultScreens => _skipResults?.Value ?? true;
+    public static bool SkipResultScreens => !FikaHere && (_skipResults?.Value ?? true);
     private static ConfigEntry<bool> _directStartNoScreens;
-    public static bool DirectStartNoScreens => _directStartNoScreens?.Value ?? true;
-    public static bool SkipRaidSettings => _skipRaidSettings?.Value ?? true;
+    public static bool DirectStartNoScreens => !FikaHere && (_directStartNoScreens?.Value ?? true);
+    public static bool SkipRaidSettings => !FikaHere && (_skipRaidSettings?.Value ?? true);
     public static float ExtractionTime => _extractionTime?.Value ?? 20f;
     public static float PromptOffset => _promptOffset?.Value ?? 0f;
     public static bool FileLogEnabled => _logPath != null;
@@ -832,7 +838,7 @@ public class Plugin : BaseUnityPlugin
         Perf.Mark("PocketMenu"); PocketMenu.Tick();
         Perf.Mark("VersionLabel"); VersionLabel.Tick();
         Perf.Mark("DeathFade"); DeathFade.Tick();
-        Perf.Mark("TransitNotice"); StartMenu.Tick(); RaidLength.Tick(); StartTimes.MemoryTick(); TransitNotice.Tick(); Briefing.ReplaceLoadingScreen();
+        Perf.Mark("TransitNotice"); StartMenu.Tick(); ModSettings.FikaTick(); RaidLength.Tick(); StartTimes.MemoryTick(); TransitNotice.Tick(); Briefing.ReplaceLoadingScreen();
         Perf.Mark("PersistentLoot"); PersistentLoot.Tick();
         Perf.Mark("DynamicMapsMarkers"); DynamicMapsMarkers.Tick();
         Perf.Mark("DebugTravel"); DebugTravel.Tick();

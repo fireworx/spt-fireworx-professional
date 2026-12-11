@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Comfort.Common;
 using EFT.UI;
@@ -17,6 +17,7 @@ internal static class StartMenu
 
     private static MenuScreen _wired;
     private static float _next;
+    private static bool _fikaTold;
     private static readonly List<CanvasGroup> Locked = new List<CanvasGroup>();
 
     private static bool MenuThere => Menu != null && Menu.isActiveAndEnabled && !Plugin.IsInRaid();
@@ -29,9 +30,9 @@ internal static class StartMenu
     {
         try
         {
-            if (menu == null || Plugin.IsInRaid())
+            if (menu == null || Plugin.IsInRaid() || Plugin.FikaHere)
             {
-                return;
+                return; // with Fika the main menu is the game's and Fika's, untouched
             }
 
             Menu = menu;
@@ -78,6 +79,18 @@ internal static class StartMenu
         _next = Time.unscaledTime + 1f;
         try
         {
+            if (Plugin.FikaHere)
+            {
+                LockBar(false);
+                if (!_fikaTold)
+                {
+                    _fikaTold = true;
+                    Plugin.Log("TEST fika: Fika is installed, the game's main menu and its raid start are left to Fika; direct start, kept loot, kept bots and Keep Raid Full are off - ok.");
+                }
+
+                return;
+            }
+
             if (Plugin.IsInRaid())
             {
                 LockBar(false);

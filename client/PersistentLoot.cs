@@ -180,9 +180,9 @@ internal static class PersistentLoot
     internal static void Tick()
     {
         var world = Singleton<GameWorld>.Instance;
-        if (world == null || world.MainPlayer == null || ReferenceEquals(_doorsFor, world))
+        if (Plugin.FikaHere || world == null || world.MainPlayer == null || ReferenceEquals(_doorsFor, world))
         {
-            return;
+            return; // with Fika only the host knows the whole world: nothing is kept for now
         }
 
         if (_doorsAt == 0f || !ReferenceEquals(_doorsWorld, world))
@@ -329,9 +329,9 @@ internal static class PersistentLoot
         try
         {
             var world = Singleton<GameWorld>.Instance;
-            if (world == null || world.MainPlayer == null || ReferenceEquals(_savedFor, world))
+            if (Plugin.FikaHere || world == null || world.MainPlayer == null || ReferenceEquals(_savedFor, world))
             {
-                return; // no raid, or this raid was sent already (Stop can be called twice)
+                return; // no raid, or this raid was sent already (Stop can be called twice), or Fika is there
             }
 
             _savedFor = world;

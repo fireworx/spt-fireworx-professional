@@ -8,7 +8,7 @@ using EFT.InventoryLogic;
 using EFT.UI;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 
 namespace Professional;
 
@@ -47,7 +47,7 @@ public static class StashSearch
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/stash/list", "{}"));
+            var reply = await ProServer.Ask("/pro/stash/list");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Stash list failed: " + reply["Error"]);
@@ -82,7 +82,7 @@ public static class StashSearch
                 Item item;
                 try
                 {
-                    item = factory.CreateItem(MongoID.Generate(), tpl, null);
+                    item = ItemTile.FromTpl(tpl);
                 }
                 catch (Exception e)
                 {
@@ -110,7 +110,13 @@ public static class StashSearch
                     Label = label,
                     Note = tagName,
                 };
-                var parent = item.Template?.ParentId;
+                string parent = null;
+                var parentId = item.Template?.ParentId;
+                if (parentId != null && parentId.HasValue)
+                {
+                    parent = parentId.Value.ToString();
+                }
+
                 var plain = string.IsNullOrEmpty(parent) ? "Other" : Localized(parent + " Name", "Other");
                 var simple = Simple((string)entry["Path"], plain);
                 row.Note = Terms(item, entry, simple, box, tagName);

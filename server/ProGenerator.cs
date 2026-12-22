@@ -22,9 +22,8 @@ public sealed class GeneratorFuelInfo
     public double Value { get; set; }
 }
 
-public sealed class GeneratorResponse
+public sealed class GeneratorResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public int Level { get; set; }
     public bool Active { get; set; }
     public List<GeneratorSlotInfo> Slots { get; set; } = [];
@@ -39,7 +38,6 @@ public sealed class GeneratorResponse
     public string? ReadyRecipe { get; set; }
     /// <summary>Seconds until the next product is finished (0 = none is being made).</summary>
     public double NextSeconds { get; set; }
-    public string? Error { get; set; }
 }
 
 public sealed class AreaOverview
@@ -63,11 +61,9 @@ public sealed class AreaBonus
     public double Value { get; set; }
 }
 
-public sealed class AreaOverviewResponse
+public sealed class AreaOverviewResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public List<AreaOverview> Areas { get; set; } = [];
-    public string? Error { get; set; }
 }
 
 public sealed class StationRequest : IRequestData
@@ -130,6 +126,9 @@ public static class ProGenerator
         ["5d1b2f3f86f774252167a52c"] = 300, // FP-100 filter absorber
     };
 
+    /// <summary>Fuel tanks, water and air filters: tidy up stacks their uses like those of meds (author 2026-12-12).</summary>
+    internal static bool IsStationResource(string tpl) => Tanks.ContainsKey(tpl) || Filters.ContainsKey(tpl) || AirFilters.ContainsKey(tpl);
+
     private static readonly Dictionary<string, double> Cards = new()
     {
         ["57347ca924597744596b4e71"] = 0, // Graphics card
@@ -151,6 +150,44 @@ public static class ProGenerator
         return Number(ProHideout.Prop(upd, "Resource"), "Value") ?? (Accepted(area).TryGetValue(tpl, out var full) ? full : 0);
     }
 
+    /// <summary>
+    /// One tank or filter a slot (author 2026-12-12: "the generator, like the water filter, only really one a slot"): of a stack (x6) or of a stack of uses (360/60) one full one goes in, the rest stays
+    /// where it was. Returns the entry for the slot (a new id when something stays behind).
+    /// </summary>
+    private static (string Id, Upd Upd) OneOf(Item source, int area, bool fromStash)
+    {
+        var tpl = source.Template.ToString();
+        var full = Accepted(area).TryGetValue(tpl, out var f) ? f : 0;
+        var upd = source.Upd;
+        var count = Math.Max(1, upd?.StackObjectsCount ?? 1);
+        var value = upd?.Resource?.Value ?? full;
+        if (count > 1 && fromStash)
+        {
+            upd!.StackObjectsCount = count - 1;
+            ProLog.Info("Station " + area + ": one of the stack of " + count + " x " + tpl + " goes in, " + (count - 1) + " stay in the stash.");
+            return (new MongoId().ToString(), new Upd { StackObjectsCount = 1, SpawnedInSession = upd.SpawnedInSession, Resource = new UpdResource { Value = value } });
+        }
+
+        if (full > 0 && value > full + 0.001 && fromStash)
+        {
+            upd!.Resource!.Value = value - full;
+            ProLog.Info("Station " + area + ": one full " + tpl + " (" + full + ") of the stack of uses goes in, " + Math.Round(value - full, 1) + " stay in the stash.");
+            return (new MongoId().ToString(), new Upd { StackObjectsCount = 1, SpawnedInSession = upd.SpawnedInSession, Resource = new UpdResource { Value = full } });
+        }
+
+        // from the gear the client sends exactly one (it kept the rest)
+        if (upd != null)
+        {
+            upd.StackObjectsCount = 1;
+            if (full > 0 && upd.Resource?.Value > full)
+            {
+                upd.Resource.Value = full;
+            }
+        }
+
+        return (source.Id.ToString(), upd ?? new Upd { StackObjectsCount = 1 });
+    }
+
     private static object? Area(PmcData pmc, int areaType) => ProStations.Area(pmc, areaType);
 
     /// <summary>Hideout Management at elite level (5100 points): extra slots and 25 % less filter use.</summary>
@@ -164,7 +201,7 @@ public static class ProGenerator
     private static int SlotCount(HideoutTable table, object? area, int level, PmcData? pmc, int areaType)
     {
         var fromTable = 0;
-        var station = table.Areas.FirstOrDefault(a => a.Type != null && (int)a.Type.Value == areaType);
+        var station = table.Areas.FirstOrDefault(a => (int)a.Type == areaType);
         var stages = ProHideout.Prop(station, "Stages") as IDictionary;
         object? stage = null;
         if (stages != null && stages.Contains(level.ToString()))
@@ -174,6 +211,27 @@ public static class ProGenerator
         }
 
         var inProfile = (ProHideout.Prop(area, "Slots") as IEnumerable)?.Cast<object>().Count() ?? 0;
+        if (fromTable == 0 && areaType == BitcoinArea && stages != null)
+        {
+            // the farm has no slot count in its stages: the bonus "AdditionalSlots" of every level built so far gives the cards (10, 15, 25 = 10 / 25 / 50; author 2026-12-12, it had 1)
+            for (var l = 1; l <= level; l++)
+            {
+                var key = l.ToString();
+                if (!stages.Contains(key))
+                {
+                    continue;
+                }
+
+                foreach (var bonus in (ProHideout.Prop(stages[key], "Bonuses") as IEnumerable)?.Cast<object>() ?? [])
+                {
+                    if (ProHideout.Prop(bonus, "Type")?.ToString() == "AdditionalSlots")
+                    {
+                        fromTable += (int)Math.Round(Convert.ToDouble(ProHideout.Prop(bonus, "Value") ?? 0));
+                    }
+                }
+            }
+        }
+
         // the profile holds an entry for every slot the generator can ever have (8), the table has no count:
         // level 1 has 2 slots, so assume two per level
         var count = fromTable > 0 ? fromTable : areaType == GeneratorArea ? Math.Max(2, level * 2) : inProfile > 0 ? inProfile : level;
@@ -181,7 +239,7 @@ public static class ProGenerator
         if (areaType == AirArea)
         {
             // three filter slots, two more with elite Hideout Management
-            count = Math.Min(inProfile > 0 ? inProfile : 5, 3 + (elite ? 2 : 0));
+            count = 3 + (elite ? 2 : 0); // not capped by the slot entries there are (a new slot gets its entry when something is put in, author 2026-12-12)
         }
         else if (fromTable == 0 && areaType == GeneratorArea && level >= 3 && elite)
         {
@@ -190,7 +248,7 @@ public static class ProGenerator
         else if (fromTable == 0 && areaType == WaterArea)
         {
             // one filter slot, one more at level 3, one more with elite Hideout Management
-            count = Math.Min(inProfile > 0 ? inProfile : 3, 1 + (level >= 3 ? 1 : 0) + (elite ? 1 : 0));
+            count = 1 + (level >= 3 ? 1 : 0) + (elite ? 1 : 0); // not capped by the one slot entry the profile had (author 2026-12-12: "müsste der Wasserfilter nicht mehr Slots haben")
         }
 
         ProLog.Trace("station " + areaType + " slots (elite management: " + elite + "): table " + fromTable + " (stage found: " + (stage != null) + ", stages: " + (stages?.Count ?? -1) + "), profile " + inProfile + " -> " + count
@@ -359,8 +417,7 @@ public static class ProGenerator
             var pmc = profiles.GetPmcProfile(sessionId);
             if (pmc?.Hideout?.Areas == null)
             {
-                response.Error = "No profile";
-                return response;
+                return response.NoProfile();
             }
 
             ReenablePowered(pmc, table);
@@ -373,7 +430,7 @@ public static class ProGenerator
                 }
 
                 var type = (int)area.Type;
-                var station = table.Areas.FirstOrDefault(a => a.Type != null && (int)a.Type.Value == type);
+                var station = table.Areas.FirstOrDefault(a => (int)a.Type == type);
                 var stages = ProHideout.Prop(station, "Stages") as IDictionary;
                 var max = 0;
                 if (stages != null)
@@ -441,8 +498,7 @@ public static class ProGenerator
         }
         catch (Exception e)
         {
-            ProLog.Error("station overview", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("station overview", e);
         }
 
         return response;
@@ -476,6 +532,7 @@ public static class ProGenerator
                 var info = new GeneratorSlotInfo { Index = i };
                 if (item != null && tpl != null)
                 {
+
                     info.Tpl = tpl;
                     info.Value = FuelOf(tpl, ProHideout.Prop(item, "Upd"), request.Area);
                     total += info.Value;
@@ -486,7 +543,11 @@ public static class ProGenerator
 
             foreach (var item in ProHideout.StashItems(pmc).Where(x => Accepted(request.Area).ContainsKey(x.Template.ToString())))
             {
-                response.Fuel.Add(new GeneratorFuelInfo { Id = item.Id.ToString(), Tpl = item.Template.ToString(), Value = FuelOf(item.Template.ToString(), item.Upd, request.Area) });
+                // a stack (x6, the Barter Stack Multiplier lets tanks stack) is listed as that many: one of them goes into a slot
+                for (var n = Math.Max(1, (int)(item.Upd?.StackObjectsCount ?? 1)); n > 0; n--)
+                {
+                    response.Fuel.Add(new GeneratorFuelInfo { Id = item.Id.ToString(), Tpl = item.Template.ToString(), Value = FuelOf(item.Template.ToString(), item.Upd, request.Area) });
+                }
             }
 
             var rate = FlowPerSecond(table);
@@ -556,8 +617,7 @@ public static class ProGenerator
         }
         catch (Exception e)
         {
-            ProLog.Error("generator", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("generator", e);
         }
 
         return response;
@@ -608,7 +668,7 @@ public static class ProGenerator
                 continue;
             }
 
-            var station = table.Areas.FirstOrDefault(a => a.Type != null && (int)a.Type.Value == type);
+            var station = table.Areas.FirstOrDefault(a => (int)a.Type == type);
             if ((bool)(ProHideout.Prop(station, "NeedsFuel") ?? false))
             {
                 ProStations.SetActive(pmc, type, true);
@@ -648,8 +708,7 @@ public static class ProGenerator
         }
         catch (Exception e)
         {
-            ProLog.Error("station/switch", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("station/switch", e);
         }
 
         return response;
@@ -679,14 +738,21 @@ public static class ProGenerator
         }
         catch (Exception e)
         {
-            ProLog.Error("generator", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("generator", e);
         }
 
         return response;
     }
 
     public static GeneratorResponse Load(MongoId sessionId, GeneratorLoadRequest request, ProfileHelper profiles, HideoutTable table)
+    {
+        lock (ProStations.Lock) // not while SPT's hideout update has the slots: a card put in meanwhile was lost
+        {
+            return LoadLocked(sessionId, request, profiles, table);
+        }
+    }
+
+    private static GeneratorResponse LoadLocked(MongoId sessionId, GeneratorLoadRequest request, ProfileHelper profiles, HideoutTable table)
     {
         var response = new GeneratorResponse();
         try
@@ -730,6 +796,11 @@ public static class ProGenerator
                 return response;
             }
 
+            var stashCount = Math.Max(1, source.Upd?.StackObjectsCount ?? 1);
+            var stashFuel = source.Upd?.Resource?.Value;
+            var one = OneOf(source, request.Area, !string.IsNullOrEmpty(request.StashId));
+            var stays = one.Id != source.Id.ToString();
+
             // the slot entry
             var slots = ProHideout.Prop(area, "Slots") as IList;
             if (slots == null)
@@ -751,27 +822,84 @@ public static class ProGenerator
             var items = (IList)ProHideout.Prop(slot, "Items")!;
             items.Clear();
             var entry = Activator.CreateInstance(items.GetType().GetGenericArguments()[0])!;
-            ProCraft.Set(entry, "Id", source.Id.ToString());
+            ProCraft.Set(entry, "Id", one.Id);
             ProCraft.Set(entry, "Template", source.Template.ToString());
-            ProCraft.Set(entry, "Upd", source.Upd);
+            ProCraft.Set(entry, "Upd", one.Upd);
             items.Add(entry);
 
-            if (!string.IsNullOrEmpty(request.StashId))
+            if (!string.IsNullOrEmpty(request.StashId) && !stays)
             {
                 pmc.Inventory.Items.RemoveAll(x => x.Id.ToString() == request.StashId);
             }
 
             ProStations.SaveAreas(pmc);
-            ProLog.Info("Loaded an item (" + FuelOf(source.Template.ToString(), source.Upd, request.Area) + ") into station " + request.Area + " slot " + free + ".");
+            ProLog.Info("Loaded an item (" + FuelOf(source.Template.ToString(), one.Upd, request.Area) + ") into station " + request.Area + " slot " + free + (stays ? ", the rest stays (was x" + stashCount + ", " + stashFuel + ")" : "") + ".");
             response.Ok = true;
         }
         catch (Exception e)
         {
-            ProLog.Error("generator", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("generator", e);
         }
 
         return response;
+    }
+
+    /// <summary>When the station is read: empty fuel tanks go out of their slots into the stash, used up water and air filters are thrown away as in the game (author 2026-12-12).</summary>
+    public static int TakeOutEmpty(MongoId sessionId, int areaType, ProfileHelper profiles, HideoutTable table,
+        IServiceProvider services, SPTarkov.Server.Core.Services.Commerce.MailSendService mail, SPTarkov.Server.Core.Models.Eft.ItemEvent.ItemEventRouterResponse output)
+    {
+        if (areaType != GeneratorArea && areaType != WaterArea && areaType != AirArea)
+        {
+            return 0;
+        }
+
+        var taken = 0;
+        try
+        {
+            var pmc = profiles.GetPmcProfile(sessionId);
+            var area = pmc == null ? null : Area(pmc, areaType);
+            var empty = new List<int>();
+            foreach (var slot in (ProHideout.Prop(area, "Slots") as IEnumerable)?.Cast<object>() ?? [])
+            {
+                var entry = FirstItem(slot);
+                var value = Number(ProHideout.Prop(ProHideout.Prop(entry, "Upd"), "Resource"), "Value");
+                if (entry != null && value != null && value <= 0.0001)
+                {
+                    empty.Add(ProHideout.AsInt(ProHideout.Prop(slot, "LocationIndex")));
+                }
+            }
+
+            if (areaType != GeneratorArea && empty.Count > 0)
+            {
+                foreach (var index in empty)
+                {
+                    (ProHideout.Prop(SlotAt(area!, index), "Items") as IList)?.Clear();
+                }
+
+                ProStations.SaveAreas(pmc!);
+                ProLog.Info("TEST stations: " + empty.Count + " used up filter(s) of station " + areaType + " thrown away - ok.");
+                return empty.Count;
+            }
+
+            foreach (var index in empty)
+            {
+                if (Unload(sessionId, new GeneratorUnloadRequest { Area = areaType, Index = index }, profiles, table, services, mail, output).Ok)
+                {
+                    taken++;
+                }
+            }
+
+            if (taken > 0)
+            {
+                ProLog.Info("TEST stations: " + taken + " empty fuel tank(s) went into the stash by themselves - ok.");
+            }
+        }
+        catch (Exception e)
+        {
+            ProLog.Error("taking out the empty ones", e);
+        }
+
+        return taken;
     }
 
     /// <summary>Takes the tank out of a slot (empty or not) and puts it into the stash, or mails it if it does not fit.</summary>
@@ -810,8 +938,7 @@ public static class ProGenerator
         }
         catch (Exception e)
         {
-            ProLog.Error("generator", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("generator", e);
         }
 
         return response;

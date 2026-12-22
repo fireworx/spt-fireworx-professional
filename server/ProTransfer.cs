@@ -47,6 +47,8 @@ public sealed class TransferRequest : IRequestData
 {
     /// <summary>import: the file in the import folder (empty: the newest).</summary>
     public string? File { get; set; }
+    /// <summary>"rescue": only send again what was in or on unknown items (nothing else is changed; author 2026-12-11, the first import failed at that mail).</summary>
+    public string? Mode { get; set; }
 }
 
 public sealed class TransferResponse
@@ -80,9 +82,10 @@ public sealed class TransferResponse
 public static class ProTransfer
 {
     /// <summary>The version this build of the mod runs on (written into an export).</summary>
-    public const string ThisVersion = "SPT 4.1.6";
+    public const string ThisVersion = "SPT 5.0";
 
     private const string StashRoot = "STASH", EquipmentRoot = "EQUIPMENT";
+    private static readonly string MailRoot = new MongoId().ToString();
 
     private static string ExportFolder => System.IO.Path.Combine(ProLog.Folder, "export");
     private static string ImportFolder => System.IO.Path.Combine(ProLog.Folder, "import");
@@ -149,7 +152,6 @@ public static class ProTransfer
             bundle.Paid = HideoutOwnStore.All(pmc);
             var id = Id(pmc);
             bundle.Keyring = ReadOr(System.IO.Path.Combine(ProLog.Folder, "keyring", id + ".json"));
-            bundle.MapCase = ReadOr(System.IO.Path.Combine(ProLog.Folder, "mapcase", id + ".json"));
             var rent = System.IO.Path.Combine(ProLog.Folder, "rentstash", id);
             if (System.IO.Directory.Exists(rent))
             {
@@ -200,7 +202,8 @@ public static class ProTransfer
         };
     }
 
-    public static TransferResponse Import(MongoId sessionId, TransferRequest request, ProfileHelper profiles, JsonUtil json, ItemHelper itemHelper, HideoutController hideout, EventOutputHolder outputs)
+    public static TransferResponse Import(MongoId sessionId, TransferRequest request, ProfileHelper profiles, JsonUtil json, ItemHelper itemHelper, HideoutController hideout, EventOutputHolder outputs,
+        SPTarkov.Server.Core.Models.Spt.Tables.HideoutTable table)
     {
         var response = new TransferResponse();
         try
@@ -231,7 +234,6 @@ public static class ProTransfer
             }
 
             var id = Id(pmc);
-            BackUp(id);
             bool Known(string tpl) => itemHelper.GetItem(new MongoId(tpl)).Key;
             void Skip(string tpl)
             {
@@ -241,6 +243,21 @@ public static class ProTransfer
                     response.Skipped.Add(label);
                 }
             }
+
+            if (request.Mode == "rescue")
+            {
+                var again = new List<Item>();
+                Place([], bundle.Stash, StashRoot, stash, Known, Skip, again);
+                Place([], bundle.Equipment, EquipmentRoot, equipment, Known, Skip, again);
+                SendRescued(sessionId, again);
+                response.Ok = true;
+                response.File = name;
+                response.Rescued = again.Count;
+                ProLog.Info("TEST transfer rescue: " + again.Count + " item(s) out of unknown ones sent again from " + name + " - ok.");
+                return response;
+            }
+
+            BackUp(id);
 
             // 1. the hideout first: a bigger stash comes with its level
             foreach (var wanted in bundle.Hideout.Where(a => a.Level > 0))
@@ -277,7 +294,6 @@ public static class ProTransfer
 
             // the materials handed in ahead of time: they count for the next level when the station stands at the level of the file; what the new version no longer asks for
             // (or more than it asks for) goes back by mail
-            var table = Core.Services.ReflectionUtil.GetService<SPTarkov.Server.Core.Models.Spt.Tables.HideoutTable>();
             var paid = new Dictionary<string, Dictionary<string, int>>();
             var refund = new List<(string Tpl, int Count)>();
             foreach (var (areaKey, list) in bundle.Paid)
@@ -323,9 +339,8 @@ public static class ProTransfer
             response.Stash = Place(items, bundle.Stash, StashRoot, stash, Known, Skip, rescued);
             response.Equipment = Place(items, bundle.Equipment, EquipmentRoot, equipment, Known, Skip, rescued);
 
-            // 3. key ring, map case, rented stashes
+            // 3. key ring, rented stashes (the map case went away, author 2026-12-14: what an old export holds of it is left out)
             response.Keys = WriteList(bundle.Keyring, System.IO.Path.Combine(ProLog.Folder, "keyring", id + ".json"), node => (string?)node?["Tpl"], Known, Skip);
-            response.Maps = WriteList(bundle.MapCase, System.IO.Path.Combine(ProLog.Folder, "mapcase", id + ".json"), node => (string?)node, Known, Skip);
             var rentFolder = System.IO.Path.Combine(ProLog.Folder, "rentstash", id);
             if (System.IO.Directory.Exists(rentFolder))
             {
@@ -348,11 +363,14 @@ public static class ProTransfer
                 response.Rent++;
             }
 
-            if (rescued.Count > 0)
+            response.Rescued = rescued.Count;
+            try
             {
-                Core.Services.ReflectionUtil.GetService<SPTarkov.Server.Core.Services.Commerce.MailSendService>()?
-                    .SendSystemMessageToPlayer(sessionId, "PRO transfer: what was in or on items this version does not have", rescued, 604800L);
-                response.Rescued = rescued.Count;
+                SendRescued(sessionId, rescued);
+            }
+            catch (Exception e)
+            {
+                ProLog.Error("transfer import (mail of the rescued items)", e);
             }
 
             Core.Services.ProService.PersistProfileIfPossible(sessionId);
@@ -411,7 +429,7 @@ public static class ProTransfer
             if (saved && unknown.Contains(old))
             {
                 // the top of what is rescued: into the mail
-                item.ParentId = "hideout";
+                item.ParentId = MailRoot; // one parent for all tops: the mail puts each of them into the message
                 item.SlotId = "hideout";
                 item.Location = null;
             }
@@ -436,6 +454,15 @@ public static class ProTransfer
         }
 
         return count;
+    }
+
+    private static void SendRescued(MongoId sessionId, List<Item> rescued)
+    {
+        if (rescued.Count > 0)
+        {
+            Core.Services.ReflectionUtil.GetService<SPTarkov.Server.Core.Services.Commerce.MailSendService>()?
+                .SendSystemMessageToPlayer(sessionId, "PRO transfer: what was in or on items this version does not have", rescued, 604800L);
+        }
     }
 
     /// <summary>Handed-in materials the new version does not ask for: back to the player by mail (one message).</summary>
@@ -508,7 +535,6 @@ public static class ProTransfer
         Copy(System.IO.Path.Combine(AppContext.BaseDirectory, "user", "profiles", id + ".json"), "profile.json");
         Copy(System.IO.Path.Combine(ProLog.Folder, "stash", id, "items.json"), "stash-items.json");
         Copy(System.IO.Path.Combine(ProLog.Folder, "keyring", id + ".json"), "keyring.json");
-        Copy(System.IO.Path.Combine(ProLog.Folder, "mapcase", id + ".json"), "mapcase.json");
         Copy(System.IO.Path.Combine(ProLog.Folder, "hideout-progress", id + ".json"), "hideout-progress.json");
         var rent = System.IO.Path.Combine(ProLog.Folder, "rentstash", id);
         if (System.IO.Directory.Exists(rent))

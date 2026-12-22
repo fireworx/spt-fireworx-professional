@@ -9,7 +9,7 @@ using EFT.InventoryLogic;
 using JsonType;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using HarmonyLib;
 using UnityEngine;
 
@@ -48,7 +48,7 @@ public static class StashScreen
         var current = item;
         for (var steps = 0; stash != null && current != null && steps < 40; steps++)
         {
-            if (ReferenceEquals(current, stash))
+            if (Il2.Same(current, stash))
             {
                 return true;
             }
@@ -95,7 +95,7 @@ public static class StashScreen
     internal static ItemController Controller;
 
     /// <summary>The profile of the character: the one in the raid or hideout, in the main menu the one of the session.</summary>
-    internal static Profile CurrentProfile => GamePlayerOwner.MyPlayer?.Profile ?? SPT.Reflection.Utils.ClientAppUtils.GetClientApp()?.Session?.Profile;
+    internal static Profile CurrentProfile => GamePlayerOwner.MyPlayer?.Profile ?? SPTushonka.Reflection.Utils.ClientAppUtils.GetClientApp()?.Session?.Profile;
 
     private static bool _outgrown;
 
@@ -259,7 +259,7 @@ public static class StashScreen
             }
 
             // the stash is built from the server's list like the game builds the profile's own: items keep their places, containers their grids, the stash its size
-            var flat = flatToken.ToString().ParseJsonTo<FlatItem[]>();
+            var flat = flatToken.ToString().ParseJsonTo<Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<FlatItem>>();
             var tree = Singleton<ItemFactory>.Instance.FlatItemsToTree(flat, true);
             var stash = tree.Items != null && tree.Items.TryGetValue(stashId, out var found) ? found as Stash : null;
             if (stash == null)
@@ -322,7 +322,7 @@ public static class StashScreen
             {
                 try
                 {
-                    var answer = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/stash/rescue", Newtonsoft.Json.JsonConvert.SerializeObject(new { Ids = rescue })));
+                    var answer = await ProServer.Ask("/pro/stash/rescue", Newtonsoft.Json.JsonConvert.SerializeObject(new { Ids = rescue }));
                     if ((bool?)answer["ok"] == true)
                     {
                         NotificationGate.Message(rescue.Count + " stash item(s) had no place and were sent to you as a message. Open the stash again.");
@@ -337,6 +337,20 @@ public static class StashScreen
             }
 
             var shown = stash.Grid.Items.Count();
+            // which entries of the server's list did not become an item of the stash (author 2026-12-12: the plan maps PRO makes were in the list but not to be seen)
+            try
+            {
+                var missing = flatToken.Where(t => !tree.Items.ContainsKey((string)t["_id"])).Select(t => (string)t["_tpl"]).ToList();
+                var offGrid = topIds.Where(i => tree.Items.TryGetValue(i, out var it) && it != null && !(it.CurrentAddress is GridItemAddress)).Select(i => tree.Items[i].TemplateId.ToString()).ToList();
+                var made = stash.Grid.Items.Count(i => ProMaps.MadeByPro(i.TemplateId));
+                Plugin.Log("TEST stash build: " + missing.Count + " entr(ies) of the list not built" + (missing.Count > 0 ? " (" + string.Join(", ", missing.Distinct().Take(10)) + ")" : "") + ", " + offGrid.Count + " top item(s) without a grid place"
+                           + (offGrid.Count > 0 ? " (" + string.Join(", ", offGrid.Distinct().Take(10)) + ")" : "") + ", " + made + " plan map(s) of PRO in the grid.");
+            }
+            catch (Exception e)
+            {
+                Plugin.Log("TEST stash build: " + e.Message);
+            }
+
             Plugin.Log("Stash screen: " + flatToken.Count + " entries, " + topIds.Count + " top items, " + shown + " of them in the grid (" + (int)stash.Grid.GridWidth + "x" + (int)stash.Grid.GridHeight + ").");
             if (shown < topIds.Count)
             {
@@ -432,7 +446,7 @@ public static class StashScreen
 
         // Lent to a window that lies over the open stash screen (messages): that screen lives on and keeps its stash. It was unregistered here before, and from then on nothing of it was saved any
         // more: what was moved in was lost, what was moved out stayed in the stash as well (found 2026-11-30: an AK gone, a rifle double).
-        if (_screenOpen && Active && ReferenceEquals(_stash, stash))
+        if (_screenOpen && Active && Il2.Same(_stash, stash))
         {
             for (var wait = 0; wait < 50 && _syncing; wait++)
             {
@@ -445,7 +459,7 @@ public static class StashScreen
             return;
         }
 
-        if (!ReferenceEquals(_stash, stash))
+        if (!Il2.Same(_stash, stash))
         {
             // found in the log of 2026-11-24 13:54: another stash screen cleared the registration while the weapon screen was open, and the
             // parts taken out of the stash were never sent (they stayed in the stash and on the weapon: a double). Register it again.
@@ -522,7 +536,7 @@ public static class StashScreen
             var reply = await Post("info", null);
             var flatToken = reply["Items"] as JArray;
             var stashId = (string)reply["Stash"];
-            if (flatToken == null || string.IsNullOrEmpty(stashId) || !Active || !ReferenceEquals(stash, _stash))
+            if (flatToken == null || string.IsNullOrEmpty(stashId) || !Active || !Il2.Same(stash, _stash))
             {
                 return;
             }
@@ -576,7 +590,7 @@ public static class StashScreen
                 parts[0].Remove("parentId");
                 parts[0].Remove("slotId");
                 parts[0].Remove("location");
-                var flat = new JArray(parts).ToString().ParseJsonTo<FlatItem[]>();
+                var flat = new JArray(parts).ToString().ParseJsonTo<Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<FlatItem>>();
                 var tree = Singleton<ItemFactory>.Instance.FlatItemsToTree(flat, true);
                 if (tree.Items == null || !tree.Items.TryGetValue((string)top["_id"], out var item))
                 {
@@ -806,11 +820,11 @@ public static class StashScreen
             }
 
             var reply = await Post("delta", body);
-            if (ReferenceEquals(stash, _held) && !string.IsNullOrEmpty((string)reply["Rev"]))
+            if (Il2.Same(stash, _held) && !string.IsNullOrEmpty((string)reply["Rev"]))
             {
                 _heldRev = (string)reply["Rev"]; // the held stash is in step with the server
             }
-            else if (ReferenceEquals(stash, _held))
+            else if (Il2.Same(stash, _held))
             {
                 _held = null;
             }
@@ -935,7 +949,7 @@ public static class StashScreen
                 one = unchecked(one * 31 + (address?.Container?.ParentItem is { } parent ? ((string)parent.Id).GetHashCode() : 0));
                 one = unchecked(one * 31 + item.StackObjectsCount);
                 one = unchecked(one * 31 + (int)item.PinLockState);
-                one = unchecked(one * 31 + (item.GetItemComponent<FoldableComponent>()?.Folded == true ? 1 : 0));
+                one = unchecked(one * 31 + (item.Comp<FoldableComponent>()?.Folded == true ? 1 : 0));
                 if (address is GridItemAddress grid)
                 {
                     var at = grid.LocationInGrid;
@@ -1087,7 +1101,7 @@ public static class StashScreen
 
     private static async Task<JObject> Post(string route, JObject body)
     {
-        var reply = JObject.Parse(await RequestHandler.PostJsonAsync(Route + route, (body ?? new JObject()).ToString(Formatting.None)));
+        var reply = await ProServer.Ask(Route + route, (body ?? new JObject()).ToString(Formatting.None));
         if (!((bool?)reply["Ok"] ?? false))
         {
             throw new Exception((string)reply["Error"] ?? "no reply");

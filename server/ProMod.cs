@@ -19,8 +19,8 @@ public class ModMetadata : IModMetadata
     public string ModGuid { get; init; } = "com.fireworx.professional";
     public string Name { get; init; } = "PROFESSIONAL";
     public string Author { get; init; } = "FireWorx";
-    public SemanticVersioning.Version Version { get; init; } = new("2.2.0");
-    public SemanticVersioning.Range SptVersion { get; init; } = new("~4.1.6");
+    public SemanticVersioning.Version Version { get; init; } = new("3.0.0");
+    public SemanticVersioning.Range SptVersion { get; init; } = new(">=5.0.0-0");
     public bool HasPrepatcher { get; init; }
     public string? Url { get; init; }
     public string License { get; init; } = "MIT";
@@ -35,10 +35,9 @@ public sealed class UnlockRequest : IRequestData
     public string? TraderId { get; set; }
 }
 
-public sealed class UnlockResponse
+public sealed class UnlockResponse : ProResponse
 {
-    public bool Ok { get; set; }
-    public string? Error { get; set; }
+
 }
 
 /// <summary>
@@ -59,6 +58,7 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
     IServiceProvider services,
     SPTarkov.Server.Core.Controllers.InventoryController inventoryController,
     SPTarkov.Server.Core.Routers.EventOutputHolder outputHolder,
+    SPTarkov.Server.Core.Helpers.Quest.QuestMessageHelper questMessages,
     SPTarkov.Server.Core.Servers.Ws.SptWebSocketConnectionHandler webSockets) : StaticRouter(jsonUtil, ProProduction.Wrap(profileHelper, ProMailStore.Wrap(profileHelper, services, ProStashStore.Wrap(profileHelper, services, hideoutTable, [
     // exfil identifier -> trader ids bound to it (trader_locations.json + other mods' AddTraderLocations)
     new RouteAction(
@@ -104,7 +104,24 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
     ),
     new RouteAction<TransferRequest>(
         "/pro/stash/transfer/import",
-        (_, payload, sessionID, _, _) => ValueTask.FromResult(jsonUtil.Serialize(ProTransfer.Import(sessionID, payload, profileHelper, jsonUtil, (SPTarkov.Server.Core.Helpers.Items.ItemHelper)services.GetService(typeof(SPTarkov.Server.Core.Helpers.Items.ItemHelper))!, hideoutController, outputHolder)) ?? "{}")
+        (_, payload, sessionID, _, _) => ValueTask.FromResult(jsonUtil.Serialize(ProTransfer.Import(sessionID, payload, profileHelper, jsonUtil, (SPTarkov.Server.Core.Helpers.Items.ItemHelper)services.GetService(typeof(SPTarkov.Server.Core.Helpers.Items.ItemHelper))!, hideoutController, outputHolder, hideoutTable)) ?? "{}")
+    ),
+    // GIVE in the handbook (debug menu on): one item as a system message, ammo 100, money 100 000
+    new RouteAction<GiveRequest>(
+        "/pro/give",
+        (_, payload, sessionID, _, _) => ValueTask.FromResult(jsonUtil.Serialize(ProGive.Run(sessionID, payload, services)) ?? "{}")
+    ),
+    // mails the plan maps made by PRO (ProMapItems) to the player as a system message (author 2026-12-11: spt give did not deliver them)
+    new RouteAction(
+        "/pro/maps/send",
+        (_, _, sessionID, _, _) =>
+        {
+            var items = ProMapItems.Ids.Select(id => new Item { Id = new MongoId(), Template = id, Upd = new Upd { StackObjectsCount = 1 } }).ToList();
+            mailSend.SendSystemMessageToPlayer(sessionID, "PRO: plan maps of Ground Zero, Streets, Reserve, Labs, Lighthouse and Labyrinth", items, 172800L);
+            ProLog.Info("TEST plan maps sent: " + items.Count + " to " + sessionID);
+            return ValueTask.FromResult<object>("{\"sent\":" + items.Count + "}");
+        },
+        typeof(UnlockRequest) // body is ignored
     ),
     // enable a trader for the running raid so its screen can be opened (Profi disables all but
     // the trader of the exit you used, and only re-enables at raid end)
@@ -179,7 +196,7 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
     new RouteAction(
         "/pro/questzones",
         (_, _, sessionID, _, _) =>
-            ValueTask.FromResult<object>(jsonUtil.Serialize(ProNeeds.QuestZones(sessionID, profileHelper, questHelper)) ?? "{}"),
+            ValueTask.FromResult<object>(jsonUtil.Serialize(ProNeeds.QuestZones(sessionID, profileHelper, questHelper, traderHelper)) ?? "{}"),
         typeof(UnlockRequest) // body is ignored
     ),
     new RouteAction<WishlistSetRequest>(
@@ -469,6 +486,21 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
             ValueTask.FromResult(jsonUtil.Serialize(ProStandStore.Around(sessionID, profileHelper, services, hideoutTable, () => ProStands.Put(sessionID, payload, profileHelper, services, hideoutTable))) ?? "{}")
     ),
     new RouteAction<StandsRequest>(
+        "/pro/stands/load",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProStandStore.Around(sessionID, profileHelper, services, hideoutTable, () => ProStands.LoadAll(sessionID, profileHelper, hideoutTable))) ?? "{}")
+    ),
+    new RouteAction<StandsRequest>(
+        "/pro/stands/save",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProStandStore.Around(sessionID, profileHelper, services, hideoutTable, () => ProStands.Save(sessionID, payload, profileHelper, hideoutTable))) ?? "{}")
+    ),
+    new RouteAction<StandsRequest>(
+        "/pro/stands/plan",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProStands.Plan(sessionID, payload, profileHelper)) ?? "{}")
+    ),
+    new RouteAction<StandsRequest>(
         "/pro/stands/take",
         (_, payload, sessionID, _, _) =>
             ValueTask.FromResult(jsonUtil.Serialize(ProStandStore.Around(sessionID, profileHelper, services, hideoutTable, () => ProStands.Take(sessionID, payload, profileHelper, services, hideoutTable, mailSend, outputHolder))) ?? "{}")
@@ -504,12 +536,6 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
         "/pro/stashfull/rev",
         (_, _, sessionID, _, _) =>
             ValueTask.FromResult<object>(jsonUtil.Serialize(ProStashFull.Rev(sessionID, profileHelper)) ?? "{}"),
-        typeof(UnlockRequest) // body is ignored
-    ),
-    new RouteAction(
-        "/pro/savewatch",
-        (_, _, sessionID, _, _) =>
-            ValueTask.FromResult<object>(jsonUtil.Serialize(ProSaveWatch.Check(sessionID)) ?? "{}"),
         typeof(UnlockRequest) // body is ignored
     ),
     new RouteAction<GearPinRequest>(
@@ -608,7 +634,7 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
         (_, _, sessionID, _, _) =>
         {
             Core.Services.ProService.BackToHideoutAtStart(sessionID);
-            return ValueTask.FromResult(jsonUtil.Serialize(new { Mods = ProIncompatible.Found() }) ?? "{}");
+            return ValueTask.FromResult(jsonUtil.Serialize(new { Mods = ProIncompatible.Found(), Overlaps = ProPatchOverlap.Found() }) ?? "{}");
         }
     ),
     new RouteAction<BackupRequest>(
@@ -677,11 +703,20 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
         (_, payload, sessionID, _, _) =>
             ValueTask.FromResult(jsonUtil.Serialize(ProRentStash.Save(sessionID, payload, profileHelper, jsonUtil)) ?? "{}")
     ),
-    new RouteAction(
-        "/pro/mapcase/list",
-        (_, _, sessionID, _, _) =>
-            ValueTask.FromResult<object>(jsonUtil.Serialize(ProMapCase.List(sessionID, profileHelper, services)) ?? "{}"),
-        typeof(UnlockRequest) // body is ignored
+    new RouteAction<FogRequest>(
+        "/pro/fog/get",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProFog.Get(sessionID, payload)) ?? "{}")
+    ),
+    new RouteAction<FogRequest>(
+        "/pro/fog/forget",
+        (_, payload, _, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProFog.Forget(payload)) ?? "{}")
+    ),
+    new RouteAction<FogRequest>(
+        "/pro/fog/put",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProFog.Put(sessionID, payload)) ?? "{}")
     ),
     new RouteAction<GunBuildRequest>(
         "/pro/gunbuild/list",
@@ -697,16 +732,6 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
         "/pro/gunbuild/delete",
         (_, payload, sessionID, _, _) =>
             ValueTask.FromResult(jsonUtil.Serialize(ProGunBuilds.Delete(sessionID, payload, profileHelper)) ?? "{}")
-    ),
-    new RouteAction<MapCaseRequest>(
-        "/pro/mapcase/put",
-        (_, payload, sessionID, _, _) =>
-            ValueTask.FromResult(jsonUtil.Serialize(ProMapCase.Put(sessionID, payload, profileHelper, services)) ?? "{}")
-    ),
-    new RouteAction<MapCaseRequest>(
-        "/pro/mapcase/take",
-        (_, payload, sessionID, _, _) =>
-            ValueTask.FromResult(jsonUtil.Serialize(ProMapCase.Take(sessionID, payload, profileHelper, services, mailSend, outputs)) ?? "{}")
     ),
     new RouteAction(
         "/pro/hideout/ready",
@@ -796,6 +821,11 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
         (_, payload, sessionID, _, _) =>
             ValueTask.FromResult(jsonUtil.Serialize(ProPersistentLoot.Doors(sessionID, payload)) ?? "{}")
     ),
+    new RouteAction<MapBakeRequest>(
+        "/pro/mapbake/raid",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProMapBake.Set(sessionID, payload)) ?? "{}")
+    ),
     new RouteAction<LootSaveRequest>(
         "/pro/persistentloot/save",
         (_, payload, sessionID, _, _) =>
@@ -877,6 +907,16 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
         (_, payload, sessionID, _, _) =>
             ValueTask.FromResult(ProLiveSync.Apply(sessionID, payload, profileHelper, services))
     ),
+    new RouteAction<DontTouchRequest>(
+        "/pro/donttouch/get",
+        (_, _, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProDontTouch.Get(sessionID)) ?? "{}")
+    ),
+    new RouteAction<DontTouchRequest>(
+        "/pro/donttouch/set",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProDontTouch.Set(sessionID, payload)) ?? "{}")
+    ),
     new RouteAction<SeenRequest>(
         "/pro/seen/get",
         (_, payload, sessionID, _, _) =>
@@ -936,7 +976,10 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
     new RouteAction<StationRequest>(
         "/pro/station/info",
         (_, payload, sessionID, _, _) =>
-            ValueTask.FromResult(jsonUtil.Serialize(ProGenerator.Info(sessionID, payload, profileHelper, hideoutTable, services)) ?? "{}")
+        {
+            ProGenerator.TakeOutEmpty(sessionID, payload.Area, profileHelper, hideoutTable, services, mailSend, outputs.GetOutput(sessionID)); // empty tanks and filters go to the stash
+            return ValueTask.FromResult(jsonUtil.Serialize(ProGenerator.Info(sessionID, payload, profileHelper, hideoutTable, services)) ?? "{}");
+        }
     ),
     new RouteAction<CraftRequest>(
         "/pro/station/collect",
@@ -982,7 +1025,12 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
     new RouteAction<QuestStartRequest>(
         "/pro/quest/started",
         (_, payload, sessionID, _, _) =>
-            ValueTask.FromResult(jsonUtil.Serialize(ProMail.QuestStarted(sessionID, payload, profileHelper, questHelper, questRewards, outputs, mailSend)) ?? "{}")
+            ValueTask.FromResult(jsonUtil.Serialize(ProMail.QuestStarted(sessionID, payload, profileHelper, questHelper, questMessages, questRewards, outputs, mailSend)) ?? "{}")
+    ),
+    new RouteAction<QuestHandedRequest>(
+        "/pro/quest/handed",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProQuestHanded.Run(sessionID, payload, profileHelper)) ?? "{}")
     ),
     new RouteAction<QuestStartRequest>(
         "/pro/quest/rewards",
@@ -992,8 +1040,18 @@ public class ProMainRouter(JsonUtil jsonUtil, ProfileHelper profileHelper, SPTar
     new RouteAction(
         "/pro/quests/overview",
         (_, _, sessionID, _, _) =>
-            ValueTask.FromResult<object>(jsonUtil.Serialize(ProQuests.Overview(sessionID, questHelper, profileHelper)) ?? "{}"),
+            ValueTask.FromResult<object>(jsonUtil.Serialize(ProQuests.Overview(sessionID, questHelper, profileHelper, traderHelper)) ?? "{}"),
         typeof(UnlockRequest) // body is ignored
+    ),
+    new RouteAction<VexRequest>(
+        "/pro/vex/info",
+        (_, _, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProVexPoints.Info(sessionID, profileHelper)) ?? "{}")
+    ),
+    new RouteAction<VexRequest>(
+        "/pro/vex/set",
+        (_, payload, sessionID, _, _) =>
+            ValueTask.FromResult(jsonUtil.Serialize(ProVexPoints.Set(sessionID, payload, profileHelper)) ?? "{}")
     ),
     new RouteAction<SendRequest>(
         "/pro/mail/send",
@@ -1086,12 +1144,10 @@ public sealed class TradeReport : IRequestData
     public List<MoneyAmount> Money { get; set; } = [];
 }
 
-public sealed class TradeReportResponse
+public sealed class TradeReportResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public double SalesSum { get; set; }
     public int LoyaltyLevel { get; set; }
-    public string? Error { get; set; }
 }
 
 public sealed class QuestStartRequest : IRequestData
@@ -1099,11 +1155,9 @@ public sealed class QuestStartRequest : IRequestData
     public string QuestId { get; set; } = "";
 }
 
-public sealed class QuestStartResponse
+public sealed class QuestStartResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public int Count { get; set; }
-    public string? Error { get; set; }
 }
 
 public sealed class MailParcel
@@ -1129,16 +1183,13 @@ public sealed class MailDeleteRequest : IRequestData
     public string DialogId { get; set; } = "";
 }
 
-public sealed class MailDeleteResponse
+public sealed class MailDeleteResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public int Count { get; set; }
-    public string? Error { get; set; }
 }
 
-public sealed class MailListResponse
+public sealed class MailListResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public List<MailMessage> Messages { get; set; } = [];
     /// <summary>Unread messages per conversation (the game's own counter of a conversation).</summary>
     public Dictionary<string, int> Unread { get; set; } = new();
@@ -1148,7 +1199,6 @@ public sealed class MailListResponse
     public int WithItems { get; set; }
     /// <summary>After sending items: "stash", "mail" or "both".</summary>
     public string? Where { get; set; }
-    public string? Error { get; set; }
 }
 
 /// <summary>
@@ -1256,7 +1306,7 @@ public static class ProMail
                 ? roubles
                 : handbook.FromRoubles(roubles, trader.Currency.Value.GetCurrencyTpl());
 
-            info.SalesSum = (info.SalesSum ?? 0) + inTraderCurrency;
+            info.SalesSum = (long)((info.SalesSum ?? 0) + inTraderCurrency);
             traders.LevelUp(traderId, pmc);
 
             return new TradeReportResponse { Ok = true, SalesSum = info.SalesSum ?? 0, LoyaltyLevel = info.LoyaltyLevel ?? 1 };
@@ -1329,8 +1379,7 @@ public static class ProMail
         }
         catch (Exception e)
         {
-            ProLog.Error("mail", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("mail", e);
         }
 
         return response;
@@ -1343,6 +1392,7 @@ public static class ProMail
     /// </summary>
     public static QuestStartResponse QuestStarted(MongoId sessionId, QuestStartRequest request, ProfileHelper profiles,
         SPTarkov.Server.Core.Helpers.Quest.QuestHelper quests,
+        SPTarkov.Server.Core.Helpers.Quest.QuestMessageHelper questMessages,
         SPTarkov.Server.Core.Helpers.Quest.QuestRewardHelper rewards,
         SPTarkov.Server.Core.Routers.EventOutputHolder outputs,
         SPTarkov.Server.Core.Services.Commerce.MailSendService mail)
@@ -1409,7 +1459,7 @@ public static class ProMail
             response.Count = items.Count(x => x.ParentId == null || !ids.Contains(x.ParentId));
             if (items.Count > 0)
             {
-                var text = quests.GetMessageIdForQuestStart(quest.StartedMessageText ?? "", quest.Description ?? "");
+                var text = questMessages.GetMessageIdForQuestStart(quest);
                 mail.SendLocalisedNpcMessageToPlayer(sessionId, quest.TraderId,
                     SPTarkov.Server.Core.Models.Enums.MessageType.QuestStart, text, items, ProMailKeep.Seconds(sessionId));
             }
@@ -1418,8 +1468,7 @@ public static class ProMail
         }
         catch (Exception e)
         {
-            ProLog.Error("mail", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("mail", e);
         }
 
         return response;
@@ -1454,9 +1503,18 @@ public static class ProMail
                         Location = isRoot ? null : x.Location
                     };
                 }).ToList();
-                mail.SendDirectNpcMessageToPlayer(sessionId, request.TraderId,
-                    SPTarkov.Server.Core.Models.Enums.MessageType.MessageWithItems,
-                    "Your delivery from the raid.", parcel, ProMailKeep.Seconds(sessionId));
+                if (request.TraderId == "vex")
+                {
+                    // at a V-Ex point there is no trader (author 2026-12-13): the parcel comes as a message of its own, as PRO GIVE does it
+                    mail.SendSystemMessageToPlayer(sessionId, "V-Ex Delivery: your delivery from the raid.", parcel, ProMailKeep.Seconds(sessionId));
+                    ProLog.Info("TEST vex delivery: " + parcel.Count + " item(s) sent as V-Ex Delivery - ok.");
+                }
+                else
+                {
+                    mail.SendDirectNpcMessageToPlayer(sessionId, request.TraderId,
+                        SPTarkov.Server.Core.Models.Enums.MessageType.MessageWithItems,
+                        "Your delivery from the raid.", parcel, ProMailKeep.Seconds(sessionId));
+                }
                 response.Where = "mail";
                 response.Ok = true;
                 return response;
@@ -1471,8 +1529,7 @@ public static class ProMail
         }
         catch (Exception e)
         {
-            ProLog.Error("mail", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("mail", e);
         }
 
         return response;

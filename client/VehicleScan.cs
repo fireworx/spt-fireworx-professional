@@ -73,7 +73,7 @@ public static class VehicleScan
                 var tpl = item.TemplateId.ToString();
                 if (Wanted.Contains(tpl))
                 {
-                    var resource = item.GetItemComponent<ResourceComponent>();
+                    var resource = item.Comp<ResourceComponent>();
                     Plugin.Log("  carried " + tpl + " | " + item.ShortName + " | resource " + (resource != null ? resource.Value + "/" + resource.MaxResource : "none"));
                 }
             }

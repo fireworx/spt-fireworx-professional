@@ -13,13 +13,10 @@ public sealed class HideoutMoveRequest : IRequestData
     public bool Debug { get; set; }
 }
 
-public sealed class HideoutMoveResponse
+public sealed class HideoutMoveResponse : ProResponse
 {
-    public bool Ok { get; set; }
-
     /// <summary>When the move is refused: the hours of the world clock that are left.</summary>
     public double RemainingHours { get; set; }
-    public string? Error { get; set; }
 }
 
 public sealed class HideoutMoveFile

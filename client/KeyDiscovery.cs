@@ -5,8 +5,8 @@ using EFT;
 using EFT.Interactive;
 using EFT.UI;
 using HarmonyLib;
-using SPT.Common.Http;
-using SPT.Reflection.Patching;
+using SPTushonka.Common.Http;
+using SPTushonka.Reflection.Patching;
 using System.Reflection;
 
 namespace Professional;
@@ -34,14 +34,30 @@ internal class KeyDiscoveryPatch : ModulePatch
         try
         {
             var key = target.KeyId;
+            // a locked container or safe without a key that the raid start did not catch (author 2026-12-12: the wooden crates on Customs) takes its key now (SafeKeys)
+            if (string.IsNullOrEmpty(key) && target.DoorState == EDoorState.Locked && (target is LootableContainer || target is Trunk))
+            {
+                key = target.KeyId = SafeKeys.KeyFor(target);
+            }
+
+            if (string.IsNullOrEmpty(key) && SafeKeys.MakeKickable(target))
+            {
+                Look(target, "Locked, no key: kick it in (Breach), it may take more than one kick.");
+                return;
+            }
+
             // a door that needs a key counts in every state (author 2026-11-25: an unknown door that stands open is known too when looked at)
             if (string.IsNullOrEmpty(key))
             {
                 // the game only says "Locked": say that there is no key for it, and note what it is (author 2026-12-05: safes)
+                if (target.DoorState == EDoorState.Locked)
+                {
+                    Look(target, "Locked: no key is set for this one.");
+                }
+
                 if (target.DoorState == EDoorState.Locked && (!Reminded.TryGetValue(target.GetInstanceID(), out var when) || UnityEngine.Time.unscaledTime - when > 20f))
                 {
                     Reminded[target.GetInstanceID()] = UnityEngine.Time.unscaledTime;
-                    NotificationGate.Message("Locked: no key is set for this one.");
                     Plugin.Log("TEST locked without key: " + target.GetType().Name + " " + target.name + " (id " + target.Id + ", can be breached " + (target is Door door && door.CanBeBreached) + ").");
                 }
 
@@ -54,10 +70,9 @@ internal class KeyDiscoveryPatch : ModulePatch
             if (!Told.Add(key))
             {
                 // a known door says which key it needs whenever it is looked at again (author 2026-12-05); not over and over while one stands there
-                if (locked && (!Reminded.TryGetValue(target.GetInstanceID(), out var at) || UnityEngine.Time.unscaledTime - at > 20f))
+                if (locked)
                 {
-                    Reminded[target.GetInstanceID()] = UnityEngine.Time.unscaledTime;
-                    NotificationGate.Message("Locked, needs: " + KeyName(key));
+                    Look(target, "Locked, needs: " + KeyName(key));
                 }
 
                 return;
@@ -74,7 +89,58 @@ internal class KeyDiscoveryPatch : ModulePatch
     }
 
     private static readonly Dictionary<int, float> Reminded = new Dictionary<int, float>();
+
+    /// <summary>A fixed notification as long as the player points at it (author 2026-12-13).</summary>
+    internal static void Look(WorldInteractiveObject target, string text)
+    {
+        Toasts.Sticky("look", text, () => target != null && Il2.Same(GamePlayerOwner.MyPlayer?.InteractableObject, target));
+    }
     private static readonly Dictionary<string, string> Names = new Dictionary<string, string>();
+
+    /// <summary>What a key opens, in words for the notices: door, keycard door, container, ...</summary>
+    internal static string Kind(WorldInteractiveObject target)
+    {
+        try
+        {
+            if (target == null)
+            {
+                return "lock";
+            }
+
+            if (target.TryCast<KeycardDoor>() != null)
+            {
+                return "keycard door";
+            }
+
+            if (target.TryCast<LootableContainer>() != null)
+            {
+                return "container";
+            }
+
+            if (target.TryCast<Trunk>() != null)
+            {
+                return "trunk";
+            }
+
+            return target.TryCast<Door>() != null ? "door" : "lock";
+        }
+        catch (Exception)
+        {
+            return "lock";
+        }
+    }
+
+    /// <summary>"3 of 10 uses left", "no limit" or "used up" for a key with the given uses.</summary>
+    internal static string UsesText(int used, int most)
+    {
+        if (most <= 0 || Plugin.KeyUsesSetting == 0)
+        {
+            return "no limit";
+        }
+
+        var left = most - used;
+        return left <= 0 ? "used up, it is gone" : left + " of " + most + " use(s) left";
+    }
 
     internal static string KeyName(string key)
     {
@@ -85,7 +151,7 @@ internal class KeyDiscoveryPatch : ModulePatch
 
         try
         {
-            var item = Comfort.Common.Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), key, null);
+            var item = ItemTile.FromTpl(key);
             var full = item.Name.Localized();
             var shortName = item.ShortName.Localized();
             return Names[key] = string.IsNullOrEmpty(full) || full == shortName ? shortName : full + " (" + shortName + ")";
@@ -100,7 +166,7 @@ internal class KeyDiscoveryPatch : ModulePatch
     {
         try
         {
-            var reply = Newtonsoft.Json.Linq.JObject.Parse(await RequestHandler.PostJsonAsync("/pro/keys/discover", "{\"KeyId\":\"" + key + "\"}"));
+            var reply = await ProServer.Ask("/pro/keys/discover", "{\"KeyId\":\"" + key + "\"}");
             var already = (bool?)reply["AlreadyKnown"] ?? false; // known from an earlier session: no message again (author 2026-11-28)
             var name = KeyName(key);
 
@@ -141,20 +207,96 @@ internal class KeyDiscoveryDoorLookPatch : ModulePatch
         return AccessTools.Method(typeof(InteractionContextHelper), "GetAvailableActions", new[] { typeof(GamePlayerOwner), typeof(Door) });
     }
 
+    private static readonly HashSet<string> Told = new HashSet<string>();
+
     [PatchPostfix]
-    private static void Postfix(Door door) => KeyDiscoveryPatch.Handle(door);
+    private static void Postfix(GamePlayerOwner owner, Door door, EFT.UI.AvailableInteractionState __result)
+    {
+        KeyDiscoveryPatch.Handle(door);
+        HideBreach(owner, door, __result);
+    }
+
+    /// <summary>Breach only where it can work (author 2026-12-13): not on a door that needs a key, not from the wrong side.</summary>
+    private static void HideBreach(GamePlayerOwner owner, Door door, EFT.UI.AvailableInteractionState state)
+    {
+        try
+        {
+            var actions = state?.Actions;
+            var player = owner?.Player;
+            if (actions == null || player == null || door == null)
+            {
+                return;
+            }
+
+            for (var i = actions.Count - 1; i >= 0; i--)
+            {
+                var action = actions[i];
+                if (action == null || (action.Name ?? "").IndexOf("breach", StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    continue;
+                }
+
+                var why = !string.IsNullOrEmpty(door.KeyId) ? "it needs a key" : !door.IsOnBreachSide(player.Position) ? "you stand on the wrong side" : null;
+                if (why == null)
+                {
+                    continue;
+                }
+
+                // from the wrong side with a crowbar carried: pried open instead (author 2026-12-13)
+                if (string.IsNullOrEmpty(door.KeyId) && door.DoorState == EDoorState.Locked && DoorPry.Carries(player)) // only a locked one (the log: a shut door was offered, the pry ended at once)
+                {
+                    var target = door;
+                    var who = player;
+                    action.Name = "Pry open (crowbar, 15 s)";
+                    action.Disabled = false;
+                    action.Action = Il2CppInterop.Runtime.DelegateSupport.ConvertDelegate<Il2CppSystem.Action>(new Action(() => DoorPry.Begin(target, who)));
+                    if (Told.Add(door.Id + "pry"))
+                    {
+                        Plugin.Log("TEST door pry: " + door.name + " (id " + door.Id + ") offers Pry open instead of the breach (wrong side, crowbar carried) - ok.");
+                    }
+
+                    continue;
+                }
+
+                actions.RemoveAt(i);
+                if (Il2.Same(state.SelectedAction, action))
+                {
+                    state.SelectedAction = actions.Count > 0 ? actions[0] : null;
+                }
+
+                if (Told.Add(door.Id + why))
+                {
+                    Plugin.Log("TEST breach hidden: " + door.name + " (id " + door.Id + "): " + why + " - ok.");
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.Trace("Breach hidden: " + e.Message);
+        }
+    }
 }
 
-/// <summary>The same for a locked container (safe, cash register, locker) the player looks at.</summary>
+/// <summary>
+/// The same for a locked container (safe, cash register, locker) the player looks at. 5.0: the overload for LootableContainer is built into its caller; the overload for
+/// IInteractive (called directly, it picks the kind) is patched and looks whether the thing is a container.
+/// </summary>
 internal class KeyDiscoveryContainerLookPatch : ModulePatch
 {
     protected override MethodBase GetTargetMethod()
     {
-        return AccessTools.Method(typeof(InteractionContextHelper), "GetAvailableActions", new[] { typeof(GamePlayerOwner), typeof(LootableContainer) });
+        return AccessTools.Method(typeof(InteractionContextHelper), "GetAvailableActions", new[] { typeof(GamePlayerOwner), typeof(IInteractive) });
     }
 
     [PatchPostfix]
-    private static void Postfix(LootableContainer container) => KeyDiscoveryPatch.Handle(container);
+    private static void Postfix(IInteractive __1)
+    {
+        var container = (__1 as Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase)?.TryCast<LootableContainer>();
+        if (container != null)
+        {
+            KeyDiscoveryPatch.Handle(container);
+        }
+    }
 }
 
 /// <summary>The key that is used on a door or container, with the uses it has left when keys wear (author 2026-12-05, always on).</summary>
@@ -169,7 +311,7 @@ internal class KeyUsedPatch : ModulePatch
     }
 
     [PatchPostfix]
-    private static void Postfix(KeyComponent key, Player player, Diz.LanguageExtensions.Option<UnlockResult> __result)
+    private static void Postfix(KeyComponent key, Player player, WorldInteractiveObject wio, Diz.LanguageExtensions.Option<UnlockResult> __result)
     {
         try
         {
@@ -178,9 +320,9 @@ internal class KeyUsedPatch : ModulePatch
                 return;
             }
 
-            var most = key.Template.MaximumNumberOfUsage;
-            var left = most - key.NumberOfUsages;
-            var text = "Key used: " + KeyDiscoveryPatch.KeyName(key.Template.KeyId) + (most <= 0 ? "" : left <= 0 ? " - used up, it is gone" : " - " + left + " of " + most + " use(s) left");
+            // which lock and which key (author 2026-12-11)
+            var text = KeyDiscoveryPatch.Kind(wio) + " unlocked with " + KeyDiscoveryPatch.KeyName(key.Item.TemplateId.ToString()) + " - " + KeyDiscoveryPatch.UsesText(key.NumberOfUsages, key.Template.MaximumNumberOfUsage);
+            text = char.ToUpperInvariant(text[0]) + text.Substring(1);
             if (text == _last && UnityEngine.Time.unscaledTime - _lastAt < 3f)
             {
                 return;

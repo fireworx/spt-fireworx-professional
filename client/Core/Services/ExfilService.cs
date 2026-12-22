@@ -24,7 +24,7 @@ public static class ExfilService
         }
 
         var mainPlayer = Singleton<GameWorld>.Instance?.MainPlayer;
-        if (mainPlayer == null || !ReferenceEquals(player, mainPlayer))
+        if (mainPlayer == null || !Il2.Same(player, mainPlayer))
         {
             return false;
         }
@@ -77,7 +77,7 @@ public static class ExfilService
 
         var player = Singleton<GameWorld>.Instance?.GetPlayerByCollider(collider);
         var mainPlayer = Singleton<GameWorld>.Instance?.MainPlayer;
-        if (player == null || mainPlayer == null || !ReferenceEquals(player, mainPlayer))
+        if (player == null || mainPlayer == null || !Il2.Same(player, mainPlayer))
         {
             return;
         }

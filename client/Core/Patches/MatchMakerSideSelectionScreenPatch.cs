@@ -2,7 +2,7 @@
 using System.Reflection;
 using EFT.UI;
 using EFT.UI.Matchmaker;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using TMPro;
 using UnityEngine;
 
@@ -20,18 +20,27 @@ internal class MatchMakerSideSelectionScreenPatch : ModulePatch
     }
 
     [PatchPostfix]
-    protected static void PatchPostfix(UIAnimatedToggleSpawner ____savagesButton, TMP_Text ____savageBlockMessage,
-        CanvasGroup ____savageBlocker, PlayerModelView ____savageModelView)
+    protected static void PatchPostfix(MatchMakerSideSelectionScreen __instance)
     {
-        ____savagesButton.GameObject?.SetActive(false);
-        ____savageModelView.GameObject?.SetActive(false);
-        ____savageBlockMessage.gameObject.SetActive(true);
-
-        if (!string.Equals(____savageBlockMessage.text, BlockMessage, StringComparison.Ordinal))
+        // SPT 5.0: no field injection (____savagesButton) on interop types ("No such field defined"), the fields are properties of the screen
+        var savagesButton = __instance._savagesButton;
+        var blockMessage = __instance._savageBlockMessage;
+        var blocker = __instance._savageBlocker;
+        var modelView = __instance._savageModelView;
+        savagesButton?.GameObject?.SetActive(false);
+        modelView?.GameObject?.SetActive(false);
+        if (blockMessage != null)
         {
-            ____savageBlockMessage.SetText(BlockMessage);
+            blockMessage.gameObject.SetActive(true);
+            if (!string.Equals(blockMessage.text, BlockMessage, StringComparison.Ordinal))
+            {
+                blockMessage.SetText(BlockMessage);
+            }
         }
 
-        ____savageBlocker.alpha = 0.3f;
+        if (blocker != null)
+        {
+            blocker.alpha = 0.3f;
+        }
     }
 }

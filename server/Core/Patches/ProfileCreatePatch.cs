@@ -71,8 +71,48 @@ public sealed class ProfileCreatePatch : AbstractPatch
             + string.Join(", ", kept.Select(x => x.SlotId + "=" + x.Template)) + "), the stash holds " + (pmcData.Inventory?.Items?.Count(x => x.SlotId == "hideout") ?? 0) + " item(s) - ok.");
         StateService.WithState(sessionId,
             state => HideoutService.UpdateTraderAccess(pmcData, state));
+        SkipTutorial(sessionId, pmc);
         ProService.PersistProfileIfPossible(sessionId);
         ProLogger.Success($"activated Profi profile for {sessionId}.");
+    }
+
+    /// <summary>
+    /// A new profile has the tutorial done (author 2026-12-11): the game does not start the tutorial raid, and the profile gets what SPT gives at its end (EndLocalRaidAsync, sandbox_start):
+    /// the items of the tutorial count as found and its experience is added.
+    /// </summary>
+    private static void SkipTutorial(MongoId sessionId, SptProfile profile)
+    {
+        try
+        {
+            if (profile.SptData == null || profile.SptData.TutorialCompleted == true)
+            {
+                return;
+            }
+
+            profile.SptData.TutorialCompleted = true;
+            var pmc = profile.CharacterData!.PmcData!;
+            var helper = ReflectionUtil.GetService<SPTarkov.Server.Core.Helpers.Profile.ProfileHelper>();
+            var config = ReflectionUtil.GetService<SPTarkov.Server.Core.Models.Spt.Config.InRaidConfig>();
+            var found = 0;
+            if (helper != null && config != null)
+            {
+                foreach (var key in helper.MarkCompletableItemsFound(pmc, config.TutorialCompletableItems).Keys)
+                {
+                    pmc.Encyclopedia ??= new Dictionary<MongoId, bool>();
+                    pmc.Encyclopedia.TryAdd(key, false);
+                    found++;
+                }
+
+                pmc.Info!.Experience = pmc.Info.Experience.GetValueOrDefault() + config.TutorialExperience;
+                pmc.Info.Level = helper.GetLevelFromExperience(pmc.Info.Experience.Value);
+            }
+
+            Professional.Server.ProLog.Info("TEST tutorial: the new profile " + sessionId + " has the tutorial done (" + found + " item(s) found, experience " + pmc.Info?.Experience + ", level " + pmc.Info?.Level + ") - ok.");
+        }
+        catch (Exception e)
+        {
+            Professional.Server.ProLog.Error("skip tutorial", e);
+        }
     }
 
     private static bool InitializeNewCharacter(MongoId sessionId, SptProfile pmc)

@@ -5,7 +5,7 @@ using System.Reflection;
 using EFT;
 using EFT.UI.SessionEnd;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace Professional;
@@ -20,17 +20,18 @@ internal static class AfterRaid
 
     internal sealed class OperationPatch : ModulePatch
     {
-        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(SessionResultShowOperation), nameof(SessionResultShowOperation.Init));
+        // 5.0: Init is built into its callers; the static Execute (called once by the game) makes the operation and gives it back
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(SessionResultShowOperation), nameof(SessionResultShowOperation.Execute));
 
-        [PatchPrefix]
-        private static void Prefix(SessionResultShowOperation __instance)
+        [PatchPostfix]
+        private static void Postfix(SessionResultShowOperation __result)
         {
             if (!Plugin.SkipResultScreens)
             {
                 return;
             }
 
-            _operation = __instance;
+            _operation = __result;
         }
     }
 
@@ -42,7 +43,7 @@ internal static class AfterRaid
         [PatchPostfix]
         private static void Postfix(SessionResultExitStatus __instance)
         {
-            if (Plugin.SkipResultScreens && _operation != null)
+            if (Plugin.SkipResultScreens) // the operation may come after the screen (Execute shows it before it returns): Leave looks two frames later
             {
                 __instance.StartCoroutine(Leave());
             }

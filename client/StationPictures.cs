@@ -28,7 +28,7 @@ internal static class StationPictures
         try
         {
             var representation = Singleton<HideoutRepresentation>.Instance;
-            var field = typeof(HideoutRepresentation).GetField("_areaDatas", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            var field = Acc.Of(typeof(HideoutRepresentation), "_areaDatas");
             var datas = field?.GetValue(representation) as IEnumerable;
             if (datas == null)
             {

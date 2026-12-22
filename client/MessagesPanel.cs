@@ -1,4 +1,4 @@
-// Window style adapted from ZeroMenuTime's hideout panel (https://github.com/r2rka1/ZeroMenuTime),
+﻿// Window style adapted from ZeroMenuTime's hideout panel (https://github.com/r2rka1/ZeroMenuTime),
 // MIT License, Copyright (c) 2026 r2rka1.
 using System;
 using System.Collections.Generic;
@@ -94,6 +94,8 @@ public static class MessagesPanel
 
         /// <summary>Set: the group is shown as a board of tiles joined by lines instead of rows.</summary>
         public List<Tile> Tiles;
+        /// <summary>Set: the rows are drawn like a stash - each item picture as big as its cells, packed together, the name only on hover (the hand-in window, author 2026-12-11).</summary>
+        public bool ItemGrid;
         public List<Link> Links = new List<Link>();
 
         public string Id => Key ?? Name;
@@ -377,7 +379,7 @@ public static class MessagesPanel
     {
         try
         {
-            UIEventSystem.Instance.SetTemporaryStatus(on);
+            UIEventSystem.Instance.SetTemporaryStatus(UIEventSystem.EInputEnabler.Notes | UIEventSystem.EInputEnabler.Console, on);
         }
         catch (Exception e)
         {
@@ -430,15 +432,6 @@ public static class MessagesPanel
         }
     }
 
-    /// <summary>Every frame (LateUpdate): the raid keeps hiding the pointer.</summary>
-    public static void LateTick()
-    {
-        if (_canvas != null)
-        {
-            Cursor.visible = true;
-            Cursor.lockState = CursorLockMode.None;
-        }
-    }
 
     private static async void Do(Group group, Row row, Func<System.Threading.Tasks.Task<bool>> act = null)
     {
@@ -509,8 +502,58 @@ public static class MessagesPanel
         }
     }
 
+    /// <summary>The drawn lines of the list (row to its line, its text and the note above it): an action may change or take out only its own line.</summary>
+    private static readonly Dictionary<Row, (GameObject Line, TMP_Text Text, GameObject Note)> Drawn = new Dictionary<Row, (GameObject, TMP_Text, GameObject)>();
+    private static bool _keep;
+
+    /// <summary>Called from an action: the window is not built again after it (the action changed its line itself with <see cref="SetLabel"/> or <see cref="DropRow"/>; author 2026-12-13: deleting in the debug menu drew it all anew).</summary>
+    internal static void KeepAsIs() => _keep = true;
+
+    /// <summary>Changes the text of a drawn line in place.</summary>
+    internal static void SetLabel(Row row, string label)
+    {
+        row.Label = label;
+        if (Drawn.TryGetValue(row, out var drawn) && drawn.Text != null)
+        {
+            drawn.Text.text = label;
+        }
+    }
+
+    /// <summary>Takes a line out of its list and off the window (its note too when no other line stands under it); the rest stays as it is.</summary>
+    internal static void DropRow(Row row)
+    {
+        foreach (var group in _groups ?? new List<Group>())
+        {
+            group.Rows.Remove(row);
+        }
+
+        if (!Drawn.TryGetValue(row, out var drawn))
+        {
+            return;
+        }
+
+        Drawn.Remove(row);
+        if (drawn.Line != null)
+        {
+            UnityEngine.Object.Destroy(drawn.Line);
+        }
+
+        if (drawn.Note != null && !Drawn.Values.Any(d => d.Note == drawn.Note))
+        {
+            UnityEngine.Object.Destroy(drawn.Note);
+        }
+    }
+
     private static async System.Threading.Tasks.Task Finish(int panel)
     {
+        if (_keep)
+        {
+            _keep = false;
+            _busy = false;
+            MenuStack.Changed();
+            return;
+        }
+
         // the panel was closed or replaced while the action ran (sleeping draws the whole window anew, author 2026-12-05: afterwards nothing reacted): nothing is built again
         if (panel != _generation)
         {
@@ -606,14 +649,7 @@ public static class MessagesPanel
             UnityEngine.Object.Destroy(stale);
         }
 
-        _canvas = new GameObject(CanvasName, typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
-        var canvas = _canvas.GetComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 75; // above our own window and the world map in it (the window of a way's needs lay behind the Transit Editor, 2026-12-05)
-        var scaler = _canvas.GetComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920f, 1080f);
-        scaler.matchWidthOrHeight = 1f;
+        _canvas = Ui.Canvas(CanvasName, 75); // above our own window and the world map in it (the window of a way's needs lay behind the Transit Editor, 2026-12-05)
 
         var veil = Node(_canvas.transform, "veil");
         Stretch(veil);
@@ -739,6 +775,7 @@ public static class MessagesPanel
         Clear(_leftList);
         Clear(_top);
         Clear(_content);
+        Drawn.Clear();
 
         if (!_groups.Any(g => g.Id == _selected && Shown(g)))
         {
@@ -778,6 +815,12 @@ public static class MessagesPanel
             Button(_top, _verb + " ALL", DoAll, !_busy, 220f, false);
         }
 
+        if (mine != null && mine.ItemGrid)
+        {
+            FillItemGrid(mine);
+            return;
+        }
+
         if (_tiles && mine != null)
         {
             FillTiles(mine);
@@ -791,13 +834,20 @@ public static class MessagesPanel
         }
 
         string lastNote = null;
+        GameObject noteObject = null;
         if (mine != null)
         {
             foreach (var row in Visible(mine).Take(RenderMax))
             {
                 if (!string.IsNullOrWhiteSpace(row.Note) && row.Note != lastNote)
                 {
-                    Text(_content, row.Note, 15f, Dim, false).fontStyle = FontStyles.Italic;
+                    var noteText = Text(_content, row.Note, 15f, Dim, false);
+                    noteText.fontStyle = FontStyles.Italic;
+                    noteObject = noteText.gameObject;
+                }
+                else if (string.IsNullOrWhiteSpace(row.Note))
+                {
+                    noteObject = null;
                 }
 
                 lastNote = row.Note;
@@ -822,6 +872,7 @@ public static class MessagesPanel
                 }
 
                 var rowText = Text(line, r.Label, 20f, r.Good ? Ink : new Color32(229, 115, 115, 255), false);
+                Drawn[r] = (line.gameObject, rowText, noteObject);
                 LiveText.On(rowText, r.Live, r.LiveLeft, r.LiveLeft == null ? (Action)null : RefreshNow);
                 Flexible(rowText.gameObject, 1f, 0f);
                 var detailOpen = r.Detail != null && r.DetailKey != null && _openDetail == r.DetailKey;
@@ -1245,7 +1296,7 @@ public static class MessagesPanel
 
             var holder = Node(grid, "tile " + r.Label);
             var image = holder.gameObject.AddComponent<Image>();
-            Color rest = new Color32(231, 229, 212, 28);
+            Color rest = r.Back ?? new Color32(231, 229, 212, 28); // a tile with its own back (e.g. picked in the hand-in window)
             image.color = rest;
             var stack = Vertical(holder, 8f, new RectOffset(10, 10, 12, 8));
             stack.childAlignment = TextAnchor.UpperCenter;
@@ -1311,6 +1362,106 @@ public static class MessagesPanel
         }
     }
 
+    /// <summary>Rows as a stash: every item takes its own cells (its size in the game), packed left to right, top to bottom; Note stands small in the corner, Back colours the item, a click runs Act.</summary>
+    private static void FillItemGrid(Group group)
+    {
+        const int columns = 14;
+        var cell = VStash.CellSize;
+        var rows = Visible(group).Where(r => r.Item != null).ToList();
+        var taken = new List<bool[]>();
+        bool Free(int x, int y, int w, int h)
+        {
+            if (x + w > columns)
+            {
+                return false;
+            }
+
+            for (var j = y; j < y + h; j++)
+            {
+                while (taken.Count <= j)
+                {
+                    taken.Add(new bool[columns]);
+                }
+
+                for (var i = x; i < x + w; i++)
+                {
+                    if (taken[j][i])
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        var places = new List<(Row Row, int X, int Y, int W, int H)>();
+        foreach (var r in rows)
+        {
+            int w = 1, h = 1;
+            try
+            {
+                var size = r.Item.CalculateCellSize();
+                w = Math.Max(1, Math.Min(columns, size.X));
+                h = Math.Max(1, Math.Min(8, size.Y));
+            }
+            catch (Exception)
+            {
+            }
+
+            var placed = false;
+            for (var y = 0; !placed; y++)
+            {
+                for (var x = 0; x + w <= columns && !placed; x++)
+                {
+                    if (Free(x, y, w, h))
+                    {
+                        for (var j = y; j < y + h; j++)
+                        {
+                            for (var i = x; i < x + w; i++)
+                            {
+                                taken[j][i] = true;
+                            }
+                        }
+
+                        places.Add((r, x, y, w, h));
+                        placed = true;
+                    }
+                }
+            }
+        }
+
+        var field = Node(_content, "item grid");
+        var fieldSize = field.gameObject.AddComponent<LayoutElement>();
+        fieldSize.minWidth = fieldSize.preferredWidth = columns * cell;
+        fieldSize.minHeight = fieldSize.preferredHeight = Math.Max(1, taken.Count) * cell;
+        fieldSize.flexibleWidth = 0f;
+        field.gameObject.AddComponent<Image>().color = new Color32(231, 229, 212, 14);
+        foreach (var (r, x, y, w, h) in places)
+        {
+            var row = r;
+            // the item tile of every window (ItemTile): picture, marks and the hover; the note (what is carried or needed) is written over it, so no stack count of its own
+            Color rest = row.Back ?? new Color32(0, 0, 0, 110);
+            var holder = ItemTile.Make(field, row.Item, new Vector2(x * cell, -y * cell), new Vector2(w * cell - 1f, h * cell - 1f), 2f, rest, false, row.Label);
+            var back = holder.GetComponent<Image>();
+            var note = Text(holder, row.Note ?? "", 13f, Ink, true);
+            note.alignment = TextAlignmentOptions.BottomRight;
+            note.enableWordWrapping = false;
+            note.raycastTarget = false;
+            var noteRect = note.rectTransform;
+            Stretch(noteRect);
+            noteRect.offsetMin = new Vector2(2f, 1f);
+            noteRect.offsetMax = new Vector2(-3f, -1f);
+            var button = holder.gameObject.AddComponent<MessagesButton>();
+            button.Background = back;
+            button.Label = note;
+            button.Clicked = () => Do(group, row);
+            button.Usable = !_busy && row.Act != null;
+            button.RestBack = rest;
+            button.RestInk = Ink;
+        }
+    }
+
     // ---------------------------------------------------------------- small building blocks
 
     /// <summary>The font of the panels (Bender of the game) for the start screen, which draws with IMGUI: its source font file, or null while the game has not loaded it.</summary>
@@ -1350,7 +1501,7 @@ public static class MessagesPanel
 
     internal static RectTransform Node(Transform parent, string name)
     {
-        var go = new GameObject(name, typeof(RectTransform));
+        var go = Il2.Go(name, typeof(RectTransform));
         var rect = (RectTransform)go.transform;
         rect.SetParent(parent, false);
         return rect;
@@ -1444,10 +1595,7 @@ public static class MessagesPanel
         Stretch(picture);
         picture.offsetMin = new Vector2(3f, 3f);
         picture.offsetMax = new Vector2(-3f, -3f);
-        var image = picture.gameObject.AddComponent<Image>();
-        image.preserveAspect = true;
-        image.raycastTarget = false;
-        image.enabled = false;
+        ItemTile.Picture(picture, item);
         if (item == null)
         {
             return;
@@ -1455,17 +1603,8 @@ public static class MessagesPanel
 
         // Ctrl + click on the picture copies the template id of the item to the clipboard (author 2026-11-28)
         frame.gameObject.AddComponent<MessagesIconCopy>().Tpl = item.TemplateId.ToString();
-
-        try
-        {
-            var view = picture.gameObject.AddComponent<MessagesIcon>();
-            view.Source = EFT.UI.DragAndDrop.ItemViewFactory.LoadItemIcon(item);
-            view.Target = image;
-        }
-        catch (Exception e)
-        {
-            Plugin.LogError("Messages panel: no picture for " + item.TemplateId + ": " + e.Message);
-        }
+        ItemTile.WishFrame(frame, item);
+        ItemTile.Hover(frame.gameObject, item); // the one hover of every window: wishlist and quest as everywhere (author 2026-12-12)
     }
 
     /// <summary>A text box that filters the lists while you type.</summary>
@@ -1607,6 +1746,10 @@ public static class MessagesPanel
 /// <summary>Puts the cursor back into the filter box after the window was rebuilt for a keystroke.</summary>
 public class MessagesFocus : MonoBehaviour
 {
+    public MessagesFocus(System.IntPtr pointer) : base(pointer)
+    {
+    }
+
     public TMP_InputField Input;
 
     private void Update()
@@ -1624,6 +1767,10 @@ public class MessagesFocus : MonoBehaviour
 /// <summary>Shows an item's picture as soon as the game has drawn it.</summary>
 public class MessagesPortrait : MonoBehaviour
 {
+    public MessagesPortrait(System.IntPtr pointer) : base(pointer)
+    {
+    }
+
     private Image _target;
     private Func<Sprite> _source;
 
@@ -1652,6 +1799,10 @@ public class MessagesPortrait : MonoBehaviour
 /// <summary>Ctrl + click on an item picture of a list copies its template id; any other click goes on to the row as before.</summary>
 public class MessagesIconCopy : MonoBehaviour, IPointerClickHandler
 {
+    public MessagesIconCopy(System.IntPtr pointer) : base(pointer)
+    {
+    }
+
     public string Tpl;
 
     public void OnPointerClick(PointerEventData data)
@@ -1673,11 +1824,22 @@ public class MessagesIconCopy : MonoBehaviour, IPointerClickHandler
 
 public class MessagesIcon : MonoBehaviour
 {
+    public MessagesIcon(System.IntPtr pointer) : base(pointer)
+    {
+    }
+
     public ItemIcon Source;
     public Image Target;
 
+    private bool _polled;
+
     private void Update()
     {
+        if (!_polled && Source != null)
+        {
+            _polled = true;
+        }
+
         if (Source != null && Target != null && Source.Sprite != null && Target.sprite != Source.Sprite)
         {
             Target.sprite = Source.Sprite;
@@ -1689,6 +1851,10 @@ public class MessagesIcon : MonoBehaviour
 /// <summary>A button of the messages window.</summary>
 public class MessagesButton : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, IPointerClickHandler
 {
+    public MessagesButton(System.IntPtr pointer) : base(pointer)
+    {
+    }
+
     public Image Background;
     public TextMeshProUGUI Label;
     public Action Clicked;

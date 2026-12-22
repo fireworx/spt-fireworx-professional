@@ -20,11 +20,9 @@ public sealed class DebugTravelEntry
     public float R { get; set; }
 }
 
-public sealed class DebugTravelResponse
+public sealed class DebugTravelResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public List<DebugTravelEntry> Entries { get; set; } = [];
-    public string? Error { get; set; }
 }
 
 /// <summary>
@@ -56,6 +54,9 @@ public static class ProDebugTravel
         try
         {
             var response = new DebugTravelResponse { Ok = true };
+            // a trader bound to a door or point of the mod on a map is listed there only (author 2026-12-13: Skier showed twice, its old exit and its point)
+            var doors = ProDoorBinds.DoorsOf(sessionId).ToList();
+            var bound = new HashSet<string>(doors.SelectMany(d => d.Entries.Where(e => e != "hideout").Select(e => d.Map + "|" + e)), StringComparer.OrdinalIgnoreCase);
             foreach (var group in Core.Services.HideoutService.GetTraderLocations()
                          .Where(t => !string.IsNullOrWhiteSpace(t.ExfilIdentifier) && !string.IsNullOrWhiteSpace(t.TraderId))
                          .GroupBy(t => (t.Raid, Id: t.ExfilIdentifier)))
@@ -66,7 +67,12 @@ public static class ProDebugTravel
                     continue;
                 }
 
-                var entry = new DebugTravelEntry { Kind = "trader", Map = map, Id = group.Key.Id, TraderIds = group.Select(t => t.TraderId).Distinct().ToList() };
+                var entry = new DebugTravelEntry { Kind = "trader", Map = map, Id = group.Key.Id, TraderIds = group.Select(t => t.TraderId).Distinct().Where(t => !bound.Contains(map + "|" + t)).ToList() };
+                if (entry.TraderIds.Count == 0)
+                {
+                    continue;
+                }
+
                 var exfil = Core.Services.ExfilService.GetCustomExfils(group.Key.Raid).FirstOrDefault(e => string.Equals(e.Identifier, group.Key.Id, StringComparison.OrdinalIgnoreCase));
                 if (exfil != null)
                 {
@@ -81,9 +87,12 @@ public static class ProDebugTravel
             }
 
             // the doors the traders are bound to (author 2026-11-25): the place in front of the door; the hideout door is the hideout entry below
-            foreach (var door in ProDoorBinds.DoorsOf(sessionId))
+            // the doors are deprecated (author 2026-12-13): they stay until every point is set; a trader that has a point on the map is not listed at its door too
+            var pointed = new HashSet<string>(doors.Where(d => d.Key.StartsWith("spot:", StringComparison.Ordinal)).SelectMany(d => d.Entries.Select(e => d.Map + "|" + e)), StringComparer.OrdinalIgnoreCase);
+            foreach (var door in doors)
             {
-                var traders = door.Entries.Where(e => e != "hideout").ToList();
+                var spot = door.Key.StartsWith("spot:", StringComparison.Ordinal);
+                var traders = door.Entries.Where(e => e != "hideout" && (spot || !pointed.Contains(door.Map + "|" + e))).ToList();
                 if (traders.Count == 0)
                 {
                     continue;

@@ -8,7 +8,7 @@ using EFT.InventoryLogic;
 using EFT.UI;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 
 namespace Professional;
 
@@ -35,18 +35,6 @@ public static class CultistCircle
         return span.TotalHours >= 1 ? (int)span.TotalHours + "h " + span.Minutes + "m" : span.Minutes + "m " + span.Seconds + "s";
     }
 
-    private static Item Make(string tpl)
-    {
-        try
-        {
-            return Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), tpl, null);
-        }
-        catch (Exception e)
-        {
-            Plugin.LogError("Cultist circle: no item for " + tpl + ": " + e.Message);
-            return null;
-        }
-    }
 
     public static async Task<List<MessagesPanel.Group>> Load()
     {
@@ -57,7 +45,7 @@ public static class CultistCircle
                 return null;
             }
 
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/cultist/info", "{}"));
+            var reply = await ProServer.Ask("/pro/cultist/info");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Cultist circle failed: " + reply["Error"]);
@@ -97,7 +85,7 @@ public static class CultistCircle
                 foreach (var entry in circle)
                 {
                     var tpl = (string)entry["Tpl"];
-                    var item = Make(tpl);
+                    var item = ItemTile.FromTpl(tpl);
                     var count = (int)entry["Count"];
                     group.Rows.Add(new MessagesPanel.Row { Item = item, Label = (item != null ? item.ShortName.Localized() : tpl) + (count > 1 ? "  x" + count : ""), NoBulk = true });
                 }
@@ -122,7 +110,7 @@ public static class CultistCircle
             {
                 var tpl = (string)entry["Tpl"];
                 var id = (string)entry["Id"];
-                var item = Make(tpl);
+                var item = ItemTile.FromTpl(tpl);
                 var count = (int)entry["Count"];
                 var name = item != null ? item.ShortName.Localized() : tpl;
                 group.Rows.Add(new MessagesPanel.Row
@@ -136,12 +124,12 @@ public static class CultistCircle
             }
 
             var stash = new MessagesPanel.Group { Key = "stash", Name = "Stash" };
-            var list = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/stash/list", "{}"));
+            var list = await ProServer.Ask("/pro/stash/list");
             foreach (var entry in list["Items"] as JArray ?? new JArray())
             {
                 var tpl = (string)entry["Tpl"];
                 var id = (string)entry["Id"];
-                var item = Make(tpl);
+                var item = ItemTile.FromTpl(tpl);
                 if (item == null)
                 {
                     continue;
@@ -163,7 +151,7 @@ public static class CultistCircle
                     Item = item,
                     Label = label,
                     Note = !string.IsNullOrEmpty(box) ? "in " + box : (string)entry["Tag"],
-                    Verb = "ADD",
+                    Verb = count > 1 ? "ADD ONE" : "ADD", // of a stack only one goes in (author 2026-12-13)
                     NoBulk = true,
                     Act = () => Put(id, name)
                 });
@@ -188,7 +176,7 @@ public static class CultistCircle
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/cultist/" + route, JsonConvert.SerializeObject(body)));
+            var reply = await ProServer.Ask("/pro/cultist/" + route, JsonConvert.SerializeObject(body));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Cultist circle " + route + " failed: " + reply["Error"]);

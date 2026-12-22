@@ -157,7 +157,7 @@ internal static class ProMarkers
 
             var font = quick.GetComponentInChildren<TMP_Text>(true);
             var height = Mathf.Max(((RectTransform)quick.transform).rect.height, 40f);
-            _bar = new GameObject("ProMarkerBar", typeof(RectTransform));
+            _bar = Il2.Go("ProMarkerBar", typeof(RectTransform));
             var rect = (RectTransform)_bar.transform;
             rect.SetParent(quick.transform, false);
             rect.anchorMin = new Vector2(1f, 0.5f);
@@ -168,7 +168,7 @@ internal static class ProMarkers
             Plugin.Log("Marker button: next to " + quick.name + " (" + Math.Round(((RectTransform)quick.transform).rect.width) + " x " + Math.Round(height) + ").");
             _bar.AddComponent<LayoutElement>().ignoreLayout = true;
 
-            var go = new GameObject("Marker", typeof(RectTransform));
+            var go = Il2.Go("Marker", typeof(RectTransform));
             go.transform.SetParent(rect, false);
             var place = (RectTransform)go.transform;
             place.anchorMin = Vector2.zero;
@@ -185,7 +185,7 @@ internal static class ProMarkers
                 Refresh();
             });
 
-            _label = new GameObject("Label", typeof(RectTransform)).AddComponent<TextMeshProUGUI>();
+            _label = Il2.Go("Label", typeof(RectTransform)).AddComponent<TextMeshProUGUI>();
             _label.transform.SetParent(go.transform, false);
             if (font != null)
             {

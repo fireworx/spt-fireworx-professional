@@ -11,11 +11,9 @@ public sealed class WishStationRequest : IRequestData
     public bool On { get; set; }
 }
 
-public sealed class WishStationResponse
+public sealed class WishStationResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public bool On { get; set; }
-    public string? Error { get; set; }
 }
 
 /// <summary>
@@ -58,8 +56,7 @@ public static class ProWishStation
             var pmc = profiles.GetPmcProfile(sessionId);
             if (pmc == null)
             {
-                response.Error = "No profile";
-                return response;
+                return response.NoProfile();
             }
 
             lock (Lock)
@@ -85,8 +82,7 @@ public static class ProWishStation
         }
         catch (Exception e)
         {
-            ProLog.Error("wish station", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("wish station", e);
         }
 
         return response;

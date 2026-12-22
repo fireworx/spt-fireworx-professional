@@ -74,7 +74,7 @@ public static class HudGuard
         var instances = 0;
         if (type != null)
         {
-            foreach (var instance in Resources.FindObjectsOfTypeAll(type))
+            foreach (var instance in Resources.FindObjectsOfTypeAll(Il2.Of(type)))
             {
                 if (instance is Component component && component != null)
                 {

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
@@ -11,7 +11,7 @@ using EFT.Quests;
 using EFT.UI;
 using EFT.UI.Insurance;
 using EFT.UI.Screens;
-using SPT.Reflection.Utils;
+using SPTushonka.Reflection.Utils;
 using UnityEngine.SceneManagement;
 using EFT.Communications;
 using EFT.InventoryLogic;
@@ -19,7 +19,7 @@ using EFT.Interactive;
 using UnityEngine;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 
 namespace Professional;
 
@@ -68,13 +68,13 @@ public static class ZoneService
         var gameWorld = Singleton<GameWorld>.Instance;
         var player = gameWorld?.GetPlayerByCollider(collider);
         var mainPlayer = gameWorld?.MainPlayer;
-        if (player == null || mainPlayer == null || !ReferenceEquals(player, mainPlayer))
+        if (player == null || mainPlayer == null || !Il2.Same(player, mainPlayer))
         {
             return false;
         }
 
         // the player picked "Exit and save": let the vanilla extraction start
-        if (ReferenceEquals(_allowExtractPoint, point))
+        if (Il2.Same(_allowExtractPoint, point))
         {
             return false;
         }
@@ -96,16 +96,70 @@ public static class ZoneService
         return true;
     }
 
+    /// <summary>
+    /// 5.0: the game reports a player in an exit by OnPlayerEnter (the interface trigger of 4.x is not called on the interop type). A trader or hideout point, or a quest exit, does not start its
+    /// countdown by walking in (author 2026-12-11: the hideout point counted 20 s at once since it has entry points); only "Exit" in the menu does, with the time of the setting.
+    /// </summary>
+    public static bool TryEnterPlayer(ExfiltrationPoint point, Player player)
+    {
+        if (point == null || player == null || !Il2.Same(player, Singleton<GameWorld>.Instance?.MainPlayer) || Il2.Same(_allowExtractPoint, point))
+        {
+            return false;
+        }
+
+        var skip = TryEnter(point, PlayerCollider(null));
+        if (skip && _enterLogged++ < 5)
+        {
+            Plugin.Log("TEST exit guard: walking into " + point.name + " starts no countdown (use the menu) - ok.");
+        }
+
+        return skip;
+    }
+
+    private static int _enterLogged;
+    private static int _blockLogged;
+
+    /// <summary>
+    /// 5.0 (author 2026-12-11: the countdown still started by walking in, at the traders too, although OnPlayerEnter is held back): a trader, hideout or quest exit gets into Countdown only
+    /// when our menu asked for it. Used by the guards on Proceed and on the status of the exit; <paramref name="way"/> tells in the log which way the game took.
+    /// </summary>
+    internal static bool BlockCountdown(ExfiltrationPoint point, Player player, string way)
+    {
+        if (Plugin.IsHeadless() || point == null || Il2.Same(_allowExtractPoint, point))
+        {
+            return false;
+        }
+
+        var main = Singleton<GameWorld>.Instance?.MainPlayer;
+        if (main == null || (player != null && !Il2.Same(player, main)))
+        {
+            return false;
+        }
+
+        Classify(point, out var kind, out _);
+        if (kind == ZoneKind.None && !Professional.Core.Services.ExfilService.IsQuestNativeExfil(point.Settings))
+        {
+            return false;
+        }
+
+        if (_blockLogged++ < 8)
+        {
+            Plugin.Log("TEST exit guard: " + way + " would start the countdown of " + point.name + " - held back (only Exit in the menu starts it) - ok.");
+        }
+
+        return true;
+    }
+
     private static bool _viaCrate;
 
     private static void EnterZone(ExfiltrationPoint point, ZoneKind kind, List<string> traderIds, bool viaCrate)
     {
-        if (!ReferenceEquals(_currentPoint, point))
+        if (!Il2.Same(_currentPoint, point))
         {
             _promptValue = null; // different zone -> rebuild the prompt
         }
 
-        if (!ReferenceEquals(_currentPoint, point))
+        if (!Il2.Same(_currentPoint, point))
         {
             _promptBroken = false;
         }
@@ -227,7 +281,7 @@ public static class ZoneService
         RectTransform found = null;
         foreach (var type in new[] { typeof(EFT.UI.InteractionButtonsContainer), typeof(EFT.UI.ActionPanel), typeof(EFT.Hideout.InteractionPanel) })
         {
-            foreach (var behaviour in Resources.FindObjectsOfTypeAll(type))
+            foreach (var behaviour in Resources.FindObjectsOfTypeAll(Il2.Of(type)))
             {
                 var component = behaviour as Component;
                 if (component == null || !component.gameObject.activeInHierarchy)
@@ -336,7 +390,6 @@ public static class ZoneService
             {
                 MessagesPanel.Close();
                 StartScreen.ContinueAfterRaid = continueAfter;
-                SaveWatch.QuietAfterZoneExit = !continueAfter;
                 LeaveRaid(point, collider);
                 return System.Threading.Tasks.Task.FromResult(false);
             },
@@ -385,7 +438,6 @@ public static class ZoneService
         MessagesPanel.Close();
         _resumeDoor = door;
         StartScreen.ContinueAfterRaid = false;
-        SaveWatch.QuietAfterZoneExit = true;
         Plugin.Log("TEST exit and save: left the raid straight from the door of a trader - ok.");
         LeaveRaid(point, collider);
     }
@@ -428,7 +480,6 @@ public static class ZoneService
         MessagesPanel.Close();
         _resumeDoor = null; // the next raid goes on at the hideout
         StartScreen.ContinueAfterRaid = false;
-        SaveWatch.QuietAfterZoneExit = true;
         Plugin.Log("TEST exit and save: left the raid straight from the hideout menu - ok.");
         LeaveRaid(point, collider);
     }
@@ -445,6 +496,8 @@ public static class ZoneService
     private static float _leftUntil;
 
     /// <summary>The info at the bottom right: the zone that was entered with the key for the menu, or that it was left.</summary>
+    private static GUIStyle _hintStyle;
+
     public static void DrawHint()
     {
         string text = null;
@@ -465,7 +518,7 @@ public static class ZoneService
 
         var width = 520f;
         var rect = new Rect(Screen.width - width - 24f, Screen.height - 64f, width, 30f);
-        var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleRight, fontSize = 18, fontStyle = FontStyle.Bold };
+        var style = _hintStyle ??= new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleRight, fontSize = 18, fontStyle = FontStyle.Bold }; // made once, not in every OnGUI call
         GUI.color = Color.black;
         GUI.Label(new Rect(rect.x + 1, rect.y + 1, rect.width, rect.height), text, style);
         GUI.color = Color.white;
@@ -550,7 +603,7 @@ public static class ZoneService
     {
         try
         {
-            return Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), tpl, null);
+            return ItemTile.FromTpl(tpl);
         }
         catch (Exception e)
         {
@@ -655,12 +708,23 @@ public static class ZoneService
             if (TraderAvatars != null && TraderAvatars.TryGetValue(id, out var known))
             {
                 var full = known.StartsWith("/") ? known : "/" + known;
-                paths.Add(full);
                 var dot = full.LastIndexOf('.');
+#if SPT5
+                // SPT 5.0 keeps the pictures as png while the trader data still names a jpg: the png is asked for first (every miss is a red NotFound in the log, 2026-12-12)
+                if (dot > full.LastIndexOf('/'))
+                {
+                    paths.Add(full.Substring(0, dot) + ".png");
+                }
+
+                paths.Add(full);
+#else
+                paths.Add(full);
                 if (dot > full.LastIndexOf('/'))
                 {
                     paths.Add(full.Substring(0, dot)); // the game asks for it without the ending
+                    paths.Add(full.Substring(0, dot) + ".png");
                 }
+#endif
             }
         }
         catch (Exception e)
@@ -668,8 +732,12 @@ public static class ZoneService
             Plugin.Trace("Trader portrait: could not read the trader settings: " + e.Message);
         }
 
+#if SPT5
+        paths.Add("/files/trader/avatar/" + id + ".png");
+#else
         paths.Add("/files/trader/avatar/" + id + ".jpg");
-        foreach (var path in paths)
+#endif
+        foreach (var path in paths.Distinct())
         {
             try
             {
@@ -680,9 +748,8 @@ public static class ZoneService
                 }
 
                 var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-                var converter = Type.GetType("UnityEngine.ImageConversion, UnityEngine.ImageConversionModule");
-                var loaded = converter?.GetMethod("LoadImage", new[] { typeof(Texture2D), typeof(byte[]) })?.Invoke(null, new object[] { texture, bytes });
-                if (loaded is true)
+                // read directly (2026-12-12: the call by reflection with a byte array finds nothing under IL2CPP, every portrait from the server "could not be read")
+                if (texture.LoadImage(bytes))
                 {
                     // kept out of the clean-up of unused assets (memory cleaners destroyed the portraits and the rows stayed black, author 2026-12-05)
                     texture.hideFlags = HideFlags.HideAndDontSave;
@@ -773,14 +840,14 @@ public static class ZoneService
         {
             if (TraderLabels.TryGetValue(label, out var money))
             {
-                return Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), money, null);
+                return ItemTile.FromTpl(money);
             }
 
             foreach (var (word, tpl) in Pictures)
             {
                 if (label.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0)
                 {
-                    return Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), tpl, null);
+                    return ItemTile.FromTpl(tpl);
                 }
             }
         }
@@ -1002,11 +1069,10 @@ public static class ZoneService
     public static void LateTick()
     {
         StatsGuard.Tick();
-        SaveWatch.Tick();
-        MessagesPanel.LateTick();
-        MessagesWindow.LateTick();
-        ModSettings.LateTick();
-        VStash.LateTick();
+        FreeMouse();
+#if SPT5
+        GameCursor();
+#endif
         LowerPrompt();
 
         if (!_traderScreenOpen && !_buildsOpen)
@@ -1037,6 +1103,77 @@ public static class ZoneService
 
         Cursor.visible = true;
         Cursor.lockState = CursorLockMode.None;
+    }
+
+#if SPT5
+    private static bool _cursorShown;
+
+    /// <summary>
+    /// The game's own mouse pointer over our windows (author 2026-12-11: on the raid map no pointer was seen). In a raid the game sets its pointer to "Invisible" (a clear picture), so a pointer
+    /// switched on by us stayed unseen; while one of our windows is open the game's normal pointer is set, when they are closed the clear one again (if the game has not set another meanwhile).
+    /// </summary>
+    private static void GameCursor()
+    {
+        try
+        {
+            var ours = PointerWindowOpen() || _traderScreenOpen || _buildsOpen;
+            // the game's pointer class is only touched in a raid with one of our windows open (author 2026-12-11: read in every frame from the start, it crashed the game while it was
+            // still loading - a static of the game read before the game has set it up is a crash, not an exception)
+            if (!(ours && Plugin.IsInRaid()) && !_cursorShown)
+            {
+                return;
+            }
+
+            var current = EFT.UI.CursorSwitcher._currentCursor;
+            if (ours && current == EFT.UI.ECursorType.Invisible)
+            {
+                EFT.UI.CursorSwitcher.SetCursor(EFT.UI.ECursorType.Idle);
+                if (!_cursorShown)
+                {
+                    Plugin.Log("TEST game cursor: the game's pointer was invisible, set to its normal pointer while our window is open - ok.");
+                }
+
+                _cursorShown = true;
+            }
+            else if (!ours && _cursorShown)
+            {
+                _cursorShown = false;
+                if (current == EFT.UI.ECursorType.Idle && Plugin.IsInRaid())
+                {
+                    EFT.UI.CursorSwitcher.SetCursor(EFT.UI.ECursorType.Invisible);
+                }
+
+                Plugin.Log("TEST game cursor: our window closed, the pointer is " + (Plugin.IsInRaid() ? "clear again" : "left as it is") + " - ok.");
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.Trace("Game cursor: " + e.Message);
+        }
+    }
+#endif
+
+    /// <summary>One of our windows that wants the mouse pointer is open: all but the raid map (author 2026-12-14: "mauszeiger sperren", the mouse stays with the game there).</summary>
+    internal static bool PointerWindowOpen() => VStash.IsOpen || MessagesPanel.IsOpen || MessagesWindow.Visible || ModSettings.Visible || HideoutHub.Visible || ModHelp.IsOpen;
+
+    /// <summary>One of our own windows is open (the stash window, a panel, the messages, the settings, the hideout, the help, the raid map).</summary>
+    internal static bool OurWindowOpen() => VStash.IsOpen || MessagesPanel.IsOpen || MessagesWindow.Visible || ModSettings.Visible || HideoutHub.Visible || ModHelp.IsOpen
+#if SPT5
+        || RaidMap.IsOpen
+#endif
+        ;
+
+    /// <summary>
+    /// Every frame: while one of our windows is open the mouse pointer is shown and free (the raid hides and locks it again and again). The one place for it (author 2026-12-11:
+    /// each window did this itself, the raid map was missing for a while).
+    /// </summary>
+    private static void FreeMouse()
+    {
+        if (PointerWindowOpen())
+        {
+            Cursor.visible = true;
+            Cursor.lockState = CursorLockMode.None;
+        }
     }
 
     private static bool _openingTrader;
@@ -1245,10 +1382,10 @@ public static class ZoneService
                 trader.Info.SetDisabled(false);
             }
 
-            var shownTraders = traders.Where(t => ReferenceEquals(t, trader)).ToList();
+            var shownTraders = traders.Where(t => Il2.Same(t, trader)).ToList();
             var controller = new TraderScreensGroup.TraderScreenController(
                 trader,
-                shownTraders,
+                Il2.ToList(shownTraders),
                 mainPlayer.Profile,
                 mainPlayer.InventoryController,
                 mainPlayer.HealthController,
@@ -1290,7 +1427,7 @@ public static class ZoneService
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/station/overview", "{}"));
+            var reply = await ProServer.Ask("/pro/station/overview");
             var built = (reply["Areas"] as JArray ?? new JArray()).Any(x => (int)x["Area"] == 10 && (int)x["Level"] >= 1);
             if (!built)
             {
@@ -1316,8 +1453,8 @@ public static class ZoneService
     private static Component ActiveScreenComponent()
     {
         var found = _modding
-            ? Resources.FindObjectsOfTypeAll<EFT.UI.WeaponModding.WeaponModdingScreen>().Cast<Component>()
-            : Resources.FindObjectsOfTypeAll<EditBuildScreen>().Cast<Component>();
+            ? System.Linq.Enumerable.Cast<Component>(Resources.FindObjectsOfTypeAll<EFT.UI.WeaponModding.WeaponModdingScreen>())
+            : System.Linq.Enumerable.Cast<Component>(Resources.FindObjectsOfTypeAll<EditBuildScreen>());
         return found.FirstOrDefault(x => x != null && x.gameObject.scene.IsValid());
     }
 
@@ -1477,7 +1614,7 @@ public static class ZoneService
     /// </summary>
     internal static bool TraderZoneAt(Player player, out List<string> traderIds)
     {
-        if (player != null && ReferenceEquals(player, _traderAtPlayer) && Time.unscaledTime - _traderAtTime < 0.2f && (player.Position - _traderAtPos).sqrMagnitude < 0.25f)
+        if (player != null && Il2.Same(player, _traderAtPlayer) && Time.unscaledTime - _traderAtTime < 0.2f && (player.Position - _traderAtPos).sqrMagnitude < 0.25f)
         {
             traderIds = _traderAtIds;
             return _traderAtResult;
@@ -1588,17 +1725,32 @@ public static class ZoneService
     private static object _allPointsWorld;
     private static float _allPointsRetry;
 
-    /// <summary>All exit points of the map, looked up once per raid: the search over the whole scene took 250 to 800 ms and ran at every opening of the window (the trader zone check asks for it many times).</summary>
+    /// <summary>
+    /// All exit points of the map, looked up once per raid: the search over the whole scene took 250 to 800 ms and ran at every opening of the window (the trader zone check asks for it many times).
+    /// One search for both lists (author 2026-12-14: the hideout points had a search of their own, and a destroyed point made a new search of the whole scene every 5 s; now it is
+    /// only taken out of the list). Searched again only while the list is empty, in the first 40 seconds of the raid and at most every 5 seconds.
+    /// </summary>
     internal static List<ExfiltrationPoint> AllExitPoints()
     {
         var world = Singleton<GameWorld>.Instantiated ? (object)Singleton<GameWorld>.Instance : null;
-        var stale = _allPoints == null || !ReferenceEquals(world, _allPointsWorld);
-        var retry = !stale && Time.unscaledTime > _allPointsRetry && (_allPoints.Count == 0 || _allPoints.Any(p => p == null));
+        var stale = _allPoints == null || !Il2.Same(world, _allPointsWorld);
+        if (stale)
+        {
+            _hideoutPointsBuilt = Time.unscaledTime;
+        }
+
+        var retry = !stale && Time.unscaledTime > _allPointsRetry && Time.unscaledTime - _hideoutPointsBuilt < 40f && _allPoints.Count == 0; // the game makes all exits at once: once there are some, a map without a hideout point has none (author 2026-12-14: on Woods a search every 5 s for 40 s)
         if (stale || retry)
         {
             _allPointsRetry = Time.unscaledTime + 5f;
             _allPoints = UnityEngine.Object.FindObjectsOfType<ExfiltrationPoint>().Where(p => p != null).ToList();
             _allPointsWorld = world;
+            _hideoutPoints = null;
+        }
+        else if (_allPoints.Any(p => p == null))
+        {
+            _allPoints.RemoveAll(p => p == null);
+            _hideoutPoints = null;
         }
 
         return _allPoints;
@@ -1606,26 +1758,15 @@ public static class ZoneService
 
     private static List<ExfiltrationPoint> HideoutPoints()
     {
-        var world = Singleton<GameWorld>.Instantiated ? (object)Singleton<GameWorld>.Instance : null;
-        // an empty list is looked for again, but only in the first 40 seconds of a raid (the points are made when the raid starts; a list read before that stayed empty for the whole raid), and never more often
-        // than every 5 seconds (perf check 2026-11-28: on a map without a hideout point the search of the whole scene came every second, 150 ms each, and again for every destroyed point)
-        var newWorld = _hideoutPoints == null || !ReferenceEquals(world, _hideoutPointsWorld);
-        var due = Time.unscaledTime > _hideoutPointsRetry;
-        var retry = due && _hideoutPoints != null && ((_hideoutPoints.Count == 0 && Time.unscaledTime - _hideoutPointsBuilt < 40f) || _hideoutPoints.Any(p => p == null));
-        if (newWorld || retry)
+        var all = AllExitPoints();
+        if (_hideoutPoints == null || _hideoutPoints.Any(p => p == null))
         {
-            _hideoutPointsRetry = Time.unscaledTime + 5f;
-            if (newWorld)
-            {
-                _hideoutPointsBuilt = Time.unscaledTime;
-            }
-
-            _hideoutPoints = UnityEngine.Object.FindObjectsOfType<ExfiltrationPoint>().Where(p => p != null && IsHideoutPoint(p)).ToList();
-            _hideoutPointsWorld = world;
+            _hideoutPoints = all.Where(p => p != null && IsHideoutPoint(p)).ToList();
         }
 
         return _hideoutPoints;
     }
+
     private static ExfiltrationPoint NearestHideoutPoint()
     {
         var position = GamePlayerOwner.MyPlayer?.Position ?? Vector3.zero;
@@ -1637,7 +1778,7 @@ public static class ZoneService
     {
         var world = Singleton<GameWorld>.Instance;
         var player = world?.MainPlayer;
-        return world == null || player == null ? null : world.PlayersColliders.FirstOrDefault(pair => ReferenceEquals(pair.Value, player)).Key;
+        return world == null || player == null ? null : world.PlayersColliders.FirstOrDefault(pair => Il2.Same(pair.Value, player)).Key;
     }
 
     /// <summary>The player stands in a hideout or a trader zone (what the quest data needs to be asked for again, author 2026-12-03: "the quest sync is enough in the zones").</summary>
@@ -1651,7 +1792,7 @@ public static class ZoneService
     /// <summary>Like TraderZoneAt: looked at at most five times a second, and again when the player moved.</summary>
     internal static bool PlayerInHideoutZone(Player player)
     {
-        if (player != null && ReferenceEquals(player, _hideoutAtPlayer) && Time.unscaledTime - _hideoutAtTime < 0.2f && (player.Position - _hideoutAtPos).sqrMagnitude < 0.25f)
+        if (player != null && Il2.Same(player, _hideoutAtPlayer) && Time.unscaledTime - _hideoutAtTime < 0.2f && (player.Position - _hideoutAtPos).sqrMagnitude < 0.25f)
         {
             return _hideoutAtResult;
         }
@@ -2075,8 +2216,8 @@ public static class ZoneService
         try
         {
             var found = (_modding
-                ? Resources.FindObjectsOfTypeAll<EFT.UI.WeaponModding.WeaponModdingScreen>().Cast<Component>()
-                : Resources.FindObjectsOfTypeAll<EditBuildScreen>().Cast<Component>()).ToArray();
+                ? System.Linq.Enumerable.Cast<Component>(Resources.FindObjectsOfTypeAll<EFT.UI.WeaponModding.WeaponModdingScreen>())
+                : System.Linq.Enumerable.Cast<Component>(Resources.FindObjectsOfTypeAll<EditBuildScreen>())).ToArray();
             Plugin.Log("Weapon builds: " + found.Length + (_modding ? " WeaponModdingScreen" : " EditBuildScreen") + " object(s).");
             foreach (var screen in found)
             {
@@ -2386,7 +2527,7 @@ public static class ZoneService
             }
 
             known = false;
-            if (member.GetValue(point) is IEnumerable list && list.Cast<object>().Any(x => ReferenceEquals(x, player)))
+            if (member.GetValue(point) is IEnumerable list && list.Cast<object>().Any(x => Il2.Same(x, player)))
             {
                 return true;
             }
@@ -2410,14 +2551,14 @@ public static class ZoneService
                 return remembered;
             }
 
-            if (remembered != null && ReferenceEquals(world.GetPlayerByCollider(remembered), player))
+            if (remembered != null && Il2.Same(world.GetPlayerByCollider(remembered), player))
             {
                 return remembered;
             }
 
             foreach (var candidate in player.GetComponentsInChildren<Collider>(true))
             {
-                if (candidate != null && ReferenceEquals(world.GetPlayerByCollider(candidate), player))
+                if (candidate != null && Il2.Same(world.GetPlayerByCollider(candidate), player))
                 {
                     Plugin.Log("Leave raid: the remembered collider no longer belongs to the player, using " + candidate.name + ".");
                     return candidate;
@@ -2439,7 +2580,7 @@ public static class ZoneService
         {
             var world = Singleton<GameWorld>.Instance;
             var mapped = world?.GetPlayerByCollider(collider);
-            return "collider maps to " + (mapped == null ? "nobody" : ReferenceEquals(mapped, player) ? "the player" : "another player")
+            return "collider maps to " + (mapped == null ? "nobody" : Il2.Same(mapped, player) ? "the player" : "another player")
                 + ", BtrState=" + player.BtrState + ", InfiltrationMatch=" + point.InfiltrationMatch(player)
                 + " (entry point '" + player.Profile?.Info?.EntryPoint + "', eligible: " + string.Join("/", point.EligibleEntryPoints) + ")"
                 + ", Entered=" + point.Entered.Count + ", enabled=" + point.enabled + ", active=" + point.gameObject.activeInHierarchy
@@ -2494,6 +2635,55 @@ public static class ZoneService
 
     private static bool InvokeEnter(ExfiltrationPoint point, Collider collider)
     {
+#if SPT5
+        // SPT 5.0 (IL2CPP): the trigger of the exit point ends in OnPlayerEnter(Player), it is called straight (the old interface method is not reliable on the interop type)
+        var entering = Singleton<GameWorld>.Instance?.MainPlayer;
+        if (entering == null)
+        {
+            return false;
+        }
+
+        // the exit may still be waiting (Pending) or closed: it is opened for this extraction, the way the game does it when it is due
+        if (point.Status != EFT.Interactive.EExfiltrationStatus.RegularMode)
+        {
+            Plugin.Log("Leave raid: the exit was " + point.Status + ".");
+            if (point.Status == EFT.Interactive.EExfiltrationStatus.Pending || point.Status == EFT.Interactive.EExfiltrationStatus.AwaitsManualActivation || point.Status == EFT.Interactive.EExfiltrationStatus.Hidden)
+            {
+                point.Enable(); // the exit is opened the way the game opens it when it is due (ExternalSetStatus alone was reset to Pending at once)
+                Plugin.Log("Leave raid: the exit was enabled, now " + point.Status + ".");
+            }
+
+            if (point.Status != EFT.Interactive.EExfiltrationStatus.RegularMode)
+            {
+                point.SetStatusLogged(EFT.Interactive.EExfiltrationStatus.RegularMode);
+                Plugin.Log("Leave raid: the exit was set to RegularMode, now " + point.Status + ".");
+            }
+        }
+
+        _allowExtractPoint = point;
+        try
+        {
+            point.OnPlayerEnter(entering);
+            Plugin.Log("Leave raid: OnPlayerEnter called, the exit is " + point.Status + ".");
+            if (point.Status != EFT.Interactive.EExfiltrationStatus.Countdown)
+            {
+                // the entry alone started nothing (in 5.0 the manual flag left the exit in RegularMode, without a countdown): the normal call starts it
+                point.Proceed(entering);
+                Plugin.Log("Leave raid: Proceed called, the exit is " + point.Status + ".");
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Plugin.LogError($"Failed to start the extraction at the hideout exfil: {ex}");
+            return false;
+        }
+        finally
+        {
+            _allowExtractPoint = null;
+        }
+#endif
         collider = PlayerCollider(collider);
         var method = typeof(ExfiltrationPoint).GetMethod(
             "IPhysicsTrigger.OnTriggerEnter",
@@ -2551,17 +2741,23 @@ public static class ZoneService
     }
 
     /// <summary>
-    /// A map whose only exit is hidden (the Labyrinth, author 2026-11-29): the player is in the exit but no countdown runs and the raid goes on. When the raid is still running after the exit time
-    /// and some more, it is ended as survived, the way the exit would have done it.
+    /// A map whose only exit is hidden (the Labyrinth, author 2026-11-29): the player is in the exit but no countdown runs and the raid goes on. When the raid is still running after the exit's
+    /// own countdown and some more, it is ended as survived, the way the exit would have done it.
     /// </summary>
     private static IEnumerator EndIfStillThere(ExfiltrationPoint point, Player player, GameWorld world)
     {
-        yield return new WaitForSeconds(15f);
+        yield return new WaitForSeconds(Plugin.ExtractionTime + 5f);
         try
         {
+#if SPT5
+            // SPT 5.0: "as" does not cast an interop object (the raid was never ended here, the player had to quit the game)
+            var game = (Singleton<AbstractGame>.Instance as Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase)?.TryCast<LocalGame>();
+#else
             var game = Singleton<AbstractGame>.Instance as LocalGame;
-            if (game == null || player == null || !ReferenceEquals(Singleton<GameWorld>.Instance, world) || game.Status != GameStatus.Started || player.HealthController?.IsAlive != true)
+#endif
+            if (game == null || player == null || !Il2.Same(Singleton<GameWorld>.Instance, world) || !Il2.RaidRunning(game.Status) || player.HealthController?.IsAlive != true)
             {
+                Plugin.Trace("Exit and save: the raid is not ended directly (game " + (game != null) + ", status " + game?.Status + ").");
                 yield break;
             }
 
@@ -2755,7 +2951,7 @@ public static class ZoneService
 
             if (TryGetCurrent(bindable, MemberType(valueMember), out var current))
             {
-                if (!force && ReferenceEquals(current, _promptValue))
+                if (!force && Il2.Same(current, _promptValue))
                 {
                     return;
                 }
@@ -2795,7 +2991,7 @@ public static class ZoneService
             }
 
             if (!TryGetCurrent(bindable, MemberType(valueMember), out var current) ||
-                ReferenceEquals(current, _promptValue))
+                Il2.Same(current, _promptValue))
             {
                 SetValue(valueMember, bindable, null);
             }
@@ -2901,7 +3097,7 @@ public static class ZoneService
                 return;
             }
 
-            if (TryGetCurrent(bindable, MemberType(valueMember), out var current) && ReferenceEquals(current, _doorPromptValue))
+            if (TryGetCurrent(bindable, MemberType(valueMember), out var current) && Il2.Same(current, _doorPromptValue))
             {
                 return;
             }
@@ -2927,7 +3123,7 @@ public static class ZoneService
         {
             var bindable = ResolveOwner()?.AvailableInteractionState;
             var valueMember = bindable == null ? null : FindMember(bindable.GetType(), "Value");
-            if (valueMember != null && (!TryGetCurrent(bindable, MemberType(valueMember), out var current) || ReferenceEquals(current, _doorPromptValue)))
+            if (valueMember != null && (!TryGetCurrent(bindable, MemberType(valueMember), out var current) || Il2.Same(current, _doorPromptValue)))
             {
                 SetValue(valueMember, bindable, null);
             }

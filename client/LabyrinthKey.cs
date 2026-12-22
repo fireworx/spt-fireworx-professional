@@ -34,7 +34,7 @@ internal static class LabyrinthKey
             return;
         }
 
-        if (!ReferenceEquals(world, _world))
+        if (!Il2.Same(world, _world))
         {
             _world = world;
             Given.Clear(); // a new visit
@@ -71,7 +71,7 @@ internal static class LabyrinthKey
                 // the first boss with room takes it
                 foreach (var boss in bosses)
                 {
-                    var item = Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), key, null);
+                    var item = ItemTile.FromTpl(key);
                     item.SpawnedInSession = true;
                     if (!await LocalTrade.Give(boss, item, false))
                     {

@@ -100,7 +100,7 @@ public static class StartTimes
         {
             try
             {
-                var answer = SPT.Common.Http.RequestHandler.PostJson("/pro/log", "{}");
+                var answer = SPTushonka.Common.Http.RequestHandler.PostJson("/pro/log", "{}");
                 Plugin.Log("Server log: " + answer);
             }
             catch (Exception e)
@@ -121,7 +121,7 @@ public static class StartTimes
             }
 
             Pending.Clear();
-            var plugins = BepInEx.Bootstrap.Chainloader.PluginInfos.Count;
+            var plugins = Chainloader.PluginInfos.Count;
             Plugin.Log("TEST start: " + plugins + " BepInEx plugin(s) are loaded.");
         }
 
@@ -131,7 +131,7 @@ public static class StartTimes
             Mark("first update");
         }
 
-        if (!_menu && Singleton<GameWorld>.Instance == null && Time.realtimeSinceStartup > 5f && GamePlayerOwner.MyPlayer == null && SPT.Reflection.Utils.ClientAppUtils.GetClientApp()?.Session?.Profile != null)
+        if (!_menu && Singleton<GameWorld>.Instance == null && Time.realtimeSinceStartup > 5f && GamePlayerOwner.MyPlayer == null && SPTushonka.Reflection.Utils.ClientAppUtils.GetClientApp()?.Session?.Profile != null)
         {
             _menu = true;
             Mark("main menu with a profile");

@@ -41,7 +41,7 @@ public sealed class ProRulesConfig
     public bool PersistentCorpses { get; set; } = true;
     public int PersistentCorpsesOthers { get; set; } = 15;
     /// <summary>A body you searched and did not mark with a Loot marker is removed after this many world hours (raid time and sleep); 0 = never (author 2026-11-30).</summary>
-    public int PersistentSearchedBodyHours { get; set; } = 12;
+    public int PersistentSearchedBodyHours { get; set; } = 24;
     /// <summary>Rolling loot: a room behind a door with a key gets new loot, and the door is locked again, this many world hours after it was opened (author 2026-11-30).</summary>
     public int PersistentLockedRoomHours { get; set; } = 24;
     /// <summary>All cars of a map are rolled anew (fuel) after this many world hours; 0 = never (author 2026-11-30).</summary>
@@ -83,6 +83,7 @@ public sealed class RulesRequest : SPTarkov.Server.Core.Models.Utils.IRequestDat
     public int? AirdropFrequency { get; set; }
     public int? AirdropMax { get; set; }
     public int? AirdropFill { get; set; }
+    public bool? NoArenaLoot { get; set; }
     /// <summary>The multiplier of the ammo stacks (setting Ammo Stack Multiplier of the client): Tidy up merges ammo up to the original stack size times this; 0 keeps the last value.</summary>
     public int AmmoStacks { get; set; }
     /// <summary>The multiplier of the barter item stacks (setting Barter Stack Multiplier of the client); Tidy up merges barter items up to this many (1 = they do not stack).</summary>
@@ -98,6 +99,14 @@ public sealed class RulesRequest : SPTarkov.Server.Core.Models.Utils.IRequestDat
     public bool? QuestWaitOriginal { get; set; }
     /// <summary>The setting Key Uses of the client: 0 = keys have no limit, 1 to 40 = that many uses, -1 = as the game has it (null keeps the last value).</summary>
     public int? KeyUses { get; set; }
+    /// <summary>The setting Bot Difficulty of the client: 0 easy, 1 normal, 2 hard, 3 impossible (null keeps the last value).</summary>
+    public int? BotDifficulty { get; set; }
+    /// <summary>The bodies of dead bots stay (client setting Bodies Stay).</summary>
+    public bool? BodiesStay { get; set; }
+    /// <summary>How many bodies of others stay (client setting Other Bodies Kept).</summary>
+    public int? OtherBodies { get; set; }
+    /// <summary>Raid hours until a searched body goes; 0 = never (client setting Searched Body Hours).</summary>
+    public int? SearchedBodyHours { get; set; }
 }
 
 public sealed class RulesResponse
@@ -177,17 +186,36 @@ public class ProRules(HideoutTable table) : IOnLoad
     /// <summary>How often a key can be used (the client's setting): 0 = no limit (default), 1 to 40, -1 = as the game has it.</summary>
     public static int KeyUses { get; private set; }
 
+    /// <summary>How well the bots fight (the client's setting): 0 easy, 1 normal (default), 2 hard, 3 impossible. Put into the waves of the raid (ProBotDifficulty).</summary>
+    public static int BotDifficulty { get; private set; } = 1;
+
     public static RulesResponse Apply(RulesRequest request, HideoutTable hideout)
     {
         var response = new RulesResponse();
         try
         {
             ProAirdrops.Apply(request.AirdropFrequency, request.AirdropMax, request.AirdropFill);
+            ProArenaLoot.Apply(request.NoArenaLoot);
 
             if (request.KeyUses.HasValue && request.KeyUses.Value != KeyUses)
             {
                 KeyUses = request.KeyUses.Value;
                 ProLog.Info("Keys: a key can now be used " + (KeyUses < 0 ? "as often as the game says" : KeyUses == 0 ? "without a limit" : KeyUses + " times") + " (setting of the client).");
+                ProKeys.SetTemplates();
+            }
+
+            if (request.BotDifficulty.HasValue && request.BotDifficulty.Value != BotDifficulty)
+            {
+                BotDifficulty = Math.Clamp(request.BotDifficulty.Value, 0, 3);
+                ProLog.Info("Bots: the difficulty is now " + ProBotDifficulty.Name(BotDifficulty) + " (setting of the client; bosses and their followers keep their own).");
+            }
+
+            // the bodies (author 2026-12-13): always kept, every one; the only setting is the clean up time (1 to 36 raid hours) after which any body and what was left lying goes
+            Config.PersistentCorpses = true;
+            if (request.SearchedBodyHours.HasValue && Math.Clamp(request.SearchedBodyHours.Value, 1, 36) != Config.PersistentSearchedBodyHours)
+            {
+                Config.PersistentSearchedBodyHours = Math.Clamp(request.SearchedBodyHours.Value, 1, 36);
+                ProLog.Info("TEST bodies: every body is kept, a body (own kills too, searched or not) and what was left lying go after " + Config.PersistentSearchedBodyHours + " raid hours (setting Clean Up Hours) - ok.");
             }
 
             if (request.AmmoStacks >= 1)
@@ -233,15 +261,8 @@ public class ProRules(HideoutTable table) : IOnLoad
                 ProAllContainers.SetAmounts(request.LooseLootPercent.Value, request.ContainerLootPercent.Value);
             }
 
-            if (request.BotPreload.HasValue)
-            {
-                ProBotPreload.Set(request.BotPreload.Value);
-            }
 
-            if (request.RollingLoot.HasValue)
-            {
-                ProPersistentLoot.RollingOn = request.RollingLoot.Value;
-            }
+            ProPersistentLoot.RollingOn = true; // always (author 2026-12-13: no setting any more)
 
             if (request.LootHours >= 1 && Math.Abs(Config.PersistentLootHours - request.LootHours) > 0.001)
             {

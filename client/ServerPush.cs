@@ -24,8 +24,17 @@ public static class ServerPush
         }
 
         _installed = true;
-        new Harmony("com.fireworx.professional.serverpush").Patch(typeof(EFT.Communications.LongPollingRequestAbstract).GetProperty("OnReceiveMessage").GetGetMethod(),
-            postfix: new HarmonyMethod(typeof(ServerPush), nameof(Wrap)));
+        var getter = typeof(EFT.Communications.LongPollingRequestAbstract).GetProperty("OnReceiveMessage").GetGetMethod();
+        if (getter.ReturnType == typeof(Action<long, byte[]>))
+        {
+            new Harmony("com.fireworx.professional.serverpush").Patch(getter,
+                postfix: new HarmonyMethod(typeof(ServerPush), nameof(Wrap)));
+        }
+        else
+        {
+            // 5.0's interop returns an Il2Cpp delegate here; a managed wrapper cannot be built for it, so the push hook stays out instead of failing every tick.
+            Plugin.Trace("Server push: the game returns " + getter.ReturnType + ", the wrapper is not installed on this interop.");
+        }
     }
 
     private static void Wrap(ref Action<long, byte[]> __result)

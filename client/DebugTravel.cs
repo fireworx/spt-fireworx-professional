@@ -6,13 +6,13 @@ using Comfort.Common;
 using EFT;
 using EFT.InventoryLogic;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using UnityEngine;
 
 namespace Professional;
 
 /// <summary>
-/// Debug fast travel (config "Z Debug" - "Debug Travel", off by default; key Ctrl+F3): a list of every trader point and the hideout,
+/// Debug fast travel (config "Z Debug" - "Debug Travel", off by default; key F3): a list of every trader point and the hideout,
 /// grouped by map. On the map you stand on the player is put there at once (Teleport); on another map a free transit starts that reports the
 /// point's identifier as its exit name, and Profi's server spawns the player at that exfil (see <c>ProDebugTravel</c>). Profi
 /// itself is not changed and its state is not written.
@@ -32,6 +32,8 @@ internal static class DebugTravel
     {
         public string Kind, Map, Id;
         public List<string> TraderIds = new List<string>();
+        /// <summary>The name shown and told (a V-Ex point); else the traders or the hideout.</summary>
+        public string Name;
         public bool HasPos;
         public Vector3 Pos;
     }
@@ -75,7 +77,13 @@ internal static class DebugTravel
         if (_pending.Kind == "door" && _pending.HasPos)
         {
             // a door of another map: the transit ends at the arrival point of the map, from there the player goes to the place in front of the door
-            player.Teleport(_pending.Pos + new Vector3(0f, 0.2f, 0f));
+            var target = _pending.Pos;
+            if (_pending.Name != null && Physics.Raycast(target + new Vector3(0f, 6f, 0f), Vector3.down, out var ground, 20f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+            {
+                target = ground.point; // a V-Ex point of the map data: its height may be a little off
+            }
+
+            player.Teleport(target + new Vector3(0f, 0.2f, 0f));
         }
 
         var position = player.Position;
@@ -93,7 +101,7 @@ internal static class DebugTravel
             Active = false;
         }
 
-        if (!Plugin.DebugTravelEnabled || !Plugin.DebugTravelKey.IsDown() || !Plugin.IsInRaid() || Singleton<GameWorld>.Instance?.MainPlayer == null)
+        if (!Plugin.DebugTravelEnabled || !Il2.Down(Plugin.DebugTravelKey) || !Plugin.IsInRaid() || Singleton<GameWorld>.Instance?.MainPlayer == null)
         {
             return;
         }
@@ -124,7 +132,7 @@ internal static class DebugTravel
     {
         try
         {
-            return Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), tpl, null);
+            return ItemTile.FromTpl(tpl);
         }
         catch (Exception)
         {
@@ -137,7 +145,7 @@ internal static class DebugTravel
         _busy = true;
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/debugtravel/list", "{}"));
+            var reply = await ProServer.Ask("/pro/debugtravel/list");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Debug travel: the list failed: " + reply["Error"]);
@@ -167,7 +175,7 @@ internal static class DebugTravel
                     group.Rows.Add(new MessagesPanel.Row
                     {
                         Item = Picture(entry.Kind == "hideout" ? HideoutPicture : TraderPicture),
-                        Label = entry.Kind == "hideout" ? "Hideout" : string.Join(", ", entry.TraderIds.Select(ZoneService.TraderName)) + (entry.Kind == "door" ? "  (door)" : ""),
+                        Label = entry.Kind == "hideout" ? "Hideout" : string.Join(", ", entry.TraderIds.Select(ZoneService.TraderName)) + (entry.Kind == "door" ? (entry.Id != null && entry.Id.StartsWith(DoorBinds.SpotPrefix, StringComparison.Ordinal) ? "  (point)" : "  (door)") : ""),
                         Note = teleport ? "teleport" : entry.Kind == "door" ? "transit, then to the door" : "transit",
                         Verb = "GO",
                         NoBulk = true,
@@ -179,6 +187,7 @@ internal static class DebugTravel
                     });
                 }
 
+                AddVex(group, map);
                 AddWays(group, map, here);
                 groups.Add(group);
             }
@@ -188,8 +197,44 @@ internal static class DebugTravel
             {
                 var map = key;
                 var group = new MessagesPanel.Group { Key = map, Name = FastTravel.MapName(map) };
+                AddVex(group, map);
                 AddWays(group, map, here);
                 groups.Add(group);
+            }
+
+            // the V-Ex points of this map (author 2026-12-13): a teleport into the zone, discovered or not; in the group of this map, no section of their own
+            if (VexPoints.Points.Count > 0)
+            {
+                var vex = groups.FirstOrDefault(g => g.Key == here);
+                var made = vex == null;
+                vex ??= new MessagesPanel.Group { Key = here, Name = FastTravel.MapName(here) + "  (here)" };
+                var me = GamePlayerOwner.MyPlayer;
+                var at = 0;
+                foreach (var point in VexPoints.Points.OrderBy(p => me != null ? Vector3.Distance(p.At, me.Position) : 0f))
+                {
+                    var p = point;
+                    vex.Rows.Insert(Math.Min(at++, vex.Rows.Count), new MessagesPanel.Row
+                    {
+                        Item = Picture("62a0a124de7ac81993580542"),
+                        Label = "V-Ex " + p.Title + (p.ByHand ? "  (set by hand)" : "") + (me != null ? "   " + Vector3.Distance(p.At, me.Position).ToString("0") + " m" : "") + (Discovery.KnowsVex(here, p.Key) ? "" : "   (not discovered)"),
+                        Note = "teleport into the V-Ex point",
+                        Verb = "GO",
+                        NoBulk = true,
+                        Act = () =>
+                        {
+                            Close();
+                            Plugin.Log("Debug travel: teleport to the V-Ex point " + p.Title + " at " + p.At + ".");
+                            GamePlayerOwner.MyPlayer?.Teleport(p.At + new Vector3(0f, 0.2f, 0f));
+                            NotificationGate.Message("Debug travel: V-Ex " + p.Title + ".");
+                            return Task.FromResult(false);
+                        },
+                    });
+                }
+
+                if (made)
+                {
+                    groups.Insert(0, vex);
+                }
             }
 
             if (groups.Count == 0)
@@ -367,7 +412,7 @@ internal static class DebugTravel
         try
         {
             var body = new JObject { ["Kind"] = kind, ["Id"] = id, ["Map"] = map, ["On"] = on };
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/discovery/debug", body.ToString(Newtonsoft.Json.Formatting.None)));
+            var reply = await ProServer.Ask("/pro/discovery/debug", body.ToString(Newtonsoft.Json.Formatting.None));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 NotificationGate.Warn("Debug: " + reply["Error"]);
@@ -398,7 +443,7 @@ internal static class DebugTravel
                 return;
             }
 
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/rest/sleep", "{\"Hours\":" + hours.ToString(System.Globalization.CultureInfo.InvariantCulture) + ",\"Rented\":true}"));
+            var reply = await ProServer.Ask("/pro/rest/sleep", "{\"Hours\":" + hours.ToString(System.Globalization.CultureInfo.InvariantCulture) + ",\"Rented\":true}");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Debug time: the server refused: " + reply["Error"]);
@@ -418,6 +463,33 @@ internal static class DebugTravel
         }
     }
 
+    /// <summary>The V-Ex points of another map (author 2026-12-13): the transit to the map, then into the point (as a door of another map).</summary>
+    private static void AddVex(MessagesPanel.Group group, string map)
+    {
+        if (map == FastTravel.CurrentMap())
+        {
+            return; // this map has its own group on top (teleport)
+        }
+
+        foreach (var point in VexPoints.AllOn(map).OrderBy(p => p.Title))
+        {
+            var target = new Entry { Kind = "door", Map = map, Id = "vex:" + point.Key, Name = "V-Ex " + point.Title, HasPos = true, Pos = point.At };
+            group.Rows.Add(new MessagesPanel.Row
+            {
+                Item = Picture("62a0a124de7ac81993580542"),
+                Label = "V-Ex " + point.Title + (point.ByHand ? "  (set by hand)" : ""),
+                Note = "transit, then into the V-Ex point" + (Discovery.KnowsVex(map, point.Key) ? "" : ", not discovered yet"),
+                Verb = "GO",
+                NoBulk = true,
+                Act = () =>
+                {
+                    Go(target, false);
+                    return Task.FromResult(false);
+                },
+            });
+        }
+    }
+
     private static async void Go(Entry entry, bool teleport)
     {
         Close();
@@ -429,7 +501,7 @@ internal static class DebugTravel
                 return;
             }
 
-            var name = entry.Kind == "hideout" ? "the hideout" : string.Join(", ", entry.TraderIds.Select(ZoneService.TraderName));
+            var name = entry.Name ?? (entry.Kind == "hideout" ? "the hideout" : string.Join(", ", entry.TraderIds.Select(ZoneService.TraderName)));
             if (teleport)
             {
                 Plugin.Log("Debug travel: teleport to " + entry.Id + " at " + entry.Pos + ".");

@@ -21,7 +21,7 @@ internal static class PoiNotice
     private static int _scans;
     private static object _world;
     private static List<(int Id, Vector3 Position, string Dest)> _transits = new List<(int, Vector3, string)>();
-    private static FieldInfo _parameters, _id, _location;
+    private static Acc _parameters, _id, _location;
 
     internal static void Tick()
     {
@@ -38,7 +38,7 @@ internal static class PoiNotice
             return;
         }
 
-        if (!ReferenceEquals(world, _world))
+        if (!Il2.Same(world, _world))
         {
             _world = world;
             Told.Clear();
@@ -47,7 +47,7 @@ internal static class PoiNotice
         }
 
         var player = world.MainPlayer;
-        if (player == null || Singleton<AbstractGame>.Instance?.Status != GameStatus.Started)
+        if (player == null || !Il2.RaidRunning(Singleton<AbstractGame>.Instance?.Status ?? GameStatus.Stopped))
         {
             return;
         }
@@ -68,7 +68,7 @@ internal static class PoiNotice
                     continue;
                 }
 
-                var d = Vector3.Distance(player.Position, door.Middle);
+                var d = Vector3.Distance(player.Position, door.Spot);
                 if (d > distance + 10f)
                 {
                     Told.Remove("door:" + door.Key);
@@ -85,13 +85,13 @@ internal static class PoiNotice
             {
                 _scans++;
                 _scan = Time.unscaledTime + 30f;
-                _parameters = _parameters ?? typeof(EFT.Interactive.TransitPoint).GetField("parameters", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                _parameters = _parameters ?? Acc.Of(typeof(EFT.Interactive.TransitPoint), "parameters");
                 var list = new List<(int, Vector3, string)>();
-                foreach (var p in SceneCache.Transits())
+                foreach (var p in SceneObjects.Transits())
                 {
                     var parameters = _parameters?.GetValue(p);
-                    _id = _id ?? parameters?.GetType().GetField("id", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                    _location = _location ?? parameters?.GetType().GetField("location", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                    _id = _id ?? Acc.Of(parameters?.GetType(), "id");
+                    _location = _location ?? Acc.Of(parameters?.GetType(), "location");
                     if (_id?.GetValue(parameters) is int id && _location?.GetValue(parameters) is string location)
                     {
                         list.Add((id, p.transform.position, FastTravel.Key(location)));

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -9,7 +9,7 @@ using EFT.Interactive;
 using EFT.InventoryLogic;
 using JsonType;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using UnityEngine;
 
 namespace Professional;
@@ -65,7 +65,7 @@ internal static class RollingLoot
                 return;
             }
 
-            var ids = corpse.Item.GetAllItems().Where(i => !ReferenceEquals(i, corpse.Item)).Select(i => (string)i.Id).ToList();
+            var ids = corpse.Item.GetAllItems().Where(i => !Il2.Same(i, corpse.Item)).Select(i => (string)i.Id).ToList();
             var body = new JObject { ["Map"] = world.LocationId, ["Id"] = corpse.PlayerProfileID, ["Items"] = new JArray(ids) };
             await RequestHandler.PostJsonAsync("/pro/body/items", body.ToString(Newtonsoft.Json.Formatting.None));
         }
@@ -124,7 +124,7 @@ internal static class RollingLoot
         int filled = 0, items = 0;
         foreach (var c in asked)
         {
-            if (filled >= MostAtOnce || !ReferenceEquals(world, Singleton<GameWorld>.Instance) || !Plugin.IsInRaid())
+            if (filled >= MostAtOnce || !Il2.Same(world, Singleton<GameWorld>.Instance) || !Plugin.IsInRaid())
             {
                 break;
             }
@@ -139,7 +139,7 @@ internal static class RollingLoot
                     continue;
                 }
 
-                var tree = Singleton<ItemFactory>.Instance.FlatItemsToTree(entry["Items"].ToString().ParseJsonTo<FlatItem[]>(), true);
+                var tree = Singleton<ItemFactory>.Instance.FlatItemsToTree(entry["Items"].ToString().ParseJsonTo<Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<FlatItem>>(), true);
                 if (tree.Items == null || !tree.Items.TryGetValue((string)entry["Root"], out var rootItem) || !(rootItem is CompoundItem source))
                 {
                     continue;
@@ -149,7 +149,7 @@ internal static class RollingLoot
                 var resources = chosen.SelectMany(i => i.GetAllItems()).SelectMany(x => x.Template.AllResources).ToArray();
                 if (resources.Length > 0)
                 {
-                    await Singleton<ObjectsFactory>.Instance.LoadBundlesAndCreatePools(ObjectsFactory.PoolsCategory.Raid, ObjectsFactory.AssemblyType.Local, resources, JobYieldPriority.General);
+                    await Il2.LoadPool(resources);
                 }
 
                 var added = 0;
@@ -236,13 +236,13 @@ internal static class RollingLoot
     internal static bool IsRemoved(GameObject body) => Removed.Contains(body);
 
     /// <summary>A loose thing that goes after some hours: seen (white), no quest item, not near a Loot marker (author 2026-11-30).</summary>
-    internal static bool Passing(LootItem thing) => !(thing is Corpse) && thing.Item != null && !thing.Item.QuestItem && SeenStore.Has("item:" + thing.Item.Id) && !SeenStore.Has("keep:" + thing.Item.Id)
+    internal static bool Passing(LootItem thing) => !Il2.IsBody(thing) && thing.Item != null && !thing.Item.QuestItem && SeenStore.Has("item:" + thing.Item.Id) && !SeenStore.Has("keep:" + thing.Item.Id)
                                                   && !ProMarkers.User.Any(m => m.IsLoot && Vector3.Distance(m.Position, thing.transform.position) <= MarkerReach);
 
     // containers and doors once per raid, but not at its first moment: there the search found none (2026-11-30); the ones the game has switched off by distance count too
     private static void SetUp()
     {
-        if (_setUp || _world == null || Time.unscaledTime < _setUpAt || !ReferenceEquals(_world, Singleton<GameWorld>.Instance) || !Plugin.IsInRaid())
+        if (_setUp || _world == null || Time.unscaledTime < _setUpAt || !Il2.Same(_world, Singleton<GameWorld>.Instance) || !Plugin.IsInRaid())
         {
             return;
         }
@@ -257,9 +257,10 @@ internal static class RollingLoot
     // the doors in one frame, the containers over the next ones (author 2026-12-05: it held the game for 0.3 s)
     private static System.Collections.IEnumerator Note(GameWorld world)
     {
-        _doors = UnityEngine.Object.FindObjectsOfType<Door>(true).Where(d => d != null && !string.IsNullOrEmpty(d.KeyId)).ToList();
+        BodyCheck.Check(world); // the kept bodies against what they wore when kept (once per raid)
+        _doors = SceneObjects.Doors(true).Where(d => d != null && !string.IsNullOrEmpty(d.KeyId)).ToList();
         yield return null;
-        var found = UnityEngine.Object.FindObjectsOfType<LootableContainer>(true).Where(c => c != null && c.ItemOwner?.RootItem != null && !string.IsNullOrEmpty(c.Id)).ToList();
+        var found = SceneObjects.Containers(true).Where(c => c != null && c.ItemOwner?.RootItem != null && !string.IsNullOrEmpty(c.Id)).ToList();
         var slice = System.Diagnostics.Stopwatch.StartNew();
         foreach (var container in found)
         {
@@ -267,7 +268,7 @@ internal static class RollingLoot
             {
                 yield return null;
                 slice.Restart();
-                if (!ReferenceEquals(world, _world))
+                if (!Il2.Same(world, _world))
                 {
                     yield break;
                 }
@@ -279,7 +280,7 @@ internal static class RollingLoot
             }
         }
 
-        if (ReferenceEquals(world, _world))
+        if (Il2.Same(world, _world))
         {
             Containers = found;
             _setUp = Containers.Count > 0;
@@ -303,7 +304,7 @@ internal static class RollingLoot
             return;
         }
 
-        if (!ReferenceEquals(world, _world))
+        if (!Il2.Same(world, _world))
         {
             _world = world;
             _start = Time.unscaledTime;
@@ -328,9 +329,9 @@ internal static class RollingLoot
         {
             var clock = world.GameDateTime;
             var hours = clock == null ? 0d : Math.Max(0d, (clock.Calculate() - clock.StatedGameDateTime).TotalHours);
-            // bodies that were searched and have no Loot marker, shot by the player or not (author 2026-11-30): the server says which have lain long enough
-            var searched = Registered(world).OfType<Corpse>()
-                .Where(b => b.gameObject.activeInHierarchy && SeenStore.Has("body:" + b.PlayerProfileID)
+            // every body without a Loot marker, shot by the player or not, searched or not (author 2026-12-13; before only searched ones): the server says which have lain long enough (Clean Up Hours)
+            var searched = Registered(world).Select(Il2.Body).Where(b => b != null)
+                .Where(b => b.gameObject.activeInHierarchy
                             && !ProMarkers.User.Any(m => m.IsLoot && Vector3.Distance(m.Position, b.transform.position) <= ProMarkers.BodyReach))
                 .ToList();
             var ask = new JObject { ["Map"] = world.LocationId, ["RaidHours"] = hours, ["Searched"] = new JArray(searched.Select(b => b.PlayerProfileID)) };
@@ -352,7 +353,7 @@ internal static class RollingLoot
             }
 
             var player = world.MainPlayer;
-            if (player == null || !ReferenceEquals(world, Singleton<GameWorld>.Instance) || !Plugin.IsInRaid())
+            if (player == null || !Il2.Same(world, Singleton<GameWorld>.Instance) || !Plugin.IsInRaid())
             {
                 return;
             }
@@ -394,7 +395,7 @@ internal static class RollingLoot
             }
 
             // what lies loose: the game's own list of loot, without the bodies (a search of the whole scene found thousands of other things and cost a tenth of a second)
-            var loose = Registered(world).Where(l => !(l is Corpse) && l.Item != null && l.gameObject.activeInHierarchy).Select(l => l.transform.position).ToList();
+            var loose = Registered(world).Where(l => !Il2.IsBody(l) && l.Item != null && l.gameObject.activeInHierarchy).Select(l => l.transform.position).ToList();
             var need = Math.Min(MostAtOnce, count * Plugin.RollingLootPercent / 100 - loose.Count);
             var markers = ProMarkers.User.Where(m => m.IsLoot).Select(m => m.Position).ToList();
             var random = new System.Random();
@@ -428,7 +429,7 @@ internal static class RollingLoot
                 removed++;
                 // what came out of this body and lies next to it goes with it
                 var held = new HashSet<string>((reply["Dropped"]?[body.PlayerProfileID] as JArray ?? new JArray()).Select(x => (string)x));
-                var matches = Registered(world).Concat(Thrown.Where(t => t != null)).Distinct().Where(l => !(l is Corpse) && l.Item != null && held.Contains(l.Item.Id) && !WishKept(l.Item)).ToList();
+                var matches = Registered(world).Concat(Thrown.Where(t => t != null)).Distinct().Where(l => !Il2.IsBody(l) && l.Item != null && held.Contains(l.Item.Id) && !WishKept(l.Item)).ToList();
                 foreach (var thing in matches.Where(l => Vector3.Distance(l.transform.position, body.transform.position) <= DropReach))
                 {
                     world.DestroyLoot(thing); // really gone: a thing only switched off could be switched on again by the culling of the game
@@ -460,7 +461,7 @@ internal static class RollingLoot
             var laid = 0;
             foreach (var entry in free.OrderBy(_ => random.Next()))
             {
-                if (laid >= need || !ReferenceEquals(world, Singleton<GameWorld>.Instance) || !Plugin.IsInRaid())
+                if (laid >= need || !Il2.Same(world, Singleton<GameWorld>.Instance) || !Plugin.IsInRaid())
                 {
                     break;
                 }
@@ -503,7 +504,7 @@ internal static class RollingLoot
     {
         try
         {
-            var flat = entry["Items"].ToString().ParseJsonTo<FlatItem[]>();
+            var flat = entry["Items"].ToString().ParseJsonTo<Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<FlatItem>>();
             var root = (string)entry["Root"];
             var tree = Singleton<ItemFactory>.Instance.FlatItemsToTree(flat, true);
             if (tree.Items == null || !tree.Items.TryGetValue(root, out var item) || item == null)
@@ -514,10 +515,10 @@ internal static class RollingLoot
             var resources = item.GetAllItems().SelectMany(x => x.Template.AllResources).ToArray();
             if (resources.Length > 0)
             {
-                await Singleton<ObjectsFactory>.Instance.LoadBundlesAndCreatePools(ObjectsFactory.PoolsCategory.Raid, ObjectsFactory.AssemblyType.Local, resources, JobYieldPriority.General);
+                await Il2.LoadPool(resources);
             }
 
-            if (!ReferenceEquals(world, Singleton<GameWorld>.Instance))
+            if (!Il2.Same(world, Singleton<GameWorld>.Instance))
             {
                 return false;
             }

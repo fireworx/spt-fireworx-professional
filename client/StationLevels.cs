@@ -2,7 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using UnityEngine;
 
 namespace Professional;
@@ -64,7 +64,7 @@ internal static class StationLevels
         _busy = true;
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/station/overview", "{}"));
+            var reply = await ProServer.Ask("/pro/station/overview");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 _next = Time.unscaledTime + 5f;

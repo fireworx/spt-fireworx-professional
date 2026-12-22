@@ -14,11 +14,9 @@ public sealed class RestRequest : IRequestData
     public bool Rented { get; set; }
 }
 
-public sealed class RestResponse
+public sealed class RestResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public int Level { get; set; }
-    public string? Error { get; set; }
 }
 
 /// <summary>
@@ -91,8 +89,7 @@ public static class ProRest
             var pmc = profiles.GetPmcProfile(sessionId);
             if (pmc?.Hideout == null)
             {
-                response.Error = "No profile";
-                return response;
+                return response.NoProfile();
             }
 
             response.Level = pmc.Hideout.Areas?.FirstOrDefault(a => (int)a.Type == RestSpace)?.Level ?? 0;

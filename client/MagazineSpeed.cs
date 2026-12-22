@@ -2,7 +2,7 @@
 using System.Reflection;
 using EFT;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 
 namespace Professional;
 
@@ -16,7 +16,7 @@ internal class LoadMagazineSpeedPatch : ModulePatch
     protected override MethodBase GetTargetMethod()
     {
         var type = AccessTools.Inner(typeof(Player.PlayerInventoryController), "LoadMagazineProcess") ?? throw new Exception("LoadMagazineProcess not found");
-        return AccessTools.GetDeclaredConstructors(type)[0];
+        return MagazineSpeed.Constructor(type);
     }
 
     [PatchPrefix]
@@ -28,7 +28,7 @@ internal class UnloadMagazineSpeedPatch : ModulePatch
     protected override MethodBase GetTargetMethod()
     {
         var type = AccessTools.Inner(typeof(Player.PlayerInventoryController), "UnloadMagazineProcess") ?? throw new Exception("UnloadMagazineProcess not found");
-        return AccessTools.GetDeclaredConstructors(type)[0];
+        return MagazineSpeed.Constructor(type);
     }
 
     [PatchPrefix]
@@ -37,6 +37,10 @@ internal class UnloadMagazineSpeedPatch : ModulePatch
 
 internal static class MagazineSpeed
 {
+    /// <summary>The constructor that gets the time per round (SPT 5.0: the interop type lists the static constructor first, the patch failed on it).</summary>
+    internal static MethodBase Constructor(Type type) => AccessTools.GetDeclaredConstructors(type).Find(c => !c.IsStatic && Array.Exists(c.GetParameters(), p => p.Name == "loadOneAmmoSpeed"))
+                                                         ?? throw new Exception(type.Name + ": no constructor with loadOneAmmoSpeed");
+
     private static float _logged;
 
     internal static void Scale(ref float timePerRound, string what)

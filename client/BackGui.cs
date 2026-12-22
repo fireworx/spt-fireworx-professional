@@ -10,6 +10,10 @@ namespace Professional;
 /// </summary>
 internal sealed class BackGui : MonoBehaviour
 {
+    public BackGui(System.IntPtr pointer) : base(pointer)
+    {
+    }
+
     private const int Behind = 1000; // the others draw at 0 and come in front
 
     private bool _error;

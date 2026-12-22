@@ -183,7 +183,7 @@ public static class RaidService
             true);
 
         // the transits are fixed for a raid (author 2026-11-28): they are put in once per raid, a change made later counts from the next raid start
-        if (_reapplyTransits && ReferenceEquals(gameWorld, _transitsWorld))
+        if (_reapplyTransits && Il2.Same(gameWorld, _transitsWorld))
         {
             _reapplyTransits = false;
             var result = CustomExfilPlacementPatch.ReapplyTransits(gameWorld.TransitController, raid, definitions.Where(x => x.IsTransit).ToList());
@@ -192,7 +192,7 @@ public static class RaidService
             Professional.NotificationGate.Message("Transits of this raid updated: " + result + ".");
         }
 
-        if (!ReferenceEquals(gameWorld, _transitsWorld))
+        if (!Il2.Same(gameWorld, _transitsWorld))
         {
             _transitsWorld = gameWorld;
             CustomExfilPlacementPatch.ApplyCustomTransits(
@@ -248,17 +248,12 @@ public static class RaidService
         ExfiltrationController controller,
         ExfiltrationPoint point)
     {
-        var timersField = AccessTools.Field(typeof(ExtractionTimersPanel), "_timers");
-        var templateField = AccessTools.Field(typeof(ExtractionTimersPanel), "_timerPanelTemplate");
-        var containerField = AccessTools.Field(typeof(ExtractionTimersPanel), "_container");
-        var sideField = AccessTools.Field(typeof(ExtractionTimersPanel), "_side");
-        var stringBuilderField = AccessTools.Field(typeof(ExtractionTimersPanel), "_stringBuilder");
-
-        var timers = timersField.GetValue(timerPanel) as Dictionary<string, ExitTimerPanel>;
-        var template = templateField.GetValue(timerPanel) as ExitTimerPanel;
-        var container = containerField.GetValue(timerPanel) as RectTransform;
-        var side = sideField.GetValue(timerPanel) is EPlayerSide s ? s : EPlayerSide.Bear;
-        var stringBuilder = stringBuilderField.GetValue(timerPanel) as StringBuilder;
+        // SPT 5.0 (IL2CPP): the fields of the game's classes are properties of the interop types
+        var timers = timerPanel._timers;
+        var template = timerPanel._timerPanelTemplate;
+        var container = timerPanel._container;
+        var side = timerPanel._side;
+        var stringBuilder = timerPanel._stringBuilder;
 
         if (timers == null || template == null || container == null || stringBuilder == null)
         {
@@ -277,8 +272,7 @@ public static class RaidService
         }
 
         var eligible = controller.EligiblePoints(mainPlayer.Profile);
-        var index = Array.FindIndex(
-                        eligible,
+        var index = eligible.ToArray().ToList().FindIndex(
                         x => string.Equals(x.Settings?.Name, point.Settings?.Name, StringComparison.OrdinalIgnoreCase))
                     + 1;
 
@@ -293,8 +287,8 @@ public static class RaidService
             side,
             index,
             stringBuilder,
-            true,
             timerPanel.ProfileId,
+            0,
             point);
 
         timers.Add(point.Settings.Name, row);
@@ -360,19 +354,11 @@ public static class RaidService
             return false;
         }
 
-        point.OnStartExtraction = (Action<ExfiltrationPoint, Player>)Delegate.Remove(
-            point.OnStartExtraction,
-            new Action<ExfiltrationPoint, Player>(scenario.StartExtraction));
-        point.OnStartExtraction = (Action<ExfiltrationPoint, Player>)Delegate.Combine(
-            point.OnStartExtraction,
-            new Action<ExfiltrationPoint, Player>(scenario.StartExtraction));
+        point.OnStartExtraction = Il2.Remove<ExfiltrationPoint, Player>(point.OnStartExtraction, scenario.StartExtraction);
+        point.OnStartExtraction = Il2.Combine<ExfiltrationPoint, Player>(point.OnStartExtraction, scenario.StartExtraction);
 
-        point.OnCancelExtraction = (Action<ExfiltrationPoint, Player>)Delegate.Remove(
-            point.OnCancelExtraction,
-            new Action<ExfiltrationPoint, Player>(scenario.CancelExtraction));
-        point.OnCancelExtraction = (Action<ExfiltrationPoint, Player>)Delegate.Combine(
-            point.OnCancelExtraction,
-            new Action<ExfiltrationPoint, Player>(scenario.CancelExtraction));
+        point.OnCancelExtraction = Il2.Remove<ExfiltrationPoint, Player>(point.OnCancelExtraction, scenario.CancelExtraction);
+        point.OnCancelExtraction = Il2.Combine<ExfiltrationPoint, Player>(point.OnCancelExtraction, scenario.CancelExtraction);
 
         point.OnStatusChanged -= scenario.OnStatusChangedHandler;
         point.OnStatusChanged += scenario.OnStatusChangedHandler;
@@ -384,7 +370,7 @@ public static class RaidService
 
     private static EndByExitTrigerScenario ResolveEndByExitScenario(AbstractGame game)
     {
-        var field = AccessTools.Field(game.GetType(), "_endByExitTrigerScenario");
+        var field = Acc.Of(game.GetType(), "_endByExitTrigerScenario");
         if (field?.GetValue(game) is EndByExitTrigerScenario scenarioFromField &&
             (UnityEngine.Object)scenarioFromField != null)
         {
@@ -402,7 +388,7 @@ public static class RaidService
 
     private static void AppendPointToScenario(EndByExitTrigerScenario scenario, ExfiltrationPoint point)
     {
-        var field = AccessTools.Field(typeof(EndByExitTrigerScenario), "_exitTriggers");
+        var field = Acc.Of(typeof(EndByExitTrigerScenario), "_exitTriggers");
         if (field == null)
         {
             return;
@@ -468,7 +454,7 @@ public static class RaidService
             return;
         }
 
-        var field = AccessTools.Field(manager.GetType(), "_exfiltrationPoints");
+        var field = Acc.Of(manager.GetType(), "_exfiltrationPoints");
         if (field == null)
         {
             return;
@@ -535,9 +521,9 @@ public static class RaidService
         point.Proceed(player);
     }
 
-    private static int GetHandlerCount(Delegate handlers)
+    private static int GetHandlerCount(Il2CppSystem.Delegate handlers)
     {
-        return handlers?.GetInvocationList().Length ?? 0;
+        return Il2.HandlerCount(handlers);
     }
 
     private static void RefreshPlayerInteractions(Player player)

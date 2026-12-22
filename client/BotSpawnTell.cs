@@ -17,18 +17,29 @@ internal static class BotSpawnTell
     // how many ready profiles lie in stock: of this role and in all
     private static (int Role, int All)? Stock(WildSpawnType role)
     {
-        if (Client == null || !(HarmonyLib.Traverse.Create(Client).Field("_simpleProfiles").GetValue() is List<Profile> stock))
+        // SPT 5.0: the field is an interop property (Traverse found nothing)
+        var stock = Client?._simpleProfiles;
+        if (stock == null)
         {
             return null;
         }
 
-        return (stock.Count(p => p?.Info?.Settings != null && p.Info.Settings.Role == role), stock.Count);
+        var mine = 0;
+        foreach (var p in stock)
+        {
+            if (p?.Info?.Settings != null && p.Info.Settings.Role == role)
+            {
+                mine++;
+            }
+        }
+
+        return (mine, stock.Count);
     }
 
     internal static void Tick()
     {
         var spawner = (Singleton<IBotGame>.Instance)?.BotsController?.BotSpawner;
-        if (ReferenceEquals(spawner, _spawner))
+        if (Il2.Same(spawner, _spawner))
         {
             return;
         }

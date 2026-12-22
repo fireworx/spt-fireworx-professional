@@ -183,10 +183,8 @@ public sealed class TransitArrivalRequest : SPTarkov.Server.Core.Models.Utils.IR
     public bool Random { get; set; }
 }
 
-public sealed class TransitResponse
+public sealed class TransitResponse : ProResponse
 {
-    public bool Ok { get; set; }
-    public string? Error { get; set; }
     public string? Message { get; set; }
     public List<TransitInfo> Transits { get; set; } = [];
     public List<TransitSpot> Spots { get; set; } = [];
@@ -215,12 +213,10 @@ public sealed class SpawnPointInfo
     public float R { get; set; }
 }
 
-public sealed class SpawnPointsResponse
+public sealed class SpawnPointsResponse : ProResponse
 {
-    public bool Ok { get; set; }
     /// <summary>The player spawn points (PMC) of each map, by the add-on's short name of the map (customs, woods, laboratory ...).</summary>
     public Dictionary<string, List<SpawnPointInfo>> Maps { get; set; } = new();
-    public string? Error { get; set; }
 }
 public static class ProTransits
 {
@@ -545,10 +541,10 @@ public static class ProTransits
 
                 var location = table == null ? null : ExfilService.LocationOfRaid(table, raid);
                 var list = location?.Base?.SpawnPointParams?
-                    .Where(sp => sp.Position != null
+                    .Where(sp => true
                                  && (sp.Categories?.Any(c => string.Equals(c, "Player", StringComparison.OrdinalIgnoreCase)) ?? false)
                                  && (sp.Sides?.Any(s => string.Equals(s, "All", StringComparison.OrdinalIgnoreCase) || string.Equals(s, "Pmc", StringComparison.OrdinalIgnoreCase)) ?? false))
-                    .Select(sp => new SpawnPointInfo { X = sp.Position!.Value.X, Y = sp.Position!.Value.Y, Z = sp.Position!.Value.Z, R = (float)(sp.Rotation ?? 0) })
+                    .Select(sp => new SpawnPointInfo { X = sp.Position.X, Y = sp.Position.Y, Z = sp.Position.Z, R = (float)sp.Rotation })
                     .ToList();
                 if (list != null && list.Count > 0)
                 {

@@ -5,7 +5,7 @@ using Comfort.Common;
 using EFT;
 using EFT.Interactive;
 using Newtonsoft.Json;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using Professional.Shared.Data;
 using Professional.Shared.Definitions;
 using Professional.Shared.Enums;

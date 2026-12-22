@@ -7,7 +7,7 @@ using Comfort.Common;
 using EFT;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using UnityEngine;
 
 namespace Professional;
@@ -47,7 +47,7 @@ public static class WishlistSync
     private static void Listen()
     {
         var player = Singleton<GameWorld>.Instance?.MainPlayer;
-        if (player != null && !ReferenceEquals(player, _heard) && Plugin.IsInRaid() && player.InventoryController != null)
+        if (player != null && !Il2.Same(player, _heard) && Plugin.IsInRaid() && player.InventoryController != null)
         {
             _heard = player;
             player.InventoryController.AddItemEvent += _ => _pushAt = Time.unscaledTime + 3f;
@@ -123,7 +123,7 @@ public static class WishlistSync
             return null;
         }
 
-        var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/needs", "{}"));
+        var reply = await ProServer.Ask("/pro/needs");
         if (!((bool?)reply["Ok"] ?? false))
         {
             Plugin.LogError("Wishlist: could not read the needs: " + reply["Error"]);
@@ -202,7 +202,7 @@ public static class WishlistSync
         // keys of all maps with fewer than the wanted usable copies (carried, stash and key ring): 2, with keys without a limit 1 (the server says it)
         try
         {
-            var keys = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/keys", Keyring.OwnedBody()));
+            var keys = await ProServer.Ask("/pro/keys", Keyring.OwnedBody());
             if ((bool?)keys["Ok"] ?? false)
             {
                 var wanted = (int?)keys["Wanted"] ?? 2;
@@ -286,7 +286,7 @@ public static class WishlistSync
             }
 
             var body = JsonConvert.SerializeObject(new { Group = (int)Convert.ChangeType(group, typeof(int)), Desired = desired });
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/wishlist/sync", body));
+            var reply = await ProServer.Ask("/pro/wishlist/sync", body);
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Wishlist: the server could not update it: " + reply["Error"]);

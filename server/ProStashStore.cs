@@ -27,6 +27,9 @@ public static class ProStashStore
 
     private static readonly Dictionary<string, State> States = new();
 
+    /// <summary>Set by a request that changed places of the stash without being a changing route (ProStash.Settle gave items a new place): the file is written at its end (author 2026-12-12).</summary>
+    internal static bool Dirty;
+
     private static readonly string[] Prefixes =
     [
         "/pro/stash", "/pro/hideout/", "/pro/station/", "/pro/cultist/", "/pro/generator/", "/pro/gym/", "/pro/scavcase/", "/pro/stands/", "/pro/rest/", "/pro/repair/",
@@ -192,7 +195,9 @@ public static class ProStashStore
             state.Items = below;
             state.Ids = ids;
             items.RemoveAll(i => ids.Contains(i.Id.ToString()));
-            if (mutating || swept > 0 || removed > 0 || first || marked > 0)
+            var dirty = Dirty;
+            Dirty = false;
+            if (mutating || swept > 0 || removed > 0 || first || marked > 0 || dirty)
             {
                 var file = FileOf(pmc);
                 Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file)!);

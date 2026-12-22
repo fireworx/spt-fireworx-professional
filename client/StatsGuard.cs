@@ -32,7 +32,7 @@ public static class StatsGuard
     private static int _reverted;
     private static float _graceUntil;
     private static object _stats;
-    private static FieldInfo _totalExp;
+    private static Acc _totalExp;
     private static object _totalExpValue;
     private static readonly HashSet<string> Seen = new HashSet<string>();
     private static int _meaningful; // loot counters and skill points; skill timers do not count
@@ -57,7 +57,7 @@ public static class StatsGuard
             {
                 for (var t = stats.GetType(); t != null && _totalExp == null; t = t.BaseType)
                 {
-                    _totalExp = t.GetField("TotalSessionExperience", Any | BindingFlags.DeclaredOnly) ?? t.GetField("<TotalSessionExperience>k__BackingField", Any | BindingFlags.DeclaredOnly);
+                    _totalExp = Acc.Of(t, "TotalSessionExperience") ?? Acc.Of(t, "<TotalSessionExperience>k__BackingField");
                 }
 
                 _totalExpValue = _totalExp?.GetValue(stats);
@@ -303,7 +303,7 @@ public static class StatsGuard
                 return prop.GetGetMethod(true).Invoke(target, null);
             }
 
-            var field = t.GetField(name, Any | BindingFlags.DeclaredOnly);
+            var field = Acc.Of(t, name);
             if (field != null)
             {
                 return field.GetValue(target);

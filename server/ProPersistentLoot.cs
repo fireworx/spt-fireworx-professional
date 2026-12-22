@@ -75,10 +75,8 @@ public sealed class LootSaveRequest : IRequestData
     public List<SpawnpointTemplate> Loot { get; set; } = [];
 }
 
-public sealed class LootSaveResponse
+public sealed class LootSaveResponse : ProResponse
 {
-    public bool Ok { get; set; }
-    public string? Error { get; set; }
     public double WorldHours { get; set; }
 }
 
@@ -98,15 +96,13 @@ public sealed class LootWipeEntry
     public double Left { get; set; }
 }
 
-public sealed class LootWipeResponse
+public sealed class LootWipeResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public bool Enabled { get; set; }
     /// <summary>The world hours of the profile now, and how long kept loot stays.</summary>
     public double Now { get; set; }
     public double Limit { get; set; }
     public List<LootWipeEntry> Maps { get; set; } = [];
-    public string? Error { get; set; }
 }
 /// <summary>
 /// Loot that stays (TODO 8, decided by the author 2026-11-24): the loot of a map is generated once and then kept for 24 hours of raid time, with what players took,
@@ -239,7 +235,16 @@ public static class ProPersistentLoot
     public static void BeginRaid(MongoId sessionId, string map)
     {
         Stored = null;
+        Running[sessionId.ToString()] = Safe(map ?? "");
+        WipedInRaid.Remove(sessionId.ToString() + "|" + Safe(map ?? "")); // a mark of a raid that never saved
         ProSeasons.Apply(Hours(sessionId.ToString())); // the season of this raid follows the raid time
+        ProMapBake.Begin(sessionId, map);
+        if (ProMapBake.Is(sessionId, map))
+        {
+            ProLog.Info("TEST map bake: " + map + " is generated fresh, the kept loot is not loaded.");
+            return; // the bake raid: nothing kept is loaded, the kept files stay as they are
+        }
+
         try
         {
             if (!ProRules.Config.PersistentLoot || Json == null || string.Equals(map, "hideout", StringComparison.OrdinalIgnoreCase) || IsOff(sessionId.ToString(), map))
@@ -295,6 +300,14 @@ public static class ProPersistentLoot
     /// <summary>Items that lie loose and are inside a body or container as well (older saves): taken out of the body or container.</summary>
     private static void RemoveDoubles(List<SpawnpointTemplate> list)
     {
+        // a body keeps what it holds (author 2026-12-12): a loose entry whose item is in a body goes (older saves too)
+        var inBodies = new HashSet<string>(list.Where(e => e.ExtensionData?.ContainsKey("ProCorpse") ?? false).SelectMany(e => e.Items ?? []).Select(i => i.Id.ToString()));
+        var keptInBody = list.RemoveAll(e => e.IsContainer != true && !(e.ExtensionData?.ContainsKey("ProCorpse") ?? false) && e.Root != null && inBodies.Contains(e.Root));
+        if (keptInBody > 0)
+        {
+            ProLog.Info("TEST persistent loot: " + keptInBody + " loose item(s) were in a body as well, the body keeps them - ok.");
+        }
+
         var loose = new HashSet<string>();
         foreach (var entry in list)
         {
@@ -393,7 +406,7 @@ public static class ProPersistentLoot
         var expired = new List<SpawnpointTemplate>();
         foreach (var entry in loot.Where(e => e.ExtensionData != null && e.ExtensionData.ContainsKey("ProCorpse")).ToList())
         {
-            if (!Flag(entry, "ProSearched") || Flag(entry, "ProMarked")) // searched and not marked, shot by the player or not (author 2026-11-30)
+            if (Flag(entry, "ProMarked")) // every body without a Loot marker, shot by the player or not, searched or not (author 2026-12-13; before only searched ones)
             {
                 entry.ExtensionData!.Remove("ProSearchedAt");
                 continue;
@@ -419,7 +432,7 @@ public static class ProPersistentLoot
 
         if (waiting + gone > 0)
         {
-            ProLog.Info("TEST rolling loot: " + waiting + " searched bod(ies) wait for their " + ProRules.Config.PersistentSearchedBodyHours + " h, " + gone + " removed - ok.");
+            ProLog.Info("TEST rolling loot: " + waiting + " bod(ies) wait for their " + ProRules.Config.PersistentSearchedBodyHours + " h (Clean Up Hours), " + gone + " removed - ok.");
         }
     }
 
@@ -472,14 +485,14 @@ public static class ProPersistentLoot
         var removed = 0;
         foreach (var body in bodies)
         {
-            if (!all.TryGetValue(Ext(body, "CorpseProfileID"), out var items) || body.Position == null)
+            if (!all.TryGetValue(Ext(body, "CorpseProfileID"), out var items))
             {
                 continue;
             }
 
             var held = new HashSet<string>(items);
-            removed += list.RemoveAll(e => e.IsContainer != true && !(e.ExtensionData?.ContainsKey("ProCorpse") ?? false) && e.Root != null && held.Contains(e.Root) && e.Position != null
-                && Math.Pow((e.Position?.X ?? 0) - (body.Position?.X ?? 0), 2) + Math.Pow((e.Position?.Y ?? 0) - (body.Position?.Y ?? 0), 2) + Math.Pow((e.Position?.Z ?? 0) - (body.Position?.Z ?? 0), 2) <= DropReach * DropReach);
+            removed += list.RemoveAll(e => e.IsContainer != true && !(e.ExtensionData?.ContainsKey("ProCorpse") ?? false) && e.Root != null && held.Contains(e.Root)
+                && Math.Pow((e.Position.X) - (body.Position.X), 2) + Math.Pow((e.Position.Y) - (body.Position.Y), 2) + Math.Pow((e.Position.Z) - (body.Position.Z), 2) <= DropReach * DropReach);
         }
 
         if (removed > 0)
@@ -576,7 +589,7 @@ public static class ProPersistentLoot
     }
 
     /// <summary>The client has rolling loot on (default, until it says otherwise): the kept loot then never expires.</summary>
-    internal static bool RollingOn { get; set; } = true;
+    internal static bool RollingOn { get; set; } = true; // always on (author 2026-12-13)
 
     /// <summary>
     /// Rolling loot, second part (author 2026-11-30): in the running raid a fresh generation of the map is made on request; the client lays loose items of it on free places far from the
@@ -585,6 +598,11 @@ public static class ProPersistentLoot
     public static RollingResponse Rolling(MongoId sessionId, RollingRequest request, IServiceProvider services)
     {
         var response = new RollingResponse { Ok = true };
+        if (ProMapBake.Active(sessionId))
+        {
+            return response; // the bake raid: no rolling loot
+        }
+
         try
         {
             var generator = services.GetService(typeof(LocationLootGenerator)) as LocationLootGenerator;
@@ -684,8 +702,19 @@ public static class ProPersistentLoot
         return response;
     }
 
+    /// <summary>Airdrop crates are not kept (author 2026-12-12): the game looks for a container of the scene with the crate's id when it restores the loot ("... is missing").</summary>
+    private static readonly HashSet<string> AirdropCrates =
+    [
+        "622334c873090231d904a9fc", "6223351bb5d97a7b2c635ca7", "6223349b3136504a544d1608", "622334fa3136504a544d160c",
+        "66da1b546916142b3b022777", "66da1b49099cf6adcc07a36b", "67614e3a6a90e4f10b0b140d",
+    ];
+
+    private static bool IsAirdrop(SpawnpointTemplate e) =>
+        e.IsContainer == true && e.Items != null && e.Items.Any(i => i.Id.ToString() == (e.Root ?? e.Id) && AirdropCrates.Contains(i.Template.ToString()));
+
     private static List<SpawnpointTemplate> FilterCorpses(List<SpawnpointTemplate> list, double now)
     {
+        list.RemoveAll(IsAirdrop); // older saves
         foreach (var entry in list)
         {
             if (string.IsNullOrEmpty(entry.Id)) // the game reads Id.Contains(..) when it restores loot: an entry without one ends the raid start with a NullReferenceException
@@ -695,10 +724,8 @@ public static class ProPersistentLoot
         }
 
         RemoveDoubles(list);
-        var keep = ProRules.Config.PersistentCorpses;
-        var maxOthers = Math.Max(0, ProRules.Config.PersistentCorpsesOthers);
+        // every body stays until its clean up time is over (author 2026-12-13: no count of other bodies, no distance; own kills go too)
         var result = new List<SpawnpointTemplate>();
-        var others = 0;
         foreach (var entry in list)
         {
             var ext = entry.ExtensionData;
@@ -708,15 +735,8 @@ public static class ProPersistentLoot
                 continue;
             }
 
-            if (!keep || Expired(entry, now))
+            if (!Expired(entry, now))
             {
-                continue;
-            }
-
-            var mine = ext.TryGetValue("ProMine", out var flag) && string.Equals(flag?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
-            if (mine || others < maxOthers)
-            {
-                others += mine ? 0 : 1;
                 result.Add(entry);
             }
         }
@@ -734,6 +754,37 @@ public static class ProPersistentLoot
     private static readonly string[] WipeMaps = ["bigmap", "factory4", "interchange", "laboratory", "labyrinth", "lighthouse", "rezervbase", "sandbox", "sandboxhigh", "shoreline", "tarkovstreets", "woods"];
 
     /// <summary>Wipes the kept loot of a map (or of all) on the author's wish (2026-11-28): the files of the loot, the doors, the cars and the markers, and what was searched there; the next raid generates the map anew.</summary>
+    /// <summary>The map of the raid that runs now, per profile (set when the raid begins, taken away when it is saved).</summary>
+    private static readonly Dictionary<string, string> Running = new();
+
+    /// <summary>
+    /// Maps wiped while a raid ran on them (author 2026-12-10: the wipe of Customs during a raid was undone 14 s later by the save at its end, with all the bodies): the save of that raid
+    /// is thrown away and the files are deleted once more. A mark left from a raid that never saved is dropped when the next raid on that map begins.
+    /// </summary>
+    private static readonly HashSet<string> WipedInRaid = new();
+
+    private static int WipeFiles(string profile, string key)
+    {
+        var removed = 0;
+        foreach (var extra in new[] { ".meta", ".loot.json", ".doors.json", ".cars.json", ".markers.json", ".bots.json", ".bodyitems.json", ".bodytimes.json", ".keydoors.json", ".fueltime", ".loosetimes.json", ".loosefill", ".containerfill" })
+        {
+            // Factory keeps its bots by the day or night map
+            foreach (var name in key == "factory4" ? new[] { "factory4", "factory4_day", "factory4_night" } : new[] { key })
+            {
+                var file = System.IO.Path.Combine(Dir(profile), name + extra);
+                if (File.Exists(file))
+                {
+                    File.Delete(file);
+                    removed++;
+                }
+            }
+        }
+
+        ProSeen.ClearWhere(profile, name => Safe(name) == key);
+        Fresh.Remove(profile + "|" + key);
+        return removed;
+    }
+
     public static LootWipeResponse Wipe(MongoId sessionId, LootWipeRequest request)
     {
         try
@@ -741,23 +792,18 @@ public static class ProPersistentLoot
             var profile = sessionId.ToString();
             var keys = string.Equals(request.Map, "all", StringComparison.OrdinalIgnoreCase) ? WipeMaps.ToList() : WipeMaps.Where(k => string.Equals(k, request.Map, StringComparison.OrdinalIgnoreCase)).ToList();
             var removed = 0;
+            var inRaid = "";
             foreach (var key in keys)
             {
-                foreach (var extra in new[] { ".meta", ".loot.json", ".doors.json", ".cars.json", ".markers.json", ".bots.json", ".bodyitems.json", ".bodytimes.json", ".keydoors.json", ".fueltime", ".loosetimes.json", ".loosefill", ".containerfill" })
+                removed += WipeFiles(profile, key);
+                if (Running.TryGetValue(profile, out var running) && running == key)
                 {
-                    var file = System.IO.Path.Combine(Dir(profile), key + extra);
-                    if (File.Exists(file))
-                    {
-                        File.Delete(file);
-                        removed++;
-                    }
+                    WipedInRaid.Add(profile + "|" + key);
+                    inRaid = "; a raid runs on " + key + ": what it saves at its end is thrown away";
                 }
-
-                ProSeen.ClearWhere(profile, name => Safe(name) == key);
-                Fresh.Remove(profile + "|" + key);
             }
 
-            ProLog.Info("Persistent loot: wiped on request: " + (keys.Count == 0 ? "no such map (" + request.Map + ")" : string.Join(", ", keys)) + " (" + removed + " file(s)).");
+            ProLog.Info("Persistent loot: wiped on request: " + (keys.Count == 0 ? "no such map (" + request.Map + ")" : string.Join(", ", keys)) + " (" + removed + " file(s))" + inRaid + ".");
         }
         catch (Exception e)
         {
@@ -783,7 +829,8 @@ public static class ProPersistentLoot
                 {
                     entry.Age = Math.Max(0, response.Now - created);
                     entry.Left = response.Limit - entry.Age;
-                    entry.Kept = entry.Left > 0;
+                    // with Rolling Loot (always on since 2026-12-13) the loot is kept for good: older than Loot Stays Hours it still counts as kept (author 2026-12-13: WIPE was greyed out)
+                    entry.Kept = RollingOn || entry.Left > 0;
                 }
 
                 response.Maps.Add(entry);
@@ -793,8 +840,7 @@ public static class ProPersistentLoot
         }
         catch (Exception e)
         {
-            ProLog.Error("persistent loot wipes", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("persistent loot wipes", e);
         }
 
         return response;
@@ -803,6 +849,11 @@ public static class ProPersistentLoot
     public static LootDoorsResponse Doors(MongoId sessionId, LootDoorsRequest request)
     {
         var response = new LootDoorsResponse { Ok = true };
+        if (ProMapBake.Active(sessionId))
+        {
+            return response; // the bake raid: no kept doors, cars, markers or bodies
+        }
+
         try
         {
             if (!ProRules.Config.PersistentLoot || Json == null || string.IsNullOrWhiteSpace(request.Map))
@@ -843,9 +894,9 @@ public static class ProPersistentLoot
                     {
                         response.Bodies.Add(new LootBody
                         {
-                            X = entry.Position?.X ?? 0,
-                            Y = entry.Position?.Y ?? 0,
-                            Z = entry.Position?.Z ?? 0,
+                            X = entry.Position.X,
+                            Y = entry.Position.Y,
+                            Z = entry.Position.Z,
                             Mine = entry.ExtensionData!.TryGetValue("ProMine", out var mine) && string.Equals(mine?.ToString(), "true", StringComparison.OrdinalIgnoreCase),
                         });
                     }
@@ -888,6 +939,13 @@ public static class ProPersistentLoot
     public static LootSaveResponse Save(MongoId sessionId, LootSaveRequest request)
     {
         var response = new LootSaveResponse();
+        if (ProMapBake.Active(sessionId))
+        {
+            ProLog.Info("TEST map bake: the loot of the bake raid is not kept.");
+            response.Ok = true;
+            return response;
+        }
+
         try
         {
             if (!ProRules.Config.PersistentLoot || Json == null || string.IsNullOrWhiteSpace(request.Map))
@@ -904,6 +962,16 @@ public static class ProPersistentLoot
             var creditedLive = ProGameClock.RaidEnded(profile); // the hideout got a part of the raid time already while the raid ran
             AddHours(profile, raidHours, false);
             ProGameClock.Credit(profile, Math.Max(0, raidHours * 3600 - creditedLive));
+            Running.Remove(profile);
+            if (WipedInRaid.Remove(profile + "|" + Safe(request.Map)))
+            {
+                var again = WipeFiles(profile, Safe(request.Map)); // what the raid wrote after the wipe (searched things, bodies) goes as well
+                response.WorldHours = Hours(profile);
+                response.Ok = true;
+                ProLog.Info("TEST loot wipe: " + request.Map + " was wiped during this raid: its loot is not kept, " + again + " file(s) written since the wipe deleted, the next raid generates the map - ok.");
+                return response;
+            }
+
             if (IsOff(profile, request.Map))
             {
                 File.WriteAllText(System.IO.Path.Combine(dir, Safe(request.Map) + ".markers.json"), Json.Serialize(request.Markers) ?? "[]");
@@ -926,6 +994,12 @@ public static class ProPersistentLoot
             }
 
             var lootPath = System.IO.Path.Combine(dir, Safe(request.Map) + ".loot.json");
+            var drops = request.Loot.RemoveAll(IsAirdrop);
+            if (drops > 0)
+            {
+                ProLog.Info("TEST persistent loot: " + drops + " airdrop crate(s) of " + request.Map + " not kept - ok.");
+            }
+
             StampBodies(profile, request.Map, request.Loot, lootPath, Hours(profile));
             if (RollingOn)
             {
@@ -943,8 +1017,7 @@ public static class ProPersistentLoot
         }
         catch (Exception e)
         {
-            ProLog.Error("persistent loot save", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("persistent loot save", e);
         }
 
         return response;
@@ -969,10 +1042,8 @@ public sealed class RollingRequest : SPTarkov.Server.Core.Models.Utils.IRequestD
     public int ContainerHours { get; set; } = 36;
 }
 
-public sealed class RollingResponse
+public sealed class RollingResponse : ProResponse
 {
-    public bool Ok { get; set; }
-    public string? Error { get; set; }
     public int Count { get; set; }
     public List<SpawnpointTemplate> Loot { get; set; } = [];
     /// <summary>Doors with a key that are open long enough: locked again, then their room gets loot.</summary>
@@ -1004,12 +1075,10 @@ public sealed class LootKeepRequest : SPTarkov.Server.Core.Models.Utils.IRequest
     public bool Off { get; set; }
 }
 
-public sealed class LootKeepResponse
+public sealed class LootKeepResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public bool Enabled { get; set; }
     public List<string> Off { get; set; } = [];
-    public string? Error { get; set; }
 }
 
 public sealed class PersistentLootBeginPatch : AbstractPatch

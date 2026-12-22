@@ -4,7 +4,7 @@ using EFT;
 using EFT.Interactive;
 using EFT.InventoryLogic;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace Professional;

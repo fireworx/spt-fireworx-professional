@@ -23,6 +23,12 @@ internal static class WorldMap
 
     internal static bool Visible => _panel != null && _panel.activeSelf;
 
+    /// <summary>The transit editor is shown.</summary>
+    internal static bool EditorOpen => Visible && _panelDebug;
+
+    /// <summary>The V-Ex dots of each map of the last build: the transit editor lays them over its own dots.</summary>
+    private static readonly Dictionary<string, List<Image>> VexDots = new Dictionary<string, List<Image>>(StringComparer.OrdinalIgnoreCase);
+
     internal static void Remove()
     {
         if (_panel != null)
@@ -185,14 +191,14 @@ internal static class WorldMap
 
     private static RectTransform NewRect(string name, Transform parent)
     {
-        var go = new GameObject(name, typeof(RectTransform));
+        var go = Il2.Go(name, typeof(RectTransform));
         go.transform.SetParent(parent, false);
         return (RectTransform)go.transform;
     }
 
     private static TextMeshProUGUI NewLabel(Transform parent, TMP_Text font, string text, float size, Color color, TextAlignmentOptions alignment)
     {
-        var label = new GameObject("Label", typeof(RectTransform)).AddComponent<TextMeshProUGUI>();
+        var label = Il2.Go("Label", typeof(RectTransform)).AddComponent<TextMeshProUGUI>();
         label.transform.SetParent(parent, false);
         if (font != null)
         {
@@ -222,7 +228,15 @@ internal static class WorldMap
     private static bool? _available;
 
     /// <summary>True when DynamicMaps is installed: the world map is drawn with its maps; without it the pocket menu entry "World map" shows the old map instead.</summary>
+#if SPT5
+    internal static bool Available => _available ??= ProMaps.Count > 0; // 5.0: the maps shipped with PRO
+
+    internal const string NoMapsText = "The maps of PROFESSIONAL are missing: no world map.";
+#else
     internal static bool Available => _available ??= AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == "DynamicMaps");
+
+    internal const string NoMapsText = "DynamicMaps is not installed: no world map.";
+#endif
 
     private static IEnumerator Build(InventoryScreen screen, TMP_Text font)
     {
@@ -237,6 +251,12 @@ internal static class WorldMap
         }
 
         var doorState = doorTask.IsCompleted && doorTask.Result != null ? doorTask.Result : DoorBinds.Last;
+        var vexTask = VexPoints.Load(); // the V-Ex points of every map (author 2026-12-13)
+        for (var vexWait = 0; !vexTask.IsCompleted && vexWait < 120; vexWait++)
+        {
+            yield return null;
+        }
+
         _panelTravel = travel;
         _panelDebug = debug;
         _building = true;
@@ -313,10 +333,9 @@ internal static class WorldMap
         lines.anchorMax = Vector2.one;
         lines.offsetMin = lines.offsetMax = Vector2.zero;
 
-        var caseRead = MapCase.Refresh(); // the map case as it is now
         var hideRead = TransitEdit.LoadHideouts(); // where the hideout is on each map (ways that end there are not drawn on the normal map)
         var wait = Time.realtimeSinceStartup + 3f;
-        while ((!caseRead.IsCompleted || !hideRead.IsCompleted) && Time.realtimeSinceStartup < wait)
+        while (!hideRead.IsCompleted && Time.realtimeSinceStartup < wait)
         {
             yield return null;
         if (myId != _buildId || _panel == null)
@@ -330,7 +349,7 @@ internal static class WorldMap
         var named = new HashSet<string>(Discovery.NamedMaps, StringComparer.OrdinalIgnoreCase) { here };
         var layout = FastTravel.Layout();
         var tiles = new Dictionary<string, TileInfo>(StringComparer.OrdinalIgnoreCase);
-        var useMaps = AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == "DynamicMaps");
+        var useMaps = Available; // 5.0: the maps shipped with PRO; 4.x: DynamicMaps is there
         var rows = MessagesPanel.BoardRows;
         var cols = MessagesPanel.BoardCols;
         var built = 0;
@@ -394,11 +413,10 @@ internal static class WorldMap
             var info = new TileInfo { Key = key, Rect = tile, Size = size, Outline = outline };
             tiles[key] = info;
 
-            var owns = MapCase.Owns(key, out var why);
-            Plugin.Log("World map: " + key + " named " + named.Contains(key) + ", map item " + (owns ? "yes" : "no") + " (" + why + ").");
-            if (!debug && (!named.Contains(key) || (!string.Equals(key, here, StringComparison.OrdinalIgnoreCase) && !owns))) // the debug map shows everything (author 2026-11-28: an admin sees all)
+            Plugin.Log("World map: " + key + " named " + named.Contains(key) + ".");
+            if (!debug && !named.Contains(key)) // the debug map shows everything (author 2026-11-28: an admin sees all); the map case went away (author 2026-12-14)
             {
-                // unknown, or its map is not in the case or on the player (author 2026-11-26): the picture of the map coloured grey, nothing written on it (author 2026-11-26)
+                // unknown: the picture of the map coloured grey, nothing written on it (author 2026-11-26)
                 outline.effectColor = new Color(1f, 1f, 1f, 0.18f);
                 if (useMaps)
                 {
@@ -458,7 +476,7 @@ internal static class WorldMap
                             continue;
                         }
 
-                        WorldMapMaps.AddDot(info.Map, door.Middle, new Color32(80, 200, 230, 255), 12f, out var traderDot);
+                        WorldMapMaps.AddDot(info.Map, door.Spot, new Color32(80, 200, 230, 255), 12f, out var traderDot);
                         var traderLabel = NewLabel(traderDot.transform, font, string.Join(", ", names), 11f, new Color(0.7f, 0.95f, 1f, 1f), TextAlignmentOptions.Left);
                         traderLabel.rectTransform.anchorMin = traderLabel.rectTransform.anchorMax = new Vector2(1f, 0.5f);
                         traderLabel.rectTransform.pivot = new Vector2(0f, 0.5f);
@@ -466,6 +484,36 @@ internal static class WorldMap
                         traderLabel.rectTransform.sizeDelta = new Vector2(200f, 16f);
                         traderLabel.enableWordWrapping = false;
                         traderLabel.raycastTarget = false;
+                    }
+                }
+
+                // the V-Ex points (author 2026-12-13): magenta, the discovered ones; the transit editor shows them all
+                if (info.Map != null)
+                {
+                    var vexShown = 0;
+                    VexDots.Remove(key);
+                    foreach (var vex in VexPoints.AllOn(key).Where(v => debug || Discovery.KnowsVex(key, v.Key)))
+                    {
+                        WorldMapMaps.AddDot(info.Map, vex.At, new Color32(230, 70, 230, 255), 12f, out var vexDot);
+                        var vexLabel = NewLabel(vexDot.transform, font, "V-Ex " + vex.Title + (debug && !Discovery.KnowsVex(key, vex.Key) ? " (not found)" : ""), 11f, new Color(1f, 0.75f, 1f, 1f), TextAlignmentOptions.Left);
+                        vexLabel.rectTransform.anchorMin = vexLabel.rectTransform.anchorMax = new Vector2(1f, 0.5f);
+                        vexLabel.rectTransform.pivot = new Vector2(0f, 0.5f);
+                        vexLabel.rectTransform.anchoredPosition = new Vector2(2f, 0f);
+                        vexLabel.rectTransform.sizeDelta = new Vector2(200f, 16f);
+                        vexLabel.enableWordWrapping = false;
+                        vexLabel.raycastTarget = false;
+                        vexShown++;
+                        if (!VexDots.TryGetValue(key, out var vexList))
+                        {
+                            VexDots[key] = vexList = new List<Image>();
+                        }
+
+                        vexList.Add(vexDot);
+                    }
+
+                    if (vexShown > 0)
+                    {
+                        Plugin.Log("TEST world map vex: " + key + " shows " + vexShown + " V-Ex point(s)" + (debug ? " (transit editor, all)" : " (discovered)") + " - ok.");
                     }
                 }
 
@@ -708,7 +756,7 @@ internal static class WorldMap
 
             // a map with no transit point at all (Labs, the Labyrinth ...): its player spawn points can be picked, to land on one of them
             List<(Vector3 Pos, float Rot)> spawn = null;
-            // (the random spawn is gone from this map, author 2026-11-28: it is in the debug travel list, Ctrl+F3)
+            // (the random spawn is gone from this map, author 2026-11-28: it is in the debug travel list, F3)
 
             // the exits of the map (V-Ex and so on, author 2026-11-28): green dots, a link makes a transit at the place of the exit; the exit itself stays (quest exits work as before)
             var exits = WorldMapMaps.ExitMarkers(tile.Key);
@@ -801,9 +849,18 @@ internal static class WorldMap
                 points.Add((tile.Key, hideoutWorld, "Hideout", hideoutDot, new Color(1f, 0.59f, 0.157f, 1f)));
             }
 
+            // the V-Ex points over the exits of the editor (author 2026-12-13: the one at the car exit lay under its green dot)
+            if (VexDots.TryGetValue(tile.Key, out var vexOnTop))
+            {
+                foreach (var vexDot in vexOnTop.Where(d => d != null))
+                {
+                    vexDot.transform.SetAsLastSibling();
+                }
+            }
+
             // the red dot under the name of the map (author 2026-11-28): a way that ends here lands on a random spawn point of the map, one way only
             var randomWorld = new Vector3(-99999f, -99999f, -99999f);
-            var redGo = new GameObject("RandomSpawnDot", typeof(RectTransform), typeof(Image));
+            var redGo = Il2.Go("RandomSpawnDot", typeof(RectTransform), typeof(Image));
             redGo.transform.SetParent(tile.Rect, false);
             var redRect = (RectTransform)redGo.transform;
             redRect.anchorMin = redRect.anchorMax = new Vector2(0f, 1f);
@@ -1098,7 +1155,7 @@ internal static class WorldMap
         try
         {
             async System.Threading.Tasks.Task<Newtonsoft.Json.Linq.JObject> Ask(string map, bool off) =>
-                Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/persistentloot/keep", Newtonsoft.Json.JsonConvert.SerializeObject(new { Map = map, Off = off })));
+                await ProServer.Ask("/pro/persistentloot/keep", Newtonsoft.Json.JsonConvert.SerializeObject(new { Map = map, Off = off }));
 
             var reply = await Ask("", false);
             if (!((bool?)reply["Ok"] ?? false) || !((bool?)reply["Enabled"] ?? false))
@@ -1475,6 +1532,10 @@ internal static class WorldMap
 /// <summary>A right click on a UI element (the Button of Unity only takes the left one).</summary>
 internal sealed class RightClick : MonoBehaviour, IPointerClickHandler
 {
+    public RightClick(System.IntPtr pointer) : base(pointer)
+    {
+    }
+
     public Action Action;
 
     public void OnPointerClick(PointerEventData eventData)
@@ -1486,6 +1547,7 @@ internal sealed class RightClick : MonoBehaviour, IPointerClickHandler
     }
 }
 
+#if !NO_DYNAMICMAPS
 /// <summary>The part that touches DynamicMaps (only used when its assembly is loaded).</summary>
 internal static class WorldMapMaps
 {
@@ -1551,16 +1613,16 @@ internal static class WorldMapMaps
 
         var rotation = def.CoordinateRotation;
         var bounds = def.Bounds.Max - def.Bounds.Min;
-        var root = new GameObject("MapRoot", typeof(RectTransform));
+        var root = Il2.Go("MapRoot", typeof(RectTransform));
         root.transform.SetParent(holder, false);
         var rect = (RectTransform)root.transform;
         rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
         rect.sizeDelta = DynamicMaps.Utils.MathUtils.GetRotatedRectangle(bounds, rotation);
         rect.localRotation = Quaternion.Euler(0f, 0f, rotation);
 
-        var layers = new GameObject("Layers", typeof(RectTransform));
+        var layers = Il2.Go("Layers", typeof(RectTransform));
         layers.transform.SetParent(root.transform, false);
-        var markers = new GameObject("Markers", typeof(RectTransform));
+        var markers = Il2.Go("Markers", typeof(RectTransform));
         markers.transform.SetParent(root.transform, false);
         var wanted = def.Layers.Values.Where(l => l.Level == def.DefaultLevel).ToList();
         if (wanted.Count == 0)
@@ -1581,7 +1643,7 @@ internal static class WorldMapMaps
             if (grey && System.IO.File.Exists(cached))
             {
                 path = cached.Substring(0, cached.Length - 4) + (flat ? "_flat.png" : "_grey.png");
-                if (!System.IO.File.Exists(path))
+                if (!System.IO.File.Exists(path) || System.IO.File.GetLastWriteTimeUtc(path) < System.IO.File.GetLastWriteTimeUtc(cached)) // a new bake makes the grey copy again
                 {
                     MakeGrey(cached, path, flat);
                 }
@@ -1829,7 +1891,7 @@ internal static class WorldMapMaps
 
     internal static Vector3 AddDot(Instance map, Vector3 world, Color color, float pixels, out Image dot)
     {
-        var go = new GameObject("Point", typeof(RectTransform), typeof(Image));
+        var go = Il2.Go("Point", typeof(RectTransform), typeof(Image));
         go.transform.SetParent(map.Markers, false);
         var rect = (RectTransform)go.transform;
         rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
@@ -1848,3 +1910,219 @@ internal static class WorldMapMaps
         return rect.position;
     }
 }
+#else
+/// <summary>SPT 5.0: the maps shipped with PRO (<see cref="ProMaps"/>, no DynamicMaps): the small copy of the main floor of each map, grey or as a silhouette when asked.</summary>
+internal static class WorldMapMaps
+{
+    internal sealed class Instance
+    {
+        public RectTransform Markers;
+        public float Scale;
+    }
+
+    private static Sprite _dot;
+
+    /// <summary>The map of this key in the holder (the main floor, turned like the map is shown, scaled to fill the holder); null when PRO has no picture of it.</summary>
+    internal static Instance Build(RectTransform holder, string key, Vector2 size, float alpha, bool grey = false, bool flat = false)
+    {
+        var def = ProMaps.Get(key);
+        if (def == null)
+        {
+            return null;
+        }
+
+        var root = Il2.Go("MapRoot", typeof(RectTransform));
+        root.transform.SetParent(holder, false);
+        var rect = (RectTransform)root.transform;
+        rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
+        rect.sizeDelta = ProMaps.Rotated(def.Max - def.Min, def.Rotation);
+        rect.localRotation = Quaternion.Euler(0f, 0f, def.Rotation);
+        var layers = Il2.Go("Layers", typeof(RectTransform));
+        layers.transform.SetParent(root.transform, false);
+        var markers = Il2.Go("Markers", typeof(RectTransform));
+        markers.transform.SetParent(root.transform, false);
+        var wanted = def.Layers.Where(l => l.Level == def.DefaultLevel && l.Building == null).ToList(); // not the floors of single buildings (MapBake)
+        if (wanted.Count == 0)
+        {
+            wanted = def.Layers.Take(1).ToList();
+        }
+
+        if (flat)
+        {
+            alpha *= GreyAlpha; // a map that is not known: only its silhouette, faint
+        }
+
+        foreach (var layer in wanted)
+        {
+            var variant = flat ? "small_flat" : grey ? "small_grey" : "small";
+            var image = ProMaps.AddLayer(layers.transform, def, layer, variant);
+            if (image != null)
+            {
+                image.color = new Color(1f, 1f, 1f, alpha);
+                if (!flat && layer.Aligned && layer.Small != null)
+                {
+                    Fogged(image, key, layer, layer.Small.Substring(0, layer.Small.Length - 4) + variant.Substring(5) + ".png");
+                }
+            }
+        }
+
+        // the picture fills the holder: the rectangle of the map, turned, scaled to the size of the tile and centred on the middle of the map
+        var lower = new Vector2(wanted.Min(l => l.Min.x), wanted.Min(l => l.Min.y));
+        var upper = new Vector2(wanted.Max(l => l.Max.x), wanted.Max(l => l.Max.y));
+        var turned = ProMaps.Rotated(upper - lower, def.Rotation);
+        var scale = Mathf.Min(size.x / Mathf.Max(turned.x, 1f), size.y / Mathf.Max(turned.y, 1f)) * 0.97f;
+        rect.localScale = new Vector3(scale, scale, 1f);
+        rect.anchoredPosition = -ProMaps.Turn((lower + upper) / 2f, def.Rotation) * scale;
+        return new Instance { Markers = (RectTransform)markers.transform, Scale = scale };
+    }
+
+    /// <summary>How strong the grey silhouette of an unknown map is drawn.</summary>
+    private const float GreyAlpha = 0.25f;
+
+    /// <summary>The fogged pictures made, one a map and kind (the old one goes when a new one is made).</summary>
+    private static readonly Dictionary<string, (LiveMap.SeenPlaces Seen, Texture2D Texture)> FoggedPictures = new Dictionary<string, (LiveMap.SeenPlaces, Texture2D)>(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly Color32 Fog = new Color32(10, 11, 12, 255);
+
+    /// <summary>
+    /// The bake of a map only where it was seen (author 2026-12-14: the world map showed the whole bake, "es soll immer den aktuellen stand anzeigen"): the rest of the map black like the
+    /// fog of the raid map, around it transparent. The picture is put in when what was seen is known (the map of this raid at once, another one from the server).
+    /// </summary>
+    private static void Fogged(Image image, string key, ProMaps.Layer layer, string file)
+    {
+        var path = System.IO.Path.Combine(ProMaps.Folder, file);
+        if (!System.IO.File.Exists(path))
+        {
+            return;
+        }
+
+        var wanted = image.color;
+        image.color = new Color(wanted.r, wanted.g, wanted.b, 0f); // nothing of the whole bake shows before
+        LiveMap.SeenOf(key, seen =>
+        {
+            if (image == null)
+            {
+                return;
+            }
+
+            try
+            {
+                var cacheKey = key + "|" + file;
+                if (FoggedPictures.TryGetValue(cacheKey, out var made) && made.Seen == seen && made.Texture != null)
+                {
+                    image.sprite = Sprite.Create(made.Texture, new Rect(0f, 0f, made.Texture.width, made.Texture.height), new Vector2(0.5f, 0.5f), 100f); // nothing new seen: the same picture
+                    image.color = wanted;
+                    return;
+                }
+
+                var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                if (!texture.LoadImage(System.IO.File.ReadAllBytes(path)))
+                {
+                    UnityEngine.Object.Destroy(texture);
+                    return;
+                }
+
+                var w = texture.width;
+                var h = texture.height;
+                var pixels = texture.GetPixels32();
+                var size = layer.Max - layer.Min;
+                var shown = 0;
+                for (var y = 0; y < h; y++)
+                {
+                    for (var x = 0; x < w; x++)
+                    {
+                        var i = y * w + x;
+                        if (pixels[i].a == 0)
+                        {
+                            continue;
+                        }
+
+                        var at = layer.Min + new Vector2((x + 0.5f) / w * size.x, (y + 0.5f) / h * size.y);
+                        if (seen.At(at))
+                        {
+                            shown++;
+                        }
+                        else
+                        {
+                            pixels[i] = Fog;
+                        }
+                    }
+                }
+
+                texture.SetPixels32(pixels);
+                texture.Apply(false, true);
+                texture.hideFlags = HideFlags.HideAndDontSave;
+                if (made.Texture != null)
+                {
+                    UnityEngine.Object.Destroy(made.Texture);
+                }
+
+                FoggedPictures[cacheKey] = (seen, texture);
+                image.sprite = Sprite.Create(texture, new Rect(0f, 0f, w, h), new Vector2(0.5f, 0.5f), 100f);
+                image.color = wanted;
+                Plugin.Log("TEST world map: " + key + " shown as far as seen (" + (shown * 100L / Math.Max(1, w * h)) + " % of the picture), the rest under fog - ok.");
+            }
+            catch (Exception e)
+            {
+                Plugin.LogError("World map: the fogged picture of " + key + ": " + e.Message);
+            }
+        });
+    }
+
+    internal static Sprite DotSprite() => Dot();
+
+    private static Sprite Dot()
+    {
+        if (_dot != null)
+        {
+            return _dot;
+        }
+
+        const int n = 32;
+        var texture = new Texture2D(n, n, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Bilinear };
+        for (var y = 0; y < n; y++)
+        {
+            for (var x = 0; x < n; x++)
+            {
+                var d = Vector2.Distance(new Vector2(x + 0.5f, y + 0.5f), new Vector2(n / 2f, n / 2f));
+                texture.SetPixel(x, y, new Color(1f, 1f, 1f, Mathf.Clamp01(n / 2f - d)));
+            }
+        }
+
+        texture.Apply();
+        return _dot = Sprite.Create(texture, new Rect(0, 0, n, n), new Vector2(0.5f, 0.5f), 1f);
+    }
+
+    /// <summary>The transit markers of the map data ("Transit to ..."): the text and the place (world x, height, world z) of each.</summary>
+    internal static List<(string Text, Vector3 World)> TransitMarkers(string key) =>
+        ProMaps.Get(key)?.Markers.Where(m => m.Category == "Transit").Select(m => (m.Text, m.World)).ToList() ?? new List<(string Text, Vector3 World)>();
+
+    /// <summary>The exits of the map data (the categories Extract and Secret), for the debug map.</summary>
+    internal static List<(string Text, Vector3 World)> ExitMarkers(string key) =>
+        ProMaps.Get(key)?.Markers.Where(m => m.Category == "Extract" || m.Category == "Secret").Select(m => (m.Text, m.World)).ToList() ?? new List<(string Text, Vector3 World)>();
+
+    /// <summary>A round dot of the size (in pixels of the tile) at a world position (map coordinates x, z).</summary>
+    internal static Vector3 AddDot(Instance map, Vector3 world, Color color, float pixels) => AddDot(map, world, color, pixels, out _);
+
+    internal static Vector3 AddDot(Instance map, Vector3 world, Color color, float pixels, out Image dot)
+    {
+        var go = Il2.Go("Point", typeof(RectTransform), typeof(Image));
+        go.transform.SetParent(map.Markers, false);
+        var rect = (RectTransform)go.transform;
+        rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
+        rect.anchoredPosition = new Vector2(world.x, world.z);
+        var side = pixels / Mathf.Max(map.Scale, 0.0001f);
+        rect.sizeDelta = new Vector2(side, side);
+        var image = go.GetComponent<Image>();
+        image.sprite = Dot();
+        image.color = color;
+        image.raycastTarget = false;
+        var outline = go.AddComponent<Outline>();
+        outline.effectColor = new Color(0f, 0f, 0f, 0.9f);
+        outline.effectDistance = new Vector2(1.5f, 1.5f) / Mathf.Max(map.Scale, 0.0001f);
+        go.AddComponent<DotKeepsSize>();
+        dot = image;
+        return rect.position;
+    }
+}
+#endif

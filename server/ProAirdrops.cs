@@ -41,7 +41,7 @@ public static class ProAirdrops
                 {
                     if (!Plane.TryGetValue(plane, out var own))
                     {
-                        Plane[plane] = own = (plane.PlaneAirdropChance ?? 0, plane.PlaneAirdropMax ?? 0);
+                        Plane[plane] = own = (plane.PlaneAirdropChance, plane.PlaneAirdropMax);
                     }
 
                     plane.PlaneAirdropChance = Math.Min(1.0, own.Chance * wanted.Frequency / 100.0);

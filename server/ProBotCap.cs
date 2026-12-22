@@ -13,10 +13,9 @@ public sealed class BotCapRequest : IRequestData
     public Dictionary<string, int>? Caps { get; set; }
 }
 
-public sealed class BotCapResponse
+public sealed class BotCapResponse : ProResponse
 {
-    public bool Ok { get; set; }
-    public string? Error { get; set; }
+
 }
 
 /// <summary>
@@ -100,8 +99,7 @@ public static class ProBotCap
         }
         catch (Exception e)
         {
-            ProLog.Error("bot cap", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("bot cap", e);
         }
 
         return response;

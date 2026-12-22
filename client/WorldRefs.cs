@@ -38,7 +38,7 @@ internal static class WorldRefs
         var count = 0;
         try
         {
-            SceneCache.Reset();
+            SceneObjects.Reset();
             ZoneService.ResetWorldCaches();
             foreach (var type in typeof(WorldRefs).Assembly.GetTypes())
             {

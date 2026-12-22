@@ -25,7 +25,7 @@ internal static class FastTravel
     {
         ["lighthouse"] = "Lighthouse", ["shoreline"] = "Shoreline", ["reserve"] = "Reserve", ["woods"] = "Woods",
         ["customs"] = "Customs", ["factory"] = "Factory", ["interchange"] = "Interchange", ["streets"] = "Streets of Tarkov",
-        ["groundzero"] = "Ground Zero", ["laboratory"] = "Labs", ["labyrinth"] = "Labyrinth"
+        ["groundzero"] = "Ground Zero", ["laboratory"] = "Labs", ["labyrinth"] = "Labyrinth", ["terminal"] = "Terminal", ["icebreaker"] = "Icebreaker"
     };
 
     /// <summary>The game's location ids -> the names used in the map network.</summary>
@@ -68,7 +68,7 @@ internal static class FastTravel
     {
         try
         {
-            var reply = Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/transit/links", "{}"));
+            var reply = await ProServer.Ask("/pro/transit/links");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 return;
@@ -109,7 +109,7 @@ internal static class FastTravel
     internal static void Tick()
     {
         var world = Singleton<GameWorld>.Instance;
-        if (world != null && !ReferenceEquals(world, _linksWorld)) // only at the start of a raid (author 2026-11-28: the network is fixed for a raid)
+        if (world != null && !Il2.Same(world, _linksWorld)) // only at the start of a raid (author 2026-11-28: the network is fixed for a raid)
         {
             _linksWorld = world;
             _linksNext = Time.unscaledTime + 300f;
@@ -258,7 +258,7 @@ internal static class FastTravel
     {
         try
         {
-            var item = Singleton<EFT.ItemFactory>.Instance.CreateItem(EFT.MongoID.Generate(), tpl, null);
+            var item = ItemTile.FromTpl(tpl);
             return EFT.LocalizationExtensions.Localized(item.ShortName);
         }
         catch (Exception)
@@ -281,7 +281,7 @@ internal static class FastTravel
         }
 
         Plugin.Log("Fast travel: no world map (DynamicMaps " + WorldMap.Available + ", screen " + (screen != null) + ").");
-        NotificationGate.Warn(WorldMap.Available ? "The world map could not be opened." : "DynamicMaps is not installed: no world map.");
+        NotificationGate.Warn(WorldMap.Available ? "The world map could not be opened." : "No map pictures found (DynamicMaps or the maps folder of PRO): no world map.");
     }
     /// <summary>Parses "map:row,column/row,column;map:..." (field of 5 rows 0 to 4 and 4 columns 0 to 3, counted from 0). A zone may cover several cells.</summary>
     internal static Dictionary<string, List<(int Row, int Col)>> Layout()
@@ -324,11 +324,11 @@ internal static class FastTravel
 
     private const BindingFlags All = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
-    private static FieldInfo FindField(Type type, string name)
+    private static Acc FindField(Type type, string name)
     {
         for (; type != null; type = type.BaseType)
         {
-            var f = type.GetField(name, All | BindingFlags.DeclaredOnly);
+            var f = Acc.Of(type, name);
             if (f != null) return f;
         }
 
@@ -437,7 +437,7 @@ internal static class FastTravel
             }
 
             // an existing transit point of this map gives the controller; without one a bare point is made
-            var points = SceneCache.Transits();
+            var points = SceneObjects.Transits();
             Plugin.Log("Fast travel: " + points.Length + " transit points in the scene.");
             var point = points.FirstOrDefault();
             object controller = point == null ? null : FindField(typeof(EFT.Interactive.TransitPoint), "_controller")?.GetValue(point);
@@ -486,9 +486,9 @@ internal static class FastTravel
             }
 
             var parameters = parametersField.GetValue(point);
-            var locationField = parameters.GetType().GetField("location", All);
+            var locationField = Acc.Of(parameters.GetType(), "location");
             var oldLocation = locationField.GetValue(parameters);
-            var nameField = parameters.GetType().GetField("name", All);
+            var nameField = Acc.Of(parameters.GetType(), "name");
             var oldName = nameField?.GetValue(parameters);
             if (exitName != null && nameField == null)
             {
@@ -554,6 +554,6 @@ internal static class FastTravel
 
     private static void SetMember(object target, string name, object value)
     {
-        target.GetType().GetField(name, All)?.SetValue(target, value);
+        Acc.Of(target.GetType(), name)?.SetValue(target, value);
     }
 }

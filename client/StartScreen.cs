@@ -58,14 +58,7 @@ internal static class StartScreen
     /// <summary>START (or the timer): the raid is started in the background through the original menu, which the player never sees.</summary>
     internal static void Press(string how)
     {
-        if (Incompatible.Any)
-        {
-            _timerAt = 0f;
-            Plugin.Log("TEST incompatible: START (" + how + ") refused - ok.");
-            return;
-        }
-
-        if (!StartMenu.Ready)
+        if (!StartMenu.Ready && !DirectStart.StrayWaiting)
         {
             return;
         }
@@ -717,6 +710,61 @@ internal static class StartScreenGui
         GUI.EndGroup();
     }
     private static bool _understood;
+    private static bool _overlapsOpen;
+    private static Vector2 _overlapsScroll;
+
+    /// <summary>
+    /// The places of the game that another mod changes too (author 2026-12-22), over the start screen: the method, the other mod and its kind of patch, why PRO is there.
+    /// CLOSE goes back; START stays as it was.
+    /// </summary>
+    private static void Overlaps(int w, int h, Font font, GUIStyle button, System.Collections.Generic.List<string> lines)
+    {
+        var previous = GUI.color;
+        GUI.color = new Color(0f, 0f, 0f, 0.85f);
+        GUI.DrawTexture(new Rect(0f, 0f, w, h), Texture2D.whiteTexture);
+        var width = Mathf.Min(w * 0.8f, h * 1.5f);
+        var line = Mathf.Max(22f, h * 0.03f);
+        var height = Mathf.Min(h * 0.85f, line * (lines.Count * 3.4f + 7f));
+        var box = new Rect((w - width) / 2f, (h - height) / 2f, width, height);
+        GUI.color = new Color32(22, 22, 20, 255);
+        GUI.DrawTexture(box, Texture2D.whiteTexture);
+        GUI.color = StartScreen.Gold;
+        GUI.DrawTexture(new Rect(box.x, box.y, box.width, 3f), Texture2D.whiteTexture);
+        GUI.color = Color.white;
+
+        var title = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, font = font, fontSize = Mathf.Max(18, h / 36), normal = { textColor = new Color32(230, 170, 80, 255) } };
+        var text = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.UpperLeft, wordWrap = true, font = font, fontSize = Mathf.Max(13, h / 58), normal = { textColor = StartScreen.Ink } };
+        var bold = new GUIStyle(text) { fontStyle = FontStyle.Bold, normal = { textColor = StartScreen.Gold } };
+        var y = box.y + line * 0.6f;
+        GUI.Label(new Rect(box.x, y, width, line * 1.4f), "ALSO CHANGED BY OTHER MODS", title);
+        y += line * 1.6f;
+        GUI.Label(new Rect(box.x + 24f, y, width - 48f, line * 1.6f), "Two mods on one place need not clash. If something acts strangely there, try without the other mod.", text);
+        y += line * 1.8f;
+
+        var inner = width - 72f;
+        var view = new Rect(box.x + 24f, y, width - 48f, box.yMax - line * 2.4f - y);
+        var entries = lines.Select(PatchOverlap.Split).ToList();
+        var content = entries.Count * line * 3.4f;
+        _overlapsScroll = GUI.BeginScrollView(view, _overlapsScroll, new Rect(0f, 0f, inner, content));
+        var ey = 0f;
+        foreach (var e in entries)
+        {
+            GUI.Label(new Rect(0f, ey, inner, line), e.Place, bold);
+            GUI.Label(new Rect(16f, ey + line, inner - 16f, line), "Also: " + e.Others, text);
+            GUI.Label(new Rect(16f, ey + line * 2f, inner - 16f, line * 1.3f), "PRO: " + (e.Why.Length > 0 ? e.Why : "-"), text);
+            ey += line * 3.4f;
+        }
+
+        GUI.EndScrollView();
+
+        var bw = Mathf.Max(220f, w * 0.12f);
+        if (GUI.Button(new Rect(box.x + (width - bw) / 2f, box.yMax - line * 2f, bw, line * 1.5f), "CLOSE", button))
+        {
+            _overlapsOpen = false;
+        }
+
+        GUI.color = previous;
+    }
 
     /// <summary>The window over the start screen (drawn instead of its buttons, so nothing behind it can be clicked).</summary>
     private static void Warning(int w, int h, Font font, GUIStyle button, System.Collections.Generic.List<string> mods)
@@ -747,7 +795,7 @@ internal static class StartScreenGui
             y += line;
         }
 
-        GUI.Label(new Rect(box.x + 20f, y + line * 0.3f, width - 40f, line), "Leave with EXIT, remove them and start the game again.", text);
+        GUI.Label(new Rect(box.x + 20f, y + line * 0.3f, width - 40f, line), "They may cause trouble. Remove them, or play on at your own risk.", text);
         var bw = Mathf.Max(260f, w * 0.14f);
         if (GUI.Button(new Rect(box.x + (width - bw) / 2f, box.yMax - line * 2f, bw, line * 1.5f), "UNDERSTOOD", button))
         {
@@ -772,6 +820,12 @@ internal static class StartScreenGui
             return;
         }
 
+        if (TransitNotice.Active)
+        {
+            StartScreen.Hide(); // the briefing has the screen, however the raid was started (author 2026-12-14: our menu showed through its loading part)
+            return;
+        }
+
         StartScreen.Tick();
         if (!StartScreen.Visible || StartScreen.SettingsOpen() || StartScreen.GameSettingsOpen() || StartScreen.ModSettingsOpen())
         {
@@ -784,6 +838,12 @@ internal static class StartScreenGui
         GUI.color = Color.black;
         GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), Texture2D.whiteTexture);
         GUI.color = Color.white;
+        if (StartScreen.Go)
+        {
+            GUI.color = previous; // START pressed (author 2026-12-14): the menu goes away at once, only black until the briefing takes over (a stop after 60 s brings it back)
+            return;
+        }
+
 
         var h = Screen.height;
         var w = Screen.width;
@@ -856,7 +916,7 @@ internal static class StartScreenGui
             return;
         }
 
-        // incompatible mods (author 2026-11-29): a window over the screen names them; after UNDERSTOOD the screen is there again with START off (leave with EXIT)
+        // incompatible mods (author 2026-11-29): a window over the screen names them; after UNDERSTOOD the screen is there again, START works (2026-12-22), a red line stays
         var blocked = Incompatible.All;
         if (blocked.Count > 0 && !_understood)
         {
@@ -865,20 +925,37 @@ internal static class StartScreenGui
             return;
         }
 
-        // DynamicMaps is needed (author 2026-12-01): without it there is no world map and no transit editor; a warning, START stays on
+        // the places other mods change too: the window is drawn instead of the buttons, so nothing behind it can be clicked
+        if (_overlapsOpen)
+        {
+            Overlaps(w, h, font, button, PatchOverlap.All);
+            GUI.color = previous;
+            return;
+        }
+
+        // the maps are needed (author 2026-12-01: DynamicMaps; 5.0: the maps shipped with PRO, DynamicMaps is gone): without them no world map and no transit editor; a warning, START stays on
         if (!WorldMap.Available)
         {
-            GUI.Label(new Rect(0f, h - Mathf.Max(90f, h / 10f), w, Mathf.Max(48f, h / 18f)), "DynamicMaps is not installed. It is needed: no world map, no transit editor, no markers on the raid map.",
+#if SPT5
+            const string noMaps = "The maps of PROFESSIONAL are missing (folder maps of the mod): no world map, no raid map, no transit editor. Install the mod again.";
+#else
+            const string noMaps = "DynamicMaps is not installed. It is needed: no world map, no transit editor, no markers on the raid map.";
+#endif
+            GUI.Label(new Rect(0f, h - Mathf.Max(90f, h / 10f), w, Mathf.Max(48f, h / 18f)), noMaps,
                 new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, wordWrap = true, fontSize = Mathf.Max(14, h / 50), font = font, normal = { textColor = new Color32(255, 120, 90, 255) } });
         }
 
-        GUI.enabled = blocked.Count == 0;
         if (GUI.Button(new Rect(x, y, bw, bh), "START", button))
         {
             StartScreen.Press("button");
         }
 
-        GUI.enabled = true;
+        // incompatible mods after UNDERSTOOD (author 2026-12-22: START is not locked, the hint is enough)
+        if (blocked.Count > 0)
+        {
+            GUI.Label(new Rect(0f, h - Mathf.Max(64f, h / 15f) - Mathf.Max(30f, h / 32f), w, Mathf.Max(28f, h / 34f)), blocked.Count + " incompatible mod(s) installed - they may cause trouble",
+                new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = Mathf.Max(12, h / 60), font = font, normal = { textColor = new Color32(255, 120, 90, 255) } });
+        }
         if (GUI.Button(new Rect(x, y + bh + 16f, bw, bh), "MOD SETTINGS", button))
         {
             StartScreen.OpenModSettings();
@@ -899,6 +976,22 @@ internal static class StartScreenGui
         if (auto != Plugin.StartAutostart)
         {
             Plugin.SetStartAutostart(auto);
+        }
+
+        // places of the game that another mod changes too (author 2026-12-22): a hint, START stays on
+        var overlaps = PatchOverlap.All;
+        if (overlaps.Count > 0)
+        {
+            var hint = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleRight, wordWrap = false, fontSize = Mathf.Max(12, h / 60), font = font, normal = { textColor = new Color32(230, 170, 80, 255) } };
+            var row = new Rect(0f, h - Mathf.Max(64f, h / 15f), w, Mathf.Max(28f, h / 34f));
+            var detailsStyle = new GUIStyle(button) { fontSize = hint.fontSize, padding = new RectOffset(10, 10, 2, 2) };
+            var dw = detailsStyle.CalcSize(new GUIContent("DETAILS")).x + 8f;
+            GUI.Label(new Rect(0f, row.y, w / 2f + w * 0.18f, row.height), overlaps.Count + " place(s) of the game are also changed by another mod", hint);
+            if (GUI.Button(new Rect(w / 2f + w * 0.18f + 12f, row.y, dw, row.height), "DETAILS", detailsStyle))
+            {
+                _overlapsOpen = true;
+                Plugin.Log("TEST patch overlap: the window was opened with " + overlaps.Count + " place(s) - ok.");
+            }
         }
 
         // at the very bottom: the versions (SPT and the rest as the menu writes them, and ours; before the menu has made its label only ours)

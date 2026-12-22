@@ -60,10 +60,8 @@ public sealed class DoorTrader
     public string Name { get; set; } = "";
 }
 
-public sealed class DoorBindResponse
+public sealed class DoorBindResponse : ProResponse
 {
-    public bool Ok { get; set; }
-    public string? Error { get; set; }
     public List<DoorBind> Doors { get; set; } = [];
 
     /// <summary>The profile may change the world (bind traders); the hideout can be bound by everybody.</summary>
@@ -342,8 +340,16 @@ public static class ProDoorBinds
         File.WriteAllText(file, JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true }));
     }
 
-    /// <summary>Traders that cannot be bound to a door (author 2026-11-25): the BTR driver sits in his vehicle, the Storyteller is no trader to visit.</summary>
-    private static readonly HashSet<string> NotBindable = new() { "656f0f98d80a697f855d34b1", "6864e812f9fe664cb8b8e152" };
+    /// <summary>
+    /// Traders that cannot be bound to a point (author 2026-11-25): the BTR driver sits in his vehicle, the Storyteller is no trader to visit. Author 2026-12-12: neither the people of the story
+    /// who are only reached over the radio (Mr. Kerman, Voevoda, Taran, the radio station: the radio of the Intelligence Center), the Survivor (on the icebreaker) nor the nameless holder of the
+    /// story steps - none of them has goods.
+    /// </summary>
+    private static readonly HashSet<string> NotBindable = new()
+    {
+        "656f0f98d80a697f855d34b1", "6864e812f9fe664cb8b8e152",
+        "688246518448b05efd61d461", "688246958448b05efd61d462", "68fe15910f29ba3fdbba9d54", "68fe15990f29ba3fdbba9d55", "69e0d6cc77b63940375b9173", "67f7af56c117b6140af2a607",
+    };
 
     private static Dictionary<string, string>? _english;
 
@@ -351,14 +357,25 @@ public static class ProDoorBinds
     /// The English nicknames of the game's traders (the database holds Cyrillic or odd names for some: Ref is Arena, the Lightkeeper caretaker, the BTR driver is written in Russian):
     /// read once from the English locale of the server; traders of mods that have no entry there keep the name of the database.
     /// </summary>
+    private static string? _englishLanguage;
+
     private static string? EnglishName(string id)
     {
-        if (_english == null)
+        // the game's language (author 2026-12-12), English when the game has not asked yet or has no file of that language
+        var language = ProLanguage.Game ?? "en";
+        if (_english == null || _englishLanguage != language)
         {
             _english = new Dictionary<string, string>();
+            _englishLanguage = language;
             try
             {
-                var file = System.IO.Path.Combine(AppContext.BaseDirectory, "SPT_Data", "database", "locales", "global", "en.json");
+                var folder = System.IO.Path.Combine(AppContext.BaseDirectory, "SPT_Data", "database", "locales", "global");
+                var file = System.IO.Path.Combine(folder, language + ".json");
+                if (!File.Exists(file))
+                {
+                    file = System.IO.Path.Combine(folder, "en.json");
+                }
+
                 if (File.Exists(file))
                 {
                     var text = File.ReadAllText(file);

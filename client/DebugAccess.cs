@@ -1,6 +1,6 @@
 ﻿using System;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using UnityEngine;
 
 namespace Professional;
@@ -32,7 +32,7 @@ internal static class DebugAccess
         _busy = true;
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/debug/allowed", "{}"));
+            var reply = await ProServer.Ask("/pro/debug/allowed");
             var allowed = (bool?)reply["Allowed"] ?? false;
             if (allowed != Allowed)
             {

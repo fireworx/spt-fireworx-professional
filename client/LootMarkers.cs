@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Comfort.Common;
@@ -7,8 +7,10 @@ using EFT.Interactive;
 using EFT.InventoryLogic;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using UnityEngine;
+
+using Grid = EFT.InventoryLogic.Grid;
 
 namespace Professional;
 
@@ -56,7 +58,10 @@ internal static class LootMarkers
     private static readonly Dictionary<int, Bounds> ContainerBounds = new Dictionary<int, Bounds>();
     private static readonly Dictionary<int, (float At, bool Blocked)> Sight = new Dictionary<int, (float, bool)>();
     private static List<Mark> _marks = new List<Mark>();
-    private static float _scanAt, _pointAt, _questAt;
+
+    /// <summary>Where the quest items to pick up are marked (the triangles): a quest zone around one of them shows no marker of its own (author 2026-12-13).</summary>
+    internal static List<Vector3> QuestItemSpots() => _marks.Where(m => m.Triangle).Select(m => m.Point).ToList();
+    private static float _scanAt, _pointAt, _questAt, _stateLogged = -100f, _errorLogged = -100f;
     private static HashSet<string> _questTemplates = new HashSet<string>();
     private static IPlayerSearchController _hooked;
     private static int _mask = -1;
@@ -65,12 +70,12 @@ internal static class LootMarkers
     {
         player = null;
         var world = Singleton<GameWorld>.Instance;
-        if (world == null || !Plugin.IsInRaid() || world.MainPlayer == null || Singleton<AbstractGame>.Instance?.Status != GameStatus.Started)
+        if (world == null || !Plugin.IsInRaid() || world.MainPlayer == null || !Il2.RaidRunning(Singleton<AbstractGame>.Instance?.Status ?? GameStatus.Stopped))
         {
             return false;
         }
 
-        if (!ReferenceEquals(world, _world))
+        if (!Il2.Same(world, _world))
         {
             _world = world;
             Found.Clear();
@@ -98,7 +103,17 @@ internal static class LootMarkers
     {
         try
         {
-            if (!Plugin.LootMarkersOn || !InRaid(out var player))
+            var inRaid = InRaid(out var player);
+            if (Time.unscaledTime - _stateLogged > 30f && Plugin.IsInRaid())
+            {
+                // 2026-12-08: all loot markers were gone in a raid without any error, the state is written every 30 s in a raid
+                _stateLogged = Time.unscaledTime;
+                var w = Singleton<GameWorld>.Instance;
+                Plugin.Log("TEST loot markers state: on " + Plugin.LootMarkersOn + ", raid " + inRaid + " (world " + (w != null) + ", player " + (w?.MainPlayer != null) + ", game " + Singleton<AbstractGame>.Instance?.Status
+                           + "), containers found " + Found.Count + ", bodies seen " + SeenPlayers.Count + ", marks " + _marks.Count + ".");
+            }
+
+            if (!Plugin.LootMarkersOn || !inRaid)
             {
                 if (_marks.Count > 0)
                 {
@@ -117,7 +132,7 @@ internal static class LootMarkers
             }
 
             // the quests are asked for at the start of a raid and then only in the zones (every 30 s there): the server rebuilds the whole list of needs each time
-            var firstOfRaid = !ReferenceEquals(_questWorld, Comfort.Common.Singleton<EFT.GameWorld>.Instance);
+            var firstOfRaid = !Il2.Same(_questWorld, Comfort.Common.Singleton<EFT.GameWorld>.Instance);
             if (Time.unscaledTime >= _questAt && (firstOfRaid || ZoneService.InZoneNow(player)))
             {
                 _questAt = Time.unscaledTime + 30f;
@@ -133,7 +148,11 @@ internal static class LootMarkers
         }
         catch (Exception e)
         {
-            Plugin.Trace("Loot markers: " + e.Message);
+            if (Time.unscaledTime - _errorLogged > 30f)
+            {
+                _errorLogged = Time.unscaledTime;
+                Plugin.LogError("Loot markers: " + e);
+            }
         }
     }
 
@@ -142,7 +161,7 @@ internal static class LootMarkers
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/needs", "{}"));
+            var reply = await ProServer.Ask("/pro/needs");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 return;
@@ -175,6 +194,9 @@ internal static class LootMarkers
         }
     }
 
+    /// <summary>Rounds loaded in a magazine or a chamber (author 2026-12-13: a shotgun with wished flechettes in it showed red): only loose rounds and packs make a marker red.</summary>
+    private static bool Loaded(Item item) => item is Ammo && !(item.CurrentAddress is GridItemAddress);
+
     private static bool Wished(Player player, string template)
     {
         var wishlist = player.Profile?.WishlistManager;
@@ -192,7 +214,7 @@ internal static class LootMarkers
         var wish = false;
         try
         {
-            wish = items().Any(i => i != null && Wished(player, i.TemplateId));
+            wish = items().Any(i => i != null && !Loaded(i) && Wished(player, i.TemplateId));
         }
         catch (Exception)
         {
@@ -233,17 +255,15 @@ internal static class LootMarkers
     }
 
     private static IEnumerable<Item> Lootable(InventoryEquipment equipment) => Enum.GetValues(typeof(EquipmentSlot)).Cast<EquipmentSlot>()
-        .Where(s => s != EquipmentSlot.SecuredContainer && s != EquipmentSlot.Scabbard)
         .SelectMany(s => equipment.GetSlot(s)?.ContainedItem?.GetAllItems() ?? Enumerable.Empty<Item>());
 
-    /// <summary>The body carries something wished that can be taken: what is in the secure container and the knife stay with the dead, they do not count.</summary>
+    /// <summary>The body carries something wished: every slot counts, everything can be looted (author 2026-12-11).</summary>
     private static bool WishOn(Player player, Player body)
     {
         return WishedAnywhere(player, body.GetInstanceID(), () =>
         {
             var equipment = body.Profile.Inventory.Equipment;
             return Enum.GetValues(typeof(EquipmentSlot)).Cast<EquipmentSlot>()
-                .Where(s => s != EquipmentSlot.SecuredContainer && s != EquipmentSlot.Scabbard)
                 .SelectMany(s => equipment.GetSlot(s)?.ContainedItem?.GetAllItems() ?? Enumerable.Empty<Item>());
         });
     }
@@ -257,8 +277,7 @@ internal static class LootMarkers
         {
             var equipment = body.Profile.Inventory.Equipment;
             var found = Enum.GetValues(typeof(EquipmentSlot)).Cast<EquipmentSlot>()
-                .Where(s => s != EquipmentSlot.SecuredContainer && s != EquipmentSlot.Scabbard)
-                .SelectMany(s => (equipment.GetSlot(s)?.ContainedItem?.GetAllItems() ?? Enumerable.Empty<Item>()).Where(i => i != null && Wished(player, i.TemplateId)).Select(i => i.ShortName.Localized() + " in " + s))
+                .SelectMany(s => (equipment.GetSlot(s)?.ContainedItem?.GetAllItems() ?? Enumerable.Empty<Item>()).Where(i => i != null && !Loaded(i) && Wished(player, i.TemplateId)).Select(i => i.ShortName.Localized() + " in " + s))
                 .Take(6);
             Plugin.Log("TEST red marker: body of " + body.Profile.Nickname + ": " + string.Join(", ", found) + " - ok.");
         }
@@ -273,7 +292,7 @@ internal static class LootMarkers
         try
         {
             var above = Physics.Raycast(position + Vector3.up * 1.5f, Vector3.down, out var hit, 3f, LayerMask.GetMask("HighPolyCollider", "LowPolyCollider", "Terrain")) ? hit.point.y - position.y : 0f;
-            var wished = string.Join(", ", item.GetAllItems().Where(i => Wished(player, i.TemplateId)).Select(i => i.ShortName.Localized()).Take(4));
+            var wished = string.Join(", ", item.GetAllItems().Where(i => !Loaded(i) && Wished(player, i.TemplateId)).Select(i => i.ShortName.Localized()).Take(4));
             Plugin.Log("TEST red marker: loose " + item.ShortName.Localized() + " (wished: " + wished + "), first floor from above lies " + above.ToString("0.00") + " m over it" + (above > 0.3f ? " (under the floor or covered)" : "") + " - ok.");
         }
         catch (Exception e)
@@ -303,7 +322,7 @@ internal static class LootMarkers
     {
         foreach (var c in Found.Values)
         {
-            if (c != null && ReferenceEquals(c.ItemOwner?.RootItem, root) && Renewed.Remove(c.GetInstanceID()))
+            if (c != null && Il2.Same(c.ItemOwner?.RootItem, root) && Renewed.Remove(c.GetInstanceID()))
             {
                 SeenStore.Add(c.Id);
                 SearchedNow.Add(c.GetInstanceID());
@@ -330,7 +349,7 @@ internal static class LootMarkers
             Opened(root);
             foreach (var c in Found.Values)
             {
-                if (c != null && ReferenceEquals(c.ItemOwner?.RootItem, root))
+                if (c != null && Il2.Same(c.ItemOwner?.RootItem, root))
                 {
                     SeenStore.Add(c.Id);
                     SearchedNow.Add(c.GetInstanceID());
@@ -346,7 +365,7 @@ internal static class LootMarkers
                     continue;
                 }
 
-                if (ReferenceEquals(corpse.Item, root) || (corpse.Item != null && corpse.Item.Id == root.Id) || ReferenceEquals(corpse.ItemOwner?.RootItem, root) || (corpse.ItemOwner?.RootItem != null && corpse.ItemOwner.RootItem.Id == root.Id))
+                if (Il2.Same(corpse.Item, root) || (corpse.Item != null && corpse.Item.Id == root.Id) || Il2.Same(corpse.ItemOwner?.RootItem, root) || (corpse.ItemOwner?.RootItem != null && corpse.ItemOwner.RootItem.Id == root.Id))
                 {
                     MarkBody(corpse);
                     Plugin.Log("TEST loot markers: body shown in the window, marked as searched - ok.");
@@ -393,7 +412,7 @@ internal static class LootMarkers
         {
             foreach (var other in registered)
             {
-                if (other is Player p && !ReferenceEquals(p, player))
+                if (other is Player p && !Il2.Same(p, player))
                 {
                     SeenPlayers.Add(p);
                 }
@@ -463,7 +482,7 @@ internal static class LootMarkers
             }
 
             var searched = SearchedNow.Contains(key) || SeenStore.Has(c.Id);
-            marks.Add(new Mark { Id = key, Point = bounds.center, Bag = marked.Contains(key), Color = marked.Contains(key) ? Red : QuestTint(key, () => c.ItemOwner?.RootItem?.GetAllItems().Where(i => !ReferenceEquals(i, c.ItemOwner.RootItem)) ?? Enumerable.Empty<Item>()) ?? (state.Wish ? Red : searched ? White : Yellow), Limit = ContainerDistance });
+            marks.Add(new Mark { Id = key, Point = bounds.center, Bag = marked.Contains(key), Color = marked.Contains(key) ? Red : QuestTint(key, () => c.ItemOwner?.RootItem?.GetAllItems().Where(i => !Il2.Same(i, c.ItemOwner.RootItem)) ?? Enumerable.Empty<Item>()) ?? (state.Wish ? Red : searched ? White : Yellow), Limit = ContainerDistance });
         }
 
         // loose loot
@@ -502,13 +521,12 @@ internal static class LootMarkers
                 }
 
                 // a body restored from an earlier raid has no dead player behind it: it is marked like any body, not as loose loot (author 2026-11-30: red for what is in its secure container)
-                if (li is Corpse corpse)
+                if (Il2.Body(li) is Corpse corpse)
                 {
                     if (away <= BodyDistance)
                     {
                         var equipment = item as InventoryEquipment;
                         var wished = equipment != null && WishedAnywhere(player, li.GetInstanceID(), () => Enum.GetValues(typeof(EquipmentSlot)).Cast<EquipmentSlot>()
-                            .Where(s => s != EquipmentSlot.SecuredContainer && s != EquipmentSlot.Scabbard)
                             .SelectMany(s => equipment.GetSlot(s)?.ContainedItem?.GetAllItems() ?? Enumerable.Empty<Item>()));
                         marks.Add(new Mark { Id = li.GetInstanceID(), Bag = ProMarkers.OfTarget("b:" + equipment?.Id) != null, Point = OnBody(li.gameObject, position), Color = (equipment != null ? QuestTint(li.GetInstanceID(), () => Lootable(equipment)) : null) ?? (wished ? Red : SeenStore.Has("body:" + corpse.PlayerProfileID) ? White : Yellow), Limit = BodyDistance });
                     }
@@ -564,7 +582,7 @@ internal static class LootMarkers
             if (!_fallbackDone)
             {
                 _fallbackDone = true;
-                foreach (var c in UnityEngine.Object.FindObjectsOfType<LootableContainer>())
+                foreach (var c in SceneObjects.Containers(false))
                 {
                     Found[c.GetInstanceID()] = c;
                 }
@@ -573,10 +591,12 @@ internal static class LootMarkers
             return;
         }
 
-        var hits = Physics.OverlapBoxNonAlloc(here, Vector3.one * (ContainerDistance + 2f), Buffer, Quaternion.identity, _interactiveMask, QueryTriggerInteraction.Collide);
+        // SPT 5.0 (IL2CPP): the NonAlloc variant fills a copy of the array, not ours (no container was found): the call that gives the array back is used
+        var found = Physics.OverlapBox(here, Vector3.one * (ContainerDistance + 2f), Quaternion.identity, _interactiveMask, QueryTriggerInteraction.Collide);
+        var hits = found == null ? 0 : found.Length;
         for (var i = 0; i < hits; i++)
         {
-            var collider = Buffer[i];
+            var collider = found[i];
             if (collider == null)
             {
                 continue;
@@ -629,7 +649,7 @@ internal static class LootMarkers
 
             foreach (var item in root.GetAllItems())
             {
-                if (ReferenceEquals(item, root))
+                if (Il2.Same(item, root))
                 {
                     continue;
                 }
@@ -661,7 +681,7 @@ internal static class LootMarkers
 
             foreach (var item in root.GetAllItems())
             {
-                if (!ReferenceEquals(item, root) && wishlist.IsInWishlist(item.TemplateId, false, out _))
+                if (!Il2.Same(item, root) && wishlist.IsInWishlist(item.TemplateId, false, out _))
                 {
                     return true;
                 }
@@ -700,8 +720,8 @@ internal static class LootMarkers
             var colliders = lc.GetComponentsInChildren<Collider>(true);
             var first = colliders.Length > 0 ? colliders[0] : null;
             var root = lc.ItemOwner?.RootItem;
-            var all = root == null ? 0 : root.GetAllItems().Count(i => !ReferenceEquals(i, root));
-            var leaves = root == null ? 0 : root.GetAllItems().Count(i => !ReferenceEquals(i, root) && !(i is CompoundItem));
+            var all = root == null ? 0 : root.GetAllItems().Count(i => !Il2.Same(i, root));
+            var leaves = root == null ? 0 : root.GetAllItems().Count(i => !Il2.Same(i, root) && !(i is CompoundItem));
             var mark = _marks.FirstOrDefault(m => m.Id == id);
             Plugin.Log("Loot markers: looking at container " + lc.name + " (id " + lc.Id + ", layer " + LayerMask.LayerToName(lc.gameObject.layer) + "): found=" + Found.ContainsKey(id) + ", items " + all + " (loot " + leaves + "), marked=" + (mark != null)
                 + ", colliders " + colliders.Length + (first != null ? " (first " + first.GetType().Name + ", layer " + LayerMask.LayerToName(first.gameObject.layer) + ", trigger " + first.isTrigger + ", centre " + first.bounds.center + ", size " + first.bounds.size + ")" : "")
@@ -716,7 +736,7 @@ internal static class LootMarkers
     private static void PointCheck(Player player)
     {
         LookDiag(player);
-        if (!(player.InteractableObject is LootItem loot) || loot.Item == null)
+        if (!(player.InteractableObject is LootItem loot) || loot.Item == null || Il2.IsBody(loot))
         {
             return;
         }
@@ -745,7 +765,7 @@ internal static class LootMarkers
     private static void HookSearch(Player player)
     {
         var controller = player.SearchController;
-        if (controller == null || ReferenceEquals(controller, _hooked))
+        if (controller == null || Il2.Same(controller, _hooked))
         {
             return;
         }
@@ -771,7 +791,7 @@ internal static class LootMarkers
 
             foreach (var c in Found.Values)
             {
-                if (c != null && ReferenceEquals(c.ItemOwner?.RootItem, item))
+                if (c != null && Il2.Same(c.ItemOwner?.RootItem, item))
                 {
                     SeenStore.Add(c.Id);
                     SearchedNow.Add(c.GetInstanceID());
@@ -791,8 +811,8 @@ internal static class LootMarkers
                     continue;
                 }
 
-                if ((corpse.Item != null && (ReferenceEquals(corpse.Item, gear) || corpse.Item.Id == gear?.Id))
-                    || (corpse.ItemOwner?.RootItem != null && (ReferenceEquals(corpse.ItemOwner.RootItem, gear) || corpse.ItemOwner.RootItem.Id == gear?.Id)))
+                if ((corpse.Item != null && (Il2.Same(corpse.Item, gear) || corpse.Item.Id == gear?.Id))
+                    || (corpse.ItemOwner?.RootItem != null && (Il2.Same(corpse.ItemOwner.RootItem, gear) || corpse.ItemOwner.RootItem.Id == gear?.Id)))
                 {
                     MarkBody(corpse);
                     return;
@@ -852,7 +872,7 @@ internal static class LootMarkers
             return null;
         }
 
-        var container = UnityEngine.Object.FindObjectsOfType<LootableContainer>().FirstOrDefault(c => c.ItemOwner?.RootItem?.Id == loot.Id);
+        var container = SceneObjects.Containers(false).FirstOrDefault(c => c.ItemOwner?.RootItem?.Id == loot.Id);
         if (container == null)
         {
             return null;
@@ -876,7 +896,7 @@ internal static class LootMarkers
         var list = _world?.LootItems?._iteration;
         for (var i = 0; list != null && i < list.Count; i++)
         {
-            if (list[i] is Corpse corpse && corpse != null && corpse.Item != null && !RollingLoot.IsRemoved(corpse.gameObject))
+            if (Il2.Body(list[i]) is Corpse corpse && corpse != null && corpse.Item != null && !RollingLoot.IsRemoved(corpse.gameObject))
             {
                 yield return (corpse.Item.Id, corpse.transform.position);
             }
@@ -890,7 +910,7 @@ internal static class LootMarkers
     // a marked body that is gone (cleaned up) takes its marker with it. Not in the first minutes: the kept bodies are still being laid down then
     private static void DropGoneMarkers()
     {
-        if (!ReferenceEquals(_markWorld, _world))
+        if (!Il2.Same(_markWorld, _world))
         {
             _markWorld = _world;
             _markCheckAt = Time.unscaledTime + 90f;
@@ -917,7 +937,7 @@ internal static class LootMarkers
             {
                 // a marker from before it had an id: it takes the body or container at its place, or it goes
                 var body = bodies.Where(b => Vector3.Distance(b.At, marker.Position) <= ProMarkers.BodyReach).OrderBy(b => Vector3.Distance(b.At, marker.Position)).FirstOrDefault();
-                var container = UnityEngine.Object.FindObjectsOfType<LootableContainer>().Where(c => Vector3.Distance(c.transform.position, marker.Position) <= ProMarkers.BodyReach)
+                var container = SceneObjects.Containers(false).Where(c => Vector3.Distance(c.transform.position, marker.Position) <= ProMarkers.BodyReach)
                     .OrderBy(c => Vector3.Distance(c.transform.position, marker.Position)).FirstOrDefault();
                 marker.Target = body.Id != null ? "b:" + body.Id : container != null ? "c:" + container.Id : "";
                 if (marker.Target == "")
@@ -985,7 +1005,7 @@ internal static class LootMarkers
                 continue;
             }
 
-            var screen = camera.WorldToScreenPoint(mark.Point);
+            var screen = Il2.ToScreen(camera, mark.Point);
             if (screen.z <= 0f || screen.x < 0f || screen.x > Screen.width || screen.y < 0f || screen.y > Screen.height || Blocked(mark.Id, from, mark.Point))
             {
                 continue;
@@ -1026,8 +1046,7 @@ internal static class LootMarkers
             if (System.IO.File.Exists(file))
             {
                 var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-                var converter = Type.GetType("UnityEngine.ImageConversion, UnityEngine.ImageConversionModule");
-                if (converter?.GetMethod("LoadImage", new[] { typeof(Texture2D), typeof(byte[]) })?.Invoke(null, new object[] { texture, System.IO.File.ReadAllBytes(file) }) is true)
+                if (texture.LoadImage(System.IO.File.ReadAllBytes(file))) // directly: by reflection with a byte array nothing is found under IL2CPP
                 {
                     texture.hideFlags = HideFlags.HideAndDontSave;
                     _backpack = texture;
@@ -1086,7 +1105,7 @@ internal static class SeenStore
 
         try
         {
-            if (!ReferenceEquals(world, _forWorld))
+            if (!Il2.Same(world, _forWorld))
             {
                 _forWorld = world;
                 _map = world.LocationId;

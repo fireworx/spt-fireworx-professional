@@ -67,13 +67,6 @@ https://github.com/lumurkfox/ammo-weight-modifier and https://github.com/Daedalu
 
 https://github.com/awnova/KeepMeAlive, MIT License. Only the idea and the names of the game calls were taken.
 
-## Door key lists per map
-
-The table of which key opens a locked door on which map (server/ProKeys.cs, `MapKeyIds`) is taken from the locked door lists of
-SPT-DynamicMaps (https://github.com/acidphantasm/SPT-DynamicMaps, fork of mpstark/SPT-DynamicMaps, MIT), whose map data comes from tarkov.dev
-(https://tarkov.dev). Only the key item ids were used.
-
-
 ## Knowledge only / idea only / called (no code taken)
 
 * **spt-loot-instant-search** (https://github.com/asler/spt-loot-instant-search): idea of overriding the search state of the game's search controllers. Idea only; the code (client/StashScreen.cs, `SearchGuard`) is written anew.
@@ -98,6 +91,13 @@ The core of this mod (exfils, transits, the state of the map, the trader screens
 
 The small Ko-fi logo on the start screen (client/Assets/kofi.png) is the logo of Ko-fi (https://ko-fi.com), shown only as the link to the author's page (https://ko-fi.com/fireworx). It is a trademark of its owner and is not covered by the license of this mod.
 
+## Newtonsoft.Json (client/lib/ProNewtonsoft.Json.dll)
+
+Json.NET 13.0.3 by James Newton-King (https://github.com/JamesNK/Newtonsoft.Json), MIT License, Copyright (c) 2007 James Newton-King.
+Shipped as ProNewtonsoft.Json.dll: only the assembly name was changed (tools/NewtonsoftRename), so that it does not clash with the copy of the game.
+The MIT permission notice shown above applies to this part as well.
+
 ## Gunsmith builds (server/Core/Config/gunsmith_presets.json)
 
 The proven part lists of the Gunsmith quests come from "SPTushonka-Gunsmith-Trader-Mod-4.1.x" by vortexlg12-debug (https://github.com/vortexlg12-debug/SPTushonka-Gunsmith-Trader-Mod-4.1.x), MIT License, Copyright (c) 2026 vortexlg12-debug.
+

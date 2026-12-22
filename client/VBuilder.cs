@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -6,7 +6,7 @@ using Comfort.Common;
 using EFT;
 using EFT.InventoryLogic;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -23,7 +23,7 @@ public static partial class VStash
 {
     // ---- state of the tab
     private static string _bWeaponId, _bSlotKey, _bSort = "NAME", _bFilter = "";
-    private static Weapon _bReal, _bVirtual;
+    private static CompoundItem _bReal, _bVirtual; // a weapon, or any item with parts (helmet, armour, rig: author 2026-12-11)
     private static Dictionary<string, string> _bPlan = new Dictionary<string, string>();
     private static bool _bFlip, _bShowBuilds, _bShowQuests;
     private static List<JToken> _bQuestList = new List<JToken>();
@@ -158,7 +158,7 @@ public static partial class VStash
 
     private sealed class BWeapon
     {
-        public Weapon Item;
+        public CompoundItem Item;
         public string Where;
         public bool Locked;
         /// <summary>A weapon you do not own, only to plan a build and wish for it.</summary>
@@ -207,7 +207,7 @@ public static partial class VStash
             {
                 foreach (var weapon in equipment.GetAllItems().OfType<Weapon>())
                 {
-                    var worn = weapon.CurrentAddress is SlotItemAddress slotAddress && ReferenceEquals(slotAddress.Container?.ParentItem, equipment);
+                    var worn = weapon.CurrentAddress is SlotItemAddress slotAddress && Il2.Same(slotAddress.Container?.ParentItem, equipment);
                     if (worn && _srcHands)
                     {
                         result.Add(new BWeapon { Item = weapon, Where = "worn", Locked = true });
@@ -246,7 +246,7 @@ public static partial class VStash
 
                     if (!Phantoms.TryGetValue(tpl, out var phantom) || phantom == null)
                     {
-                        phantom = MakeItem(tpl) as Weapon;
+                        phantom = ItemTile.FromTpl(tpl) as Weapon;
                         Phantoms[tpl] = phantom;
                     }
 
@@ -275,7 +275,28 @@ public static partial class VStash
         return !Plugin.IsInRaid() || player == null || ZoneService.InZoneNow(player) || RaidModify.HasTools();
     }
 
-    private const string ModdingHint = "Here you can only plan. To change a weapon go to the hideout or a trader, or carry the Leatherman Multitool and the #FireKlean gun lube.";
+    private const string ModdingHint = "Here only the parts the game allows in a raid (scopes, lights, ...) can be changed. For all parts go to the hideout or a trader, or carry the Leatherman Multitool and the #FireKlean gun lube.";
+
+    /// <summary>
+    /// The part is one the game lets change in a raid (the flag of its template; the getter Mod.RaidModdable is patched to yes for the move checks, so the template is asked). Such parts can be changed
+    /// anywhere, also without a zone or the tools (author 2026-12-08: "erlaubte Teile abbauen wie Scope").
+    /// </summary>
+    internal static bool GameAllowsInRaid(Item part)
+    {
+        try
+        {
+#if SPT5
+            var template = part?.Template?.TryCast<ModTemplate>();
+#else
+            var template = part?.Template as ModTemplate;
+#endif
+            return template != null && template.RaidModdable;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     /// <summary>In a raid a worn weapon can only be changed where the game allows it (the parts marked as raid moddable).</summary>
     private static bool BuilderRestricted(BWeapon weapon) => weapon != null && weapon.Locked && Plugin.IsInRaid();
@@ -305,7 +326,7 @@ public static partial class VStash
         }
     }
 
-    private static Dictionary<string, string> PlanFrom(Weapon real)
+    private static Dictionary<string, string> PlanFrom(CompoundItem real)
     {
         var plan = new Dictionary<string, string>();
         var nodes = new List<BNode>();
@@ -338,7 +359,7 @@ public static partial class VStash
                 continue;
             }
 
-            var part = MakeItem(tpl);
+            var part = ItemTile.FromTpl(tpl);
             if (part == null)
             {
                 continue;
@@ -353,9 +374,9 @@ public static partial class VStash
     }
 
     /// <summary>A weapon of the game's own items with the parts of the plan (never in an inventory): the stats come from it.</summary>
-    private static Weapon BuildVirtual(Weapon real, Dictionary<string, string> plan)
+    private static CompoundItem BuildVirtual(CompoundItem real, Dictionary<string, string> plan)
     {
-        var copy = MakeItem(real.TemplateId.ToString()) as Weapon;
+        var copy = ItemTile.FromTpl(real.TemplateId.ToString()) as CompoundItem;
         if (copy != null)
         {
             AttachPlan(copy, "", plan);
@@ -364,7 +385,7 @@ public static partial class VStash
         return copy;
     }
 
-    private static Slot FindSlot(Weapon weapon, string key)
+    private static Slot FindSlot(CompoundItem weapon, string key)
     {
         CompoundItem holder = weapon;
         Slot slot = null;
@@ -393,6 +414,7 @@ public static partial class VStash
         _bLimits = new List<string>();
         BSkipped.Clear();
         _bPlan = _bReal != null ? PlanFrom(_bReal) : new Dictionary<string, string>();
+        _bPlan = RackPlanOf(_bReal) ?? _bPlan; // an item on the gear rack keeps the plan of how it shall be built (author 2026-12-12)
         _bVirtual = _bReal != null ? BuildVirtual(_bReal, _bPlan) : null;
     }
 
@@ -422,7 +444,8 @@ public static partial class VStash
             }
 
             hit |= allowed.Contains(id);
-            if (current.ParentId == null || !templates.TryGetValue(current.ParentId.Value, out var parent))
+            var parentId = current.ParentId; // SPT 5.0: an Il2Cpp nullable, not null when empty: HasValue decides (the root template threw)
+            if (parentId == null || !parentId.HasValue || !templates.TryGetValue(parentId.Value, out var parent))
             {
                 break;
             }
@@ -434,6 +457,44 @@ public static partial class VStash
     }
 
     /// <summary>The parts of the stash and the carried gear that lie free (not on a weapon), by template.</summary>
+    /// <summary>Armor parts (plates, the parts of helmets) count as yours wherever they sit, in another vest or helmet, on a mannequin, worn down or not: the wishlist does not ask for them (author 2026-12-12).</summary>
+    private static HashSet<string> ArmorPartsOwned()
+    {
+        var owned = new HashSet<string>();
+        var roots = new List<Item>();
+        if (_stash != null)
+        {
+            roots.Add(_stash);
+        }
+
+        var equipment = StashScreen.CurrentProfile?.Inventory?.Equipment;
+        if (equipment != null)
+        {
+            roots.Add(equipment);
+        }
+
+        roots.AddRange(StandStore.All.Where(s => s?.Root != null).Select(s => (Item)s.Root));
+        foreach (var root in roots)
+        {
+            try
+            {
+                foreach (var item in root.GetAllItems())
+                {
+                    if (item.CurrentAddress is SlotItemAddress at && !(at.Container?.ParentItem is InventoryEquipment) && item.Comp<ArmorComponent>() != null)
+                    {
+                        owned.Add(item.TemplateId.ToString());
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // a place that cannot be read counts nothing
+            }
+        }
+
+        return owned;
+    }
+
     private static Dictionary<string, List<Item>> OwnedFree()
     {
         var map = new Dictionary<string, List<Item>>();
@@ -443,7 +504,7 @@ public static partial class VStash
             {
                 foreach (var item in root.GetAllItems())
                 {
-                    if (item.CurrentAddress is GridItemAddress)
+                    if (item.CurrentAddress is GridItemAddress && !DontTouch(item)) // "don't touch" is not used for builds
                     {
                         var tpl = item.TemplateId.ToString();
                         if (!map.TryGetValue(tpl, out var list))
@@ -559,7 +620,7 @@ public static partial class VStash
         {
             try
             {
-                var item = MakeItem(cand.Tpl);
+                var item = ItemTile.FromTpl(cand.Tpl);
                 if (item != null && testSlot != null && !cand.Current)
                 {
                     var simulated = testSlot.Add(item, true);
@@ -590,7 +651,7 @@ public static partial class VStash
 
         var test = BuildVirtual(_bReal, plan);
         var slot = test != null ? FindSlot(test, node.Key) : null;
-        var item = MakeItem(tpl);
+        var item = ItemTile.FromTpl(tpl);
         if (slot == null || item == null)
         {
             return false;
@@ -609,7 +670,7 @@ public static partial class VStash
         foreach (var child in children)
         {
             var childSlot = probe != null ? FindSlot(probe, child.Key) : null;
-            var childItem = MakeItem(child.Value);
+            var childItem = ItemTile.FromTpl(child.Value);
             if (childSlot != null && childItem != null && childSlot.ContainedItem == null && childSlot.CheckCompatibility(childItem))
             {
                 childSlot.Add(childItem);
@@ -654,7 +715,7 @@ public static partial class VStash
             }
 
             var parts = new List<string>();
-            foreach (var attribute in _bVirtual.Attributes ?? new List<ItemAttribute>())
+            foreach (var attribute in _bVirtual.Attributes ?? new Il2CppSystem.Collections.Generic.List<ItemAttribute>())
             {
                 var id = attribute.Id.ToString();
                 if (id.IndexOf("Effective", StringComparison.OrdinalIgnoreCase) >= 0 || id.IndexOf("Velocity", StringComparison.OrdinalIgnoreCase) >= 0 || id.IndexOf("Accuracy", StringComparison.OrdinalIgnoreCase) >= 0
@@ -668,10 +729,14 @@ public static partial class VStash
                 }
             }
 
-            parts.Add("empty tactical slots " + _bVirtual.EmptyTacticalSlotCount);
-            if (_bReal != null && _bReal.Repairable != null)
+            if (_bVirtual is Weapon virtualGun)
             {
-                parts.Add("durability of your weapon " + Math.Round(_bReal.Repairable.Durability) + "/" + Math.Round(_bReal.Repairable.MaxDurability));
+                parts.Add("empty tactical slots " + virtualGun.EmptyTacticalSlotCount);
+            }
+
+            if (_bReal is Weapon realGun && realGun.Repairable != null)
+            {
+                parts.Add("durability of your weapon " + Math.Round(realGun.Repairable.Durability) + "/" + Math.Round(realGun.Repairable.MaxDurability));
             }
 
             lines.Add("The game's own values for this plan: " + string.Join(", ", parts));
@@ -693,7 +758,7 @@ public static partial class VStash
         {
             var groups = new JArray(_bPlan.Where(p => !string.IsNullOrEmpty(p.Value)).Select(p => new JObject { ["Slot"] = p.Key, ["Options"] = new JArray(p.Value) }));
             await RequestHandler.PostJsonAsync("/pro/builds/store", new JObject { ["Quest"] = questId, ["Weapon"] = weapon, ["Groups"] = groups }.ToString(Newtonsoft.Json.Formatting.None));
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/builds/list", "{}"));
+            var reply = await ProServer.Ask("/pro/builds/list");
             var quest = (reply["Quests"] as JArray)?.FirstOrDefault(q => (string)q["Id"] == questId);
             if (quest == null)
             {
@@ -736,8 +801,13 @@ public static partial class VStash
                 return "";
             }
 
-            return StatLine("ERGONOMICS", _bReal.ErgonomicsTotal, _bVirtual.ErgonomicsTotal, false) + "      "
-                   + StatLine("RECOIL", _bReal.RecoilTotal, _bVirtual.RecoilTotal, true) + "      "
+            if (!(_bReal is Weapon realGun) || !(_bVirtual is Weapon planGun))
+            {
+                return StatLine("WEIGHT", _bReal.TotalWeight, _bVirtual.TotalWeight, true, " kg"); // a helmet, an armour, a rig: the weight (the rest is in the hover of the parts)
+            }
+
+            return StatLine("ERGONOMICS", realGun.ErgonomicsTotal, planGun.ErgonomicsTotal, false) + "      "
+                   + StatLine("RECOIL", realGun.RecoilTotal, planGun.RecoilTotal, true) + "      "
                    + StatLine("WEIGHT", _bReal.TotalWeight, _bVirtual.TotalWeight, true, " kg");
         }
         catch (Exception)
@@ -767,7 +837,7 @@ public static partial class VStash
             {
                 SelectWeapon(weapons.FirstOrDefault());
             }
-            else if (!ReferenceEquals(weapons.First(w => w.Item.Id == _bWeaponId).Item, _bReal))
+            else if (!Il2.Same(weapons.First(w => w.Item.Id == _bWeaponId).Item, _bReal))
             {
                 SelectWeapon(weapons.First(w => w.Item.Id == _bWeaponId)); // the window was loaded again: the object of the weapon is another one
             }
@@ -819,63 +889,64 @@ public static partial class VStash
         var sources = BRow(left, 40f);
         void Source(string label, bool on, Action toggle)
         {
-            MessagesPanel.Button(sources, (on ? "[x] " : "[ ] ") + label, () => { toggle(); Redraw(); }, true, label.Length > 7 ? 120f : 92f, on);
+            MessagesPanel.Button(sources, (on ? "[x] " : "[ ] ") + label, () => { toggle(); RedrawBuilderView(); }, true, label.Length > 7 ? 120f : 92f, on);
         }
 
         Source("STASH", _srcStash, () => _srcStash = !_srcStash);
         Source("INVENTORY", _srcInv, () => _srcInv = !_srcInv);
         Source("HANDS", _srcHands, () => _srcHands = !_srcHands);
         var catalog = BRow(left, 40f);
-        MessagesPanel.Button(catalog, (_srcCatalog ? "[x] " : "[ ] ") + "NOT OWNED (PLAN ONLY)", () => { _srcCatalog = !_srcCatalog; Redraw(); }, true, 300f, _srcCatalog);
+        MessagesPanel.Button(catalog, (_srcCatalog ? "[x] " : "[ ] ") + "NOT OWNED (PLAN ONLY)", () => { _srcCatalog = !_srcCatalog; RedrawBuilderView(); }, true, 300f, _srcCatalog);
         if (_srcCatalog)
         {
-            BuilderSearch(left, _wFilter, text => { _wFilter = text ?? ""; Redraw(); });
+            BuilderSearch(left, _wFilter, text => { _wFilter = text ?? ""; RedrawBuilderView(); });
         }
 
         // the kinds of weapons: a click shows only those (author 2026-12-04)
-        var kinds = weapons.GroupBy(w => w.Item.WeapClass ?? "").Where(g => g.Key.Length > 0).OrderBy(g => g.Key).ToList();
+        var kinds = weapons.GroupBy(w => (w.Item as Weapon)?.WeapClass ?? "").Where(g => g.Key.Length > 0).OrderBy(g => g.Key).ToList();
         if (kinds.Count > 1)
         {
             var chips = BGrid(left, "kinds", new Vector2(104f, 34f));
-            MessagesPanel.Button(chips, "ALL", () => { _bClass = ""; Redraw(); }, true, 104f, _bClass.Length == 0);
+            MessagesPanel.Button(chips, "ALL", () => { _bClass = ""; RedrawBuilderView(); }, true, 104f, _bClass.Length == 0);
             foreach (var kind in kinds)
             {
                 var key = kind.Key;
-                MessagesPanel.Button(chips, (ClassNames.TryGetValue(key, out var shortName) ? shortName : key.ToUpperInvariant()) + " " + kind.Count(), () => { _bClass = _bClass == key ? "" : key; Redraw(); }, true, 104f, _bClass == key);
+                MessagesPanel.Button(chips, (ClassNames.TryGetValue(key, out var shortName) ? shortName : key.ToUpperInvariant()) + " " + kind.Count(), () => { _bClass = _bClass == key ? "" : key; RedrawBuilderView(); }, true, 104f, _bClass == key);
             }
         }
 
-        if (_bClass.Length > 0 && !weapons.Any(w => w.Item.WeapClass == _bClass))
+        if (_bClass.Length > 0 && !weapons.Any(w => (w.Item as Weapon)?.WeapClass == _bClass))
         {
             _bClass = "";
         }
 
         var list = MessagesPanel.Scroll(left);
-        foreach (var weapon in weapons.Where(w => _bClass.Length == 0 || w.Item.WeapClass == _bClass).OrderBy(w => w.Where == "worn" ? 0 : w.Where == "inventory" ? 1 : 2).ThenBy(w => w.Item.ShortName.Localized()))
+        foreach (var weapon in weapons.Where(w => _bClass.Length == 0 || (w.Item as Weapon)?.WeapClass == _bClass).OrderBy(w => w.Where == "worn" ? 0 : w.Where == "inventory" ? 1 : 2).ThenBy(w => w.Item.ShortName.Localized()))
         {
             var chosen = weapon;
             var row = BRow(list, 56f);
             SmallIcon(row, weapon.Item, 100f, 50f);
             var selected = weapon.Item.Id == _bWeaponId;
             var label = weapon.Item.ShortName.Localized() + "   " + (weapon.Phantom ? "[not owned]" : weapon.Where == "worn" ? "[hands / worn" + (weapon.Locked && Plugin.IsInRaid() ? ", locked" : "") + "]" : weapon.Where == "inventory" ? "[carried]" : "[stash]");
-            MessagesPanel.Button(row, label, () => { SelectWeapon(chosen); Redraw(); }, true, 200f, selected);
+            MessagesPanel.Button(row, label, () => { SelectWeapon(chosen); RedrawBuilderView(); }, true, 200f, selected);
         }
     }
 
-    private static void BuilderWeaponView(RectTransform middle, BWeapon current)
+    /// <param name="mobile">The small builder in the inspect window (author 2026-12-11): no title (the window has it), no inner scroll areas (the window scrolls), fewer buttons.</param>
+    private static void BuilderWeaponView(RectTransform middle, BWeapon current, bool mobile = false)
     {
         var head = BRow(middle, 44f);
-        var title = MessagesPanel.Text(head, _bReal.Name.Localized().ToUpperInvariant(), 22f, MessagesPanel.Gold, true);
+        var title = MessagesPanel.Text(head, mobile ? "" : _bReal.Name.Localized().ToUpperInvariant(), 22f, MessagesPanel.Gold, true);
         title.enableWordWrapping = false;
         MessagesPanel.Flexible(title.gameObject, 1f, 0f);
-        MessagesPanel.Button(head, _bFlip ? "FLIP: LEFT" : "FLIP: RIGHT", () => { _bFlip = !_bFlip; Redraw(); }, true, 150f, _bFlip);
-        MessagesPanel.Button(head, "3D", () => { Builder3D.On = !Builder3D.On; Redraw(); }, true, 70f, Builder3D.On);
+        MessagesPanel.Button(head, _bFlip ? "FLIP: LEFT" : "FLIP: RIGHT", () => { _bFlip = !_bFlip; RedrawBuilderView(); }, true, 150f, _bFlip);
+        MessagesPanel.Button(head, "3D", () => { Builder3D.On = !Builder3D.On; RedrawBuilderView(); }, true, 70f, Builder3D.On);
         MessagesPanel.Button(head, "?", () => ModHelp.Show("WEAPON BUILDER"), true, 56f, false);
 
         // the picture of the weapon (turned over on request, for lights and lasers on the other side)
         var picture = MessagesPanel.Node(middle, "picture");
         var pictureSize = picture.gameObject.AddComponent<LayoutElement>();
-        pictureSize.minHeight = pictureSize.preferredHeight = 230f;
+        pictureSize.minHeight = pictureSize.preferredHeight = mobile ? 200f : 230f;
         picture.gameObject.AddComponent<Image>().color = new Color32(231, 229, 212, 10);
         var three = Builder3D.On ? Builder3D.Show(picture, _bVirtual ?? _bReal, _bWeaponId + "|" + string.Join("|", _bPlan.OrderBy(k => k.Key).Select(k => k.Key + "=" + k.Value))) : null;
         if (Builder3D.On && three == null)
@@ -889,22 +960,8 @@ public static partial class VStash
         image.offsetMin = new Vector2(10f, 10f);
         image.offsetMax = new Vector2(-10f, -10f);
         image.localScale = new Vector3(_bFlip ? -1f : 1f, 1f, 1f);
-        var shown = image.gameObject.AddComponent<Image>();
-        shown.preserveAspect = true;
-        shown.raycastTarget = false;
-        shown.enabled = false;
-        var view = image.gameObject.AddComponent<MessagesIcon>();
         var changed = _bPlan.Count != PlanFrom(_bReal).Count || _bPlan.Any(p => !PlanFrom(_bReal).TryGetValue(p.Key, out var real) || real != p.Value);
-        try
-        {
-            view.Source = EFT.UI.DragAndDrop.ItemViewFactory.LoadItemIcon(changed && _bVirtual != null ? _bVirtual : _bReal);
-        }
-        catch (Exception)
-        {
-            view.Source = EFT.UI.DragAndDrop.ItemViewFactory.LoadItemIcon(_bReal);
-        }
-
-        view.Target = shown;
+        var shown = ItemTile.Picture(image, changed && _bVirtual != null ? _bVirtual : _bReal, false, _bReal);
         _bPicture = picture;
         _bShown = shown;
         var dot = MessagesPanel.Node(picture, "slot point");
@@ -920,7 +977,7 @@ public static partial class VStash
         _bDot = dot;
 
         var restricted = BuilderRestricted(current);
-        if (restricted)
+        if (restricted && ModdingHere())
         {
             MessagesPanel.Text(middle, "Worn weapon in a raid: only the parts the game allows can be changed.", 16f, Dim, false);
         }
@@ -932,9 +989,8 @@ public static partial class VStash
 
         // the slots that can be changed now, as small tiles under the picture: the mouse over one marks its place on the picture, a click opens the parts that fit it below, a right click clears it
         MessagesPanel.Text(middle, "SLOTS   <size=13><color=#8a8a7e>click = parts that fit   |   right click = take the part off   |   mouse over = point on the picture</color></size>", 16f, MessagesPanel.Gold, true).richText = true;
-        var chipScroll = MessagesPanel.Scroll(middle);
-        var chipLayout = chipScroll.GetComponentInParent<LayoutElement>() ?? chipScroll.parent.GetComponentInParent<LayoutElement>();
-        var chipHolder = chipScroll.parent.parent as RectTransform;
+        var chipScroll = mobile ? middle : MessagesPanel.Scroll(middle);
+        var chipHolder = mobile ? null : chipScroll.parent.parent as RectTransform;
         var chipSize = chipHolder != null ? chipHolder.GetComponent<LayoutElement>() : null;
         if (chipSize != null)
         {
@@ -942,45 +998,52 @@ public static partial class VStash
             chipSize.minHeight = chipSize.preferredHeight = 124f;
         }
 
-        var chips = BGrid(chipScroll, "slot tiles", new Vector2(176f, 54f));
+        var chips = BFlow(chipScroll, "slot tiles", mobile);
         var nodes = new List<BNode>();
         CollectNodes(_bVirtual ?? _bReal, "", 0, nodes);
         var real = PlanFrom(_bReal);
         foreach (var node in nodes)
         {
             var captured = node;
-            var chip = MessagesPanel.Node(chips, "slot");
-            var selected = node.Key == _bSlotKey;
-            chip.gameObject.AddComponent<Image>().color = selected ? new Color32(70, 66, 40, 255) : new Color32(38, 37, 32, 255);
-            var layout = MessagesPanel.Horizontal(chip, 4f);
-            layout.padding = new RectOffset(4 + 6 * node.Depth, 4, 2, 2);
-            layout.childAlignment = TextAnchor.MiddleLeft;
-            SmallIcon(chip, node.Part, 58f, 44f);
             var plannedTpl = node.Part?.TemplateId.ToString() ?? "";
             real.TryGetValue(node.Key, out var realTpl);
             var differs = (realTpl ?? "") != plannedTpl;
-            var partName = node.Part != null ? node.Part.ShortName.Localized() : "empty";
             var owned = node.Part == null || realTpl == plannedTpl || OwnedFree().ContainsKey(plannedTpl);
-            var color = differs ? (owned ? MessagesPanel.Gold : (Color)new Color32(229, 115, 115, 255)) : MessagesPanel.Ink;
-            var text = MessagesPanel.Text(chip, "<size=12><color=#8a8a7e>" + node.Slot.Name.Localized() + "</color></size>\n" + partName, 14f, color, false);
-            text.richText = true;
-            text.enableWordWrapping = false;
-            text.overflowMode = TextOverflowModes.Ellipsis;
-            MessagesPanel.Flexible(text.gameObject, 1f, 0f);
-            if (node.Part != null && IsWished(node.Part))
+            // the slot as the part in it, at 125 % of a stash cell (an empty slot: one cell with the slot's name); the names are in the hover
+            var chip = ItemTile.Make(chips, node.Part, Vector2.zero, BTileSize(node.Part), 3f, null, false, null, false);
+            chip.name = "slot";
+            if (node.Part == null)
             {
-                AddFrame(chip, new Color32(80, 150, 255, 255), 2f, "wishlist frame", false);
+                Ui.Overlay(chip, "slot name", node.Slot.Name.Localized(), 10f, Dim, TextAlignmentOptions.Center, new Vector4(2f, 2f, 2f, 2f));
             }
 
-            chip.gameObject.AddComponent<VStashOfferClick>().Run = () => { _bSlotKey = captured.Key; _bShowBuilds = false; _bSelTpl = captured.Part?.TemplateId.ToString() ?? ""; Redraw(); };
-            chip.gameObject.AddComponent<RightClick>().Action = () => { if (captured.Part != null) { PlanClear(captured); Redraw(); } };
+            if (node.Key == _bSlotKey)
+            {
+                AddFrame(chip, MessagesPanel.Gold, 2f, "selected frame", false);
+            }
+            else if (differs)
+            {
+                AddFrame(chip, owned ? new Color32(200, 170, 90, 255) : new Color32(229, 115, 115, 255), 1f, "changed frame", false); // in the plan: gold when you have the part, red when not
+            }
+
+            ItemTile.WishFrame(chip, node.Part);
+            chip.gameObject.AddComponent<VStashOfferClick>().Run = () => { _bSlotKey = captured.Key; _bShowBuilds = false; _bSelTpl = captured.Part?.TemplateId.ToString() ?? ""; RedrawBuilderView(); };
+            chip.gameObject.AddComponent<RightClick>().Action = () => { if (captured.Part != null) { PlanClear(captured); RackPlanSave(); RedrawBuilderView(); } };
             var hover = chip.gameObject.AddComponent<BuilderHover>();
             hover.OnEnter = () => DotAt(captured.Key);
             hover.OnExit = DotOff;
-            var tip = chip.gameObject.AddComponent<VStashOfferHover>();
-            tip.Item = node.Part;
-            tip.Extra = node.Part != null ? "Right click: take it off the plan" : "";
+            var slotLine = "Slot: " + node.Slot.Name.Localized() + (differs ? (owned ? "\nIn the plan" : "\nIn the plan, you do not have it") : "");
+            if (node.Part != null)
+            {
+                ItemTile.Hover(chip.gameObject, node.Part, slotLine + "\nRight click: take it off the plan");
+            }
+            else
+            {
+                ItemTile.Hover(chip.gameObject, null).Title = slotLine + "\nempty";
+            }
         }
+
+        chips.GetComponent<TileFlow>().Place(mobile ? 740f : 700f);
 
         var stats = MessagesPanel.Text(middle, BuilderStats(), 18f, MessagesPanel.Ink, false);
         stats.richText = true;
@@ -990,25 +1053,60 @@ public static partial class VStash
             MessagesPanel.Text(middle, string.Join("\n", _bLimits), 15f, Dim, false).enableWordWrapping = true;
         }
 
-        BuilderCandidateGrid(middle, current, nodes);
-        BuilderButtons(middle, current);
+        if (mobile)
+        {
+            BuilderButtons(middle, current, true); // the buttons above the parts: the list can be long
+        }
+
+        BuilderCandidateGrid(middle, current, nodes, mobile);
+        if (!mobile)
+        {
+            BuilderButtons(middle, current);
+        }
+    }
+
+    /// <summary>A holder of tiles in rows (see TileFlow).</summary>
+    private static RectTransform BFlow(RectTransform parent, string name, bool mobile)
+    {
+        var holder = MessagesPanel.Node(parent, name);
+        holder.gameObject.AddComponent<LayoutElement>();
+        var flow = holder.gameObject.AddComponent<TileFlow>();
+        flow.Gap = 4f;
+        return holder;
+    }
+
+    /// <summary>The size of an item tile in the builder: its cells at 125 % of a stash cell (author 2026-12-11); an empty slot is one cell.</summary>
+    private static Vector2 BTileSize(Item item)
+    {
+        var cell = CellSize * 1.25f;
+        if (item == null)
+        {
+            return new Vector2(cell, cell);
+        }
+
+        var size = item.CalculateCellSize();
+        return new Vector2(Mathf.Max(1, size.X) * cell, Mathf.Max(1, size.Y) * cell);
     }
 
     /// <summary>The parts that fit the chosen slot as a grid of tiles (stash, inventory and what you do not have): a click puts one into the plan.</summary>
-    private static void BuilderCandidateGrid(RectTransform middle, BWeapon current, List<BNode> nodes)
+    private static void BuilderCandidateGrid(RectTransform middle, BWeapon current, List<BNode> nodes, bool mobile = false)
     {
         var node = nodes.FirstOrDefault(n => n.Key == _bSlotKey);
         if (node == null)
         {
             MessagesPanel.Text(middle, "Click a slot to see the parts that fit it, the ones you have and the ones you do not.", 16f, Dim, false).enableWordWrapping = true;
-            var filler = MessagesPanel.Node(middle, "filler");
-            MessagesPanel.Flexible(filler.gameObject, 1f, 1f);
+            if (!mobile)
+            {
+                var filler = MessagesPanel.Node(middle, "filler");
+                MessagesPanel.Flexible(filler.gameObject, 1f, 1f);
+            }
+
             return;
         }
 
         var head = BRow(middle, 38f);
         MessagesPanel.Text(head, node.Slot.Name.Localized().ToUpperInvariant(), 18f, MessagesPanel.Gold, true);
-        void Source(string label, bool on, Action toggle) => MessagesPanel.Button(head, (on ? "[x] " : "[ ] ") + label, () => { toggle(); Redraw(); }, true, label.Length > 8 ? 130f : 100f, on);
+        void Source(string label, bool on, Action toggle) => MessagesPanel.Button(head, (on ? "[x] " : "[ ] ") + label, () => { toggle(); RedrawBuilderView(); }, true, label.Length > 8 ? 130f : 100f, on);
         Source("STASH", _candStash, () => _candStash = !_candStash);
         Source("INVENTORY", _candInv, () => _candInv = !_candInv);
         Source("NOT OWNED", _candMissing, () => _candMissing = !_candMissing);
@@ -1016,26 +1114,32 @@ public static partial class VStash
         foreach (var sort in new[] { "NAME", "ERGO", "RECOIL", "WEIGHT" })
         {
             var chosen = sort;
-            MessagesPanel.Button(sorts, chosen, () => { _bSort = chosen; Redraw(); }, true, 86f, _bSort == chosen);
+            MessagesPanel.Button(sorts, chosen, () => { _bSort = chosen; RedrawBuilderView(); }, true, 86f, _bSort == chosen);
         }
 
-        BuilderSearch(sorts, _bFilter, text => { _bFilter = text ?? ""; Redraw(); });
-        var scroll = MessagesPanel.Scroll(middle);
-        var grid = BGrid(scroll, "parts", new Vector2(118f, 104f));
+        BuilderSearch(sorts, _bFilter, text => { _bFilter = text ?? ""; RedrawBuilderView(); });
+        var scroll = mobile ? middle : MessagesPanel.Scroll(middle);
+        var grid = BFlow(scroll, "parts", mobile);
         var candidates = BuilderCandidates(node);
-        var restricted = BuilderRestricted(current);
-        foreach (var cand in candidates.Take(150))
+        var restricted = BuilderRestricted(current) || !ModdingHere();
+        var most = mobile ? 60 : 150;
+        foreach (var cand in candidates.Take(most))
         {
             var chosen = cand;
-            var tile = MessagesPanel.Node(grid, "part");
-            tile.gameObject.AddComponent<Image>().color = cand.Current ? new Color32(70, 66, 40, 255) : cand.Conflict ? new Color32(60, 34, 34, 255) : cand.Owned > 0 ? new Color32(38, 37, 32, 255) : new Color32(46, 34, 34, 255);
-            MessagesPanel.Vertical(tile, 2f, new RectOffset(4, 4, 4, 2));
-            var item = MakeItem(cand.Tpl);
-            var pictureRow = BRow(tile, 52f);
-            SmallIcon(pictureRow, item, 108f, 50f);
-            if (item != null && IsWished(item))
+            var item = ItemTile.FromTpl(cand.Tpl);
+            // the part as an item at 125 % of a stash cell, no name (the hover has it with the numbers); red ground: does not fit, dark red: you do not have it
+            var back = cand.Conflict ? new Color32(90, 40, 40, 255) : cand.Owned > 0 ? (Color?)null : new Color32(60, 36, 36, 255);
+            var tile = ItemTile.Make(grid, item, Vector2.zero, BTileSize(item), 3f, back, false, null, false);
+            tile.name = "part";
+            if (cand.Owned > 0)
             {
-                AddFrame(tile, new Color32(80, 150, 255, 255), 2f, "wishlist frame", false);
+                Ui.Overlay(tile, "owned", "x" + cand.Owned, 11f, MessagesPanel.Ink, TextAlignmentOptions.BottomLeft, new Vector4(3f, 0f, 0f, 1f), false);
+            }
+
+            ItemTile.WishFrame(tile, item);
+            if (cand.Current)
+            {
+                AddFrame(tile, new Color32(120, 200, 120, 255), 2f, "current frame", false);
             }
 
             if (cand.Tpl == _bSelTpl)
@@ -1043,39 +1147,46 @@ public static partial class VStash
                 AddFrame(tile, MessagesPanel.Gold, 2f, "selected frame", false);
             }
 
-            var label = MessagesPanel.Text(tile, cand.Name, 13f, cand.Conflict ? (Color)new Color32(229, 115, 115, 255) : cand.Current ? MessagesPanel.Gold : MessagesPanel.Ink, false);
-            label.enableWordWrapping = false;
-            label.overflowMode = TextOverflowModes.Ellipsis;
-            var numbers = MessagesPanel.Text(tile, (cand.Owned > 0 ? "x" + cand.Owned : "<color=#e06060>not owned</color>") + "  E" + (cand.Ergo > 0 ? "+" : "") + cand.Ergo.ToString("0.#") + " R" + (cand.Recoil > 0 ? "+" : "") + cand.Recoil.ToString("0.#"), 11f, Dim, false);
-            numbers.richText = true;
-            numbers.enableWordWrapping = false;
-            numbers.overflowMode = TextOverflowModes.Ellipsis;
             if (!cand.Conflict && !cand.Current)
             {
-                tile.gameObject.AddComponent<VStashOfferClick>().Run = () => { PlanSet(node, chosen.Tpl); _bSelTpl = chosen.Tpl; Redraw(); };
+                tile.gameObject.AddComponent<VStashOfferClick>().Run = () => { if (PlanSet(node, chosen.Tpl)) { RackPlanSave(); } _bSelTpl = chosen.Tpl; RedrawBuilderView(); };
             }
             else
             {
-                tile.gameObject.AddComponent<VStashOfferClick>().Run = () => { _bSelTpl = chosen.Tpl; Redraw(); }; // a part of the plan or one that does not fit can be selected too (for the wishlist)
+                tile.gameObject.AddComponent<VStashOfferClick>().Run = () => { _bSelTpl = chosen.Tpl; RedrawBuilderView(); }; // a part of the plan or one that does not fit can be selected too (for the wishlist)
             }
 
-            var hover = tile.gameObject.AddComponent<VStashOfferHover>();
-            hover.Item = item;
-            hover.Extra = (cand.Conflict ? cand.Why + "\n" : "") + (restricted && item is Mod mod && !mod.RaidModdable ? "Cannot be changed on a worn weapon in a raid\n" : "") + (IsWishedTpl(cand.Tpl) ? "On your wishlist" : "");
+            var numbers = (cand.Owned > 0 ? "You have " + cand.Owned : "You do not have it") + "   Ergonomics " + (cand.Ergo > 0 ? "+" : "") + cand.Ergo.ToString("0.#") + "   Recoil " + (cand.Recoil > 0 ? "+" : "") + cand.Recoil.ToString("0.#")
+                          + (cand.Current ? "\nOn the weapon now" : "");
+            ItemTile.Hover(tile.gameObject, item, numbers + "\n" + (cand.Conflict ? cand.Why + "\n" : "") + (restricted && item != null && !GameAllowsInRaid(item) ? "The game does not allow this part in a raid" : ""));
         }
 
-        if (candidates.Count > 150)
+        grid.GetComponent<TileFlow>().Place(mobile ? 740f : 700f);
+
+        if (candidates.Count > most)
         {
-            MessagesPanel.Text(scroll, "... and " + (candidates.Count - 150) + " more, narrow the search", 14f, Dim, false);
+            MessagesPanel.Text(scroll, "... and " + (candidates.Count - most) + " more, narrow the search", 14f, Dim, false);
         }
     }
 
-    private static void BuilderButtons(RectTransform middle, BWeapon current)
+    private static void BuilderButtons(RectTransform middle, BWeapon current, bool mobile = false)
     {
         var row = BRow(middle, 46f);
         MessagesPanel.Button(row, "BUILD IT", () => _ = ApplyPlan(current), true, 130f, false);
-        MessagesPanel.Button(row, "RESET", () => { _bPlan = PlanFrom(_bReal); RebuildVirtual(); BSkipped.Clear(); Redraw(); }, true, 100f, false);
+        MessagesPanel.Button(row, "RESET", () => { _bPlan = PlanFrom(_bReal); RebuildVirtual(); BSkipped.Clear(); RackPlanSave(); RedrawBuilderView(); }, true, 100f, false);
         MessagesPanel.Button(row, "WISH MISSING", () => _ = WishMissing(), true, 170f, false);
+        if (mobile)
+        {
+            if (!string.IsNullOrEmpty(_bSelTpl))
+            {
+                var wishedSmall = IsWishedTpl(_bSelTpl);
+                var selectedSmall = _bSelTpl;
+                MessagesPanel.Button(row, wishedSmall ? "UNWISH SELECTED" : "WISH SELECTED", () => _ = WishSelected(selectedSmall, !wishedSmall), true, 200f, wishedSmall);
+            }
+
+            return;
+        }
+
         MessagesPanel.Button(row, "SAVE BUILD", () => _ = SaveBuild(), true, 150f, false);
         MessagesPanel.Button(row, "BUILDS", () => _ = ShowBuilds(), true, 110f, _bShowBuilds);
         MessagesPanel.Button(row, "QUESTS", () => _ = ShowQuests(), true, 110f, _bShowQuests); // the gunsmith: weapon quests in progress, the plan is made for them
@@ -1090,13 +1201,13 @@ public static partial class VStash
     /// <summary>The selected part goes on the wishlist or comes off it.</summary>
     private static async Task WishSelected(string tpl, bool on)
     {
-        var item = MakeItem(tpl);
+        var item = ItemTile.FromTpl(tpl);
         if (item != null && await SetWish(item, on, on ? EWishlistGroup.Equipment : EWishlistGroup.Other))
         {
             NotificationGate.Message(TplName(tpl) + (on ? " is on the wishlist." : " is off the wishlist."));
         }
 
-        Redraw();
+        RedrawBuilderView();
     }
 
     private static void BuilderRight(RectTransform right, BWeapon current)
@@ -1127,7 +1238,7 @@ public static partial class VStash
         var sources = BRow(right, 40f);
         void Source(string label, bool on, Action toggle)
         {
-            MessagesPanel.Button(sources, (on ? "[x] " : "[ ] ") + label, () => { toggle(); Redraw(); }, true, label.Length > 8 ? 160f : 110f, on);
+            MessagesPanel.Button(sources, (on ? "[x] " : "[ ] ") + label, () => { toggle(); RedrawBuilderView(); }, true, label.Length > 8 ? 160f : 110f, on);
         }
 
         Source("STASH", _candStash, () => _candStash = !_candStash);
@@ -1137,23 +1248,20 @@ public static partial class VStash
         foreach (var sort in new[] { "NAME", "ERGO", "RECOIL", "WEIGHT" })
         {
             var chosen = sort;
-            MessagesPanel.Button(sorts, chosen, () => { _bSort = chosen; Redraw(); }, true, 96f, _bSort == chosen);
+            MessagesPanel.Button(sorts, chosen, () => { _bSort = chosen; RedrawBuilderView(); }, true, 96f, _bSort == chosen);
         }
 
-        BuilderSearch(right, _bFilter, text => { _bFilter = text ?? ""; Redraw(); });
+        BuilderSearch(right, _bFilter, text => { _bFilter = text ?? ""; RedrawBuilderView(); });
         var list = MessagesPanel.Scroll(right);
         var candidates = BuilderCandidates(node);
-        var restricted = BuilderRestricted(current);
+        var restricted = BuilderRestricted(current) || !ModdingHere();
         foreach (var cand in candidates.Take(100))
         {
             var chosen = cand;
             var row = BRow(list, 58f);
-            var item = MakeItem(cand.Tpl);
+            var item = ItemTile.FromTpl(cand.Tpl);
             SmallIcon(row, item, 56f, 48f);
-            if (item != null && IsWished(item))
-            {
-                AddFrame(row.GetChild(0) as RectTransform ?? row, new Color32(80, 150, 255, 255), 2f, "wishlist frame", false);
-            }
+            ItemTile.WishFrame(row.GetChild(0) as RectTransform ?? row, item);
 
             var line = cand.Name + (cand.Current ? "   (in the plan)" : "") + "\n<size=14>"
                        + (cand.Owned > 0 ? "x" + cand.Owned + " owned" : "<color=#e06060>not owned</color>")
@@ -1166,12 +1274,10 @@ public static partial class VStash
             MessagesPanel.Flexible(text.gameObject, 1f, 0f);
             if (!cand.Conflict && !cand.Current)
             {
-                MessagesPanel.Button(row, "PICK", () => { PlanSet(node, chosen.Tpl); Redraw(); }, true, 80f, false);
+                MessagesPanel.Button(row, "PICK", () => { if (PlanSet(node, chosen.Tpl)) { RackPlanSave(); } RedrawBuilderView(); }, true, 80f, false);
             }
 
-            var hover = row.gameObject.AddComponent<VStashOfferHover>();
-            hover.Item = item;
-            hover.Extra = (restricted && item is Mod mod && !mod.RaidModdable ? "Cannot be changed on a worn weapon in a raid\n" : "") + (IsWishedTpl(cand.Tpl) ? "On your wishlist" : "");
+            ItemTile.Hover(row.gameObject, item, (restricted && item != null && !GameAllowsInRaid(item) ? "The game does not allow this part in a raid" : ""));
         }
 
         if (candidates.Count > 100)
@@ -1234,7 +1340,14 @@ public static partial class VStash
         _bApplying = true;
         try
         {
-            await ApplyParts(current);
+            if (GhostOfGearRack(_bReal))
+            {
+                NotificationGate.Warn(_bReal.ShortName.Localized() + " is not in the loadout: COMPLETE or a click on one below the loadout puts one in, then BUILD IT.");
+            }
+            else
+            {
+                await ApplyParts(current);
+            }
         }
         finally
         {
@@ -1255,13 +1368,8 @@ public static partial class VStash
             return;
         }
 
-        if (!ModdingHere())
-        {
-            NotificationGate.Warn(ModdingHint);
-            return;
-        }
-
-        var restricted = BuilderRestricted(current);
+        // without a zone or the tools only the parts the game allows in a raid are changed
+        var restricted = !ModdingHere() || BuilderRestricted(current);
         var missing = new List<string>();
         var blocked = new List<string>();
         var done = 0;
@@ -1293,9 +1401,8 @@ public static partial class VStash
             var name = want.Length > 0 ? (want + " ShortName").Localized() : work.Part?.ShortName.Localized() ?? "";
             if (restricted)
             {
-                var oldMod = work.Part as Mod;
-                var newMod = want.Length > 0 ? MakeItem(want) as Mod : null;
-                if ((oldMod != null && !oldMod.RaidModdable) || (want.Length > 0 && (newMod == null || !newMod.RaidModdable)))
+                var newMod = want.Length > 0 ? ItemTile.FromTpl(want) : null;
+                if ((work.Part != null && !GameAllowsInRaid(work.Part)) || (want.Length > 0 && !GameAllowsInRaid(newMod)))
                 {
                     BSkipped.Add(work.Key);
                     blocked.Add(name);
@@ -1340,7 +1447,7 @@ public static partial class VStash
         RebuildVirtual();
         Plugin.Log("TEST weapon builder: " + _bReal.ShortName.Localized() + ": " + done + " change(s) made, " + missing.Count + " part(s) missing, " + blocked.Count + " not allowed or failed - ok.");
         NotificationGate.Message(done + " change(s) made" + (missing.Count > 0 ? ". Missing: " + string.Join(", ", missing.Distinct()) : "") + (blocked.Count > 0 ? ". Not possible: " + string.Join(", ", blocked.Distinct()) : "") + ".");
-        Redraw();
+        RedrawItems(); // only the changed places (the inspect window, when open, is drawn with the window)
     }
 
     private static async Task WishMissing()
@@ -1352,22 +1459,23 @@ public static partial class VStash
 
         var free = OwnedFree();
         var real = PlanFrom(_bReal).Values.ToHashSet();
+        var armorParts = ArmorPartsOwned();
         var added = 0;
         // a weapon you do not own goes on the wishlist as well
-        if (Phantoms.ContainsKey(_bReal.TemplateId.ToString()) && ReferenceEquals(Phantoms[_bReal.TemplateId.ToString()], _bReal) && !IsWishedTpl(_bReal.TemplateId.ToString()) && await SetWish(_bReal, true, EWishlistGroup.Equipment))
+        if (Phantoms.ContainsKey(_bReal.TemplateId.ToString()) && Il2.Same(Phantoms[_bReal.TemplateId.ToString()], _bReal) && !IsWishedTpl(_bReal.TemplateId.ToString()) && await SetWish(_bReal, true, EWishlistGroup.Equipment))
         {
             added++;
         }
 
-        foreach (var tpl in _bPlan.Values.Distinct().Where(t => !string.IsNullOrEmpty(t) && !free.ContainsKey(t) && !real.Contains(t)))
+        foreach (var tpl in _bPlan.Values.Distinct().Where(t => !string.IsNullOrEmpty(t) && !free.ContainsKey(t) && !real.Contains(t) && !armorParts.Contains(t)))
         {
             if (IsWishedTpl(tpl))
             {
                 continue;
             }
 
-            var item = MakeItem(tpl);
-            if (item != null && await SetWish(item, true, EWishlistGroup.Equipment))
+            var item = ItemTile.FromTpl(tpl);
+            if (item != null && await SetWish(item, true, EWishlistGroup.Equipment, true))
             {
                 added++;
             }
@@ -1375,7 +1483,7 @@ public static partial class VStash
 
         NotificationGate.Message(added > 0 ? added + " missing part(s) put on the wishlist." : "Nothing missing that is not on the wishlist already.");
         Plugin.Log("TEST weapon builder: " + added + " missing part(s) put on the wishlist - ok.");
-        Redraw();
+        RedrawBuilderView();
     }
 
     private static async Task SaveBuild()
@@ -1389,7 +1497,7 @@ public static partial class VStash
         {
             var name = _bReal.ShortName.Localized() + " " + (_bBuilds.Count + 1);
             var parts = new JArray(_bPlan.Where(p => !string.IsNullOrEmpty(p.Value)).Select(p => new JObject { ["Key"] = p.Key, ["Tpl"] = p.Value }));
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/gunbuild/save", new JObject { ["Name"] = name, ["WeaponTpl"] = _bReal.TemplateId.ToString(), ["Parts"] = parts }.ToString(Newtonsoft.Json.Formatting.None)));
+            var reply = await ProServer.Ask("/pro/gunbuild/save", new JObject { ["Name"] = name, ["WeaponTpl"] = _bReal.TemplateId.ToString(), ["Parts"] = parts }.ToString(Newtonsoft.Json.Formatting.None));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 NotificationGate.Warn("The build could not be saved: " + (string)reply["Error"]);
@@ -1416,10 +1524,10 @@ public static partial class VStash
 
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/gunbuild/list", new JObject { ["WeaponTpl"] = _bReal.TemplateId.ToString() }.ToString(Newtonsoft.Json.Formatting.None)));
+            var reply = await ProServer.Ask("/pro/gunbuild/list", new JObject { ["WeaponTpl"] = _bReal.TemplateId.ToString() }.ToString(Newtonsoft.Json.Formatting.None));
             _bBuilds = (reply["Builds"] as JArray ?? new JArray()).ToList();
             _bShowBuilds = !_bShowBuilds;
-            Redraw();
+            RedrawBuilderView();
         }
         catch (Exception e)
         {
@@ -1454,7 +1562,7 @@ public static partial class VStash
 
                 RebuildVirtual();
                 _bShowBuilds = false;
-                Redraw();
+                RedrawBuilderView();
             }, true, 90f, false);
             MessagesPanel.Button(row, "DELETE", () => _ = DeleteBuild((string)captured["Id"]), true, 110f, false);
         }
@@ -1466,7 +1574,7 @@ public static partial class VStash
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/builds/list", "{}"));
+            var reply = await ProServer.Ask("/pro/builds/list");
             _bQuestList = (reply["Quests"] as JArray ?? new JArray()).ToList();
             _bShowQuests = !_bShowQuests;
             if (_bShowQuests)
@@ -1474,7 +1582,7 @@ public static partial class VStash
                 _bShowBuilds = false;
             }
 
-            Redraw();
+            RedrawBuilderView();
         }
         catch (Exception e)
         {
@@ -1494,7 +1602,7 @@ public static partial class VStash
         try
         {
             var questId = (string)quest["Id"];
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/builds/candidates", new JObject { ["Quest"] = questId }.ToString(Newtonsoft.Json.Formatting.None)));
+            var reply = await ProServer.Ask("/pro/builds/candidates", new JObject { ["Quest"] = questId }.ToString(Newtonsoft.Json.Formatting.None));
             var candidates = (reply["Candidates"] as JArray)?.Select(c => (string)c).ToList() ?? new List<string>();
             if (candidates.Count == 0)
             {
@@ -1508,7 +1616,7 @@ public static partial class VStash
                 var tpl = candidates.OrderBy(TplName).First();
                 if (!Phantoms.TryGetValue(tpl, out var phantom) || phantom == null)
                 {
-                    phantom = MakeItem(tpl) as Weapon;
+                    phantom = ItemTile.FromTpl(tpl) as Weapon;
                     Phantoms[tpl] = phantom;
                 }
 
@@ -1578,7 +1686,7 @@ public static partial class VStash
             var asked = (quest["Weapons"] as JArray)?.Select(w => (string)w).ToList() ?? new List<string>();
             if (asked.Count > 0 && !asked.Contains(tpl))
             {
-                var candidates = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/builds/candidates", new JObject { ["Quest"] = questId }.ToString(Newtonsoft.Json.Formatting.None)));
+                var candidates = await ProServer.Ask("/pro/builds/candidates", new JObject { ["Quest"] = questId }.ToString(Newtonsoft.Json.Formatting.None));
                 if (!((candidates["Candidates"] as JArray)?.Any(c => (string)c == tpl) ?? false))
                 {
                     NotificationGate.Warn("This quest asks for: " + string.Join(", ", asked.Select(TplName).Take(5)) + ". Pick such a weapon on the left.");
@@ -1586,7 +1694,7 @@ public static partial class VStash
                 }
             }
 
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/builds/propose", new JObject { ["Quest"] = questId, ["Weapon"] = tpl }.ToString(Newtonsoft.Json.Formatting.None)));
+            var reply = await ProServer.Ask("/pro/builds/propose", new JObject { ["Quest"] = questId, ["Weapon"] = tpl }.ToString(Newtonsoft.Json.Formatting.None));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 NotificationGate.Warn((string)reply["Error"] ?? "The server found no parts for the quest.");
@@ -1615,7 +1723,7 @@ public static partial class VStash
             _bShowQuests = false;
             NotificationGate.Message(((bool?)reply["Valid"] ?? false) ? "Plan made for the quest: the limits hold (estimated)." : "Plan made for the quest, but not all limits are reached (estimated). Change parts and watch the values.");
             Plugin.Log("TEST weapon builder: the plan of the quest " + (string)quest["Name"] + " was made with " + plan.Count + " part(s) - ok.");
-            Redraw();
+            RedrawBuilderView();
         }
         catch (Exception e)
         {
@@ -1628,9 +1736,9 @@ public static partial class VStash
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/gunbuild/delete", new JObject { ["Id"] = id, ["WeaponTpl"] = _bReal?.TemplateId.ToString() ?? "" }.ToString(Newtonsoft.Json.Formatting.None)));
+            var reply = await ProServer.Ask("/pro/gunbuild/delete", new JObject { ["Id"] = id, ["WeaponTpl"] = _bReal?.TemplateId.ToString() ?? "" }.ToString(Newtonsoft.Json.Formatting.None));
             _bBuilds = (reply["Builds"] as JArray ?? new JArray()).ToList();
-            Redraw();
+            RedrawBuilderView();
         }
         catch (Exception e)
         {

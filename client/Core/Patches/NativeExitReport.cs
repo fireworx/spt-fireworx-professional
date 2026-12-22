@@ -24,14 +24,14 @@ internal static class NativeExitReport
         try
         {
             var world = Singleton<GameWorld>.Instance;
-            if (world == null || items.Count == 0 || ReferenceEquals(_reportedFor, world))
+            if (world == null || items.Count == 0 || Il2.Same(_reportedFor, world))
             {
                 return;
             }
 
             _reportedFor = world;
             var body = JsonConvert.SerializeObject(new { Map = world.LocationId, Exits = items });
-            SPT.Common.Http.RequestHandler.PostJson("/pro/exits/report", body);
+            SPTushonka.Common.Http.RequestHandler.PostJson("/pro/exits/report", body);
         }
         catch (System.Exception e)
         {

@@ -8,7 +8,7 @@ using EFT.UI.Matchmaker;
 using HarmonyLib;
 using UnityEngine;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 
 namespace Professional;
 
@@ -111,7 +111,7 @@ internal static class Briefing
             var dayLines = new List<string>();
 
             // time, day and season of the raid time, and the stations that need fuel or a filter (server route briefing)
-            var info = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/briefing", "{}"));
+            var info = await ProServer.Ask("/pro/briefing");
             if ((bool?)info["Ok"] ?? false)
             {
                 var clock = RaidClock.Saved.HasValue ? RaidClock.Saved.Value.ToString("00") + ":" + RaidClock.SavedMinute.ToString("00") : "";
@@ -134,7 +134,7 @@ internal static class Briefing
             }
 
             // quests of this map, of traders the player has met
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/quests/overview", "{}"));
+            var reply = await ProServer.Ask("/pro/quests/overview");
             var quests = (reply["Quests"] as JArray ?? new JArray())
                 .Where(q => KnownQuests.Listed(q) && (q["Maps"] as JArray ?? new JArray()).Any(m => QuestOverview.MapKeyOf((string)m) == map))
                 .OrderBy(q => (string)q["Status"] == "Active" ? 0 : 1).ThenBy(q => (string)q["Name"])
@@ -185,7 +185,7 @@ internal static class Briefing
             // the black board: what is taken and how far, and how many quests wait (author 2026-11-27)
             try
             {
-                var board = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/board/list", "{}"));
+                var board = await ProServer.Ask("/pro/board/list");
                 if ((bool?)board["Ok"] ?? false)
                 {
                     var slots = board["Slots"] as JArray ?? new JArray();

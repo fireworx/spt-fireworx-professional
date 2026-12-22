@@ -4,7 +4,7 @@ using EFT;
 using EFT.InventoryLogic;
 using EFT.UI;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 
 namespace Professional;
 
@@ -23,7 +23,7 @@ internal class InventoryStashPatch : ModulePatch
     }
 
     [PatchPrefix]
-    private static bool Prefix(EftGamePlayerOwner __instance, Action exitAction, CompoundItem lootItem, EInventoryTab tab)
+    private static bool Prefix(EftGamePlayerOwner __instance, Il2CppSystem.Action exitAction, CompoundItem lootItem, EInventoryTab tab)
     {
         if (_bypass)
         {
@@ -45,7 +45,14 @@ internal class InventoryStashPatch : ModulePatch
         // a body or a container that is searched (not the screens of the stash and of the rented stash, which pass a container too): our window shows it on the right
         if (lootItem != null && !StashScreen.Active && !RentStashScreen.Active && GamePlayerOwner.MyPlayer != null && !_opening)
         {
+            var modding = LooseModdingPatch.TakeRequest(lootItem);
             VStash.OpenRaid(exitAction, lootItem);
+            if (modding)
+            {
+                VStash.InspectOwn(lootItem); // "Modding" of a loose item: its inspect window (plates, parts), "Search" shows what is in it (author 2026-12-12)
+                Plugin.Log("TEST loose item modding: " + lootItem.ShortName.Localized() + " opened in the inspect window - ok.");
+            }
+
             return false;
         }
 
@@ -66,15 +73,17 @@ internal class InventoryStashPatch : ModulePatch
             return true;
         }
 
-        if (ZoneService.PlayerInHideoutZone(player))
+        // the place is set when a zone is entered or left (author 2026-12-13); the key only reads it
+        if (Place.Current == Place.Kind.Hideout)
         {
-            Plugin.Log("Inventory: in the hideout zone, our window shows the stash next to the gear.");
+            Plugin.Log("Inventory: place Hideout, our window shows the stash next to the gear.");
             VStash.OpenFromGame(exitAction);
             return false;
         }
 
-        if (ZoneService.TraderZoneAt(player, out var traders))
+        if (Place.Current == Place.Kind.Trader && Place.Traders.Count > 0)
         {
+            var traders = Place.Traders;
             var trader = traders[0];
             _ = Discovery.Note(FastTravel.CurrentMap(), traders.ToList()); // a trader you stand at is known (the black board needs it)
             // at a trader our window opens on the TRADER tab (author 2026-12-02: the original screen is not wanted); the rented stash of the trader follows in that tab
@@ -83,17 +92,10 @@ internal class InventoryStashPatch : ModulePatch
             return false;
         }
 
-        // a raid starts in the hideout or at a trader: from the start (and while the player is near it) the stash is free, whatever the zone check says yet
-        if (VStash.StashReachable())
-        {
-            Plugin.Log("Inventory: near the start of the raid, our window shows the stash next to the gear.");
-            VStash.OpenFromGame(exitAction);
-            return false;
-        }
-
         // anywhere else in a raid: the inventory alone, in our window
         if (Plugin.IsInRaid())
         {
+            Plugin.Log("Inventory: place " + Place.Current + ", our window shows the inventory alone.");
             VStash.OpenRaid(exitAction, null);
             return false;
         }
@@ -101,7 +103,7 @@ internal class InventoryStashPatch : ModulePatch
         return true;
     }
 
-    private static async void Open(EftGamePlayerOwner owner, Action exitAction, EInventoryTab tab, Func<System.Threading.Tasks.Task<bool>> show, string what)
+    private static async void Open(EftGamePlayerOwner owner, Il2CppSystem.Action exitAction, EInventoryTab tab, Func<System.Threading.Tasks.Task<bool>> show, string what)
     {
         _opening = true;
         try

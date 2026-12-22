@@ -23,10 +23,8 @@ public sealed class ProposalGroup
     public List<string> Options { get; set; } = [];
 }
 
-public sealed class ProposalResponse
+public sealed class ProposalResponse : ProResponse
 {
-    public bool Ok { get; set; }
-    public string? Error { get; set; }
     public string Weapon { get; set; } = "";
     public bool Valid { get; set; }
     public List<ProposalGroup> Groups { get; set; } = [];
@@ -430,8 +428,7 @@ public static class ProBuildSolver
         }
         catch (Exception e)
         {
-            ProLog.Error("build candidates", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("build candidates", e);
         }
 
         return response;
@@ -459,8 +456,7 @@ public static class ProBuildSolver
         }
         catch (Exception e)
         {
-            ProLog.Error("build store", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("build store", e);
         }
 
         return response;
@@ -740,8 +736,7 @@ public static class ProBuildSolver
         }
         catch (Exception e)
         {
-            ProLog.Error("build proposal", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("build proposal", e);
         }
 
         return response;

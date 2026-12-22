@@ -50,7 +50,7 @@ public sealed class QuestCallbacksCompleteQuestPatch : AbstractPatch
 {
     protected override MethodBase GetTargetMethod()
     {
-        return typeof(QuestCallbacks).GetMethod(nameof(QuestCallbacks.CompleteQuest))!;
+        return typeof(QuestCallbacks).GetMethod(nameof(QuestCallbacks.CompleteQuest), [typeof(SPTarkov.Server.Core.Models.Eft.Common.PmcData), typeof(CompleteQuestRequestData), typeof(MongoId)])!;
     }
 
     [PatchPostfix]

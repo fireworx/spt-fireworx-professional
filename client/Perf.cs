@@ -19,10 +19,11 @@ internal static class Perf
     private static readonly List<(string Name, double Ms)> Parts = new List<(string, double)>();
     private static float _nextPerf, _nextHitch;
     private static double _updateMs, _guiMs;
-    private static int _frame = -1;
+    private static int _frame = -1, _gcSeen;
 
     internal static void Mark(string next)
     {
+// (the file trace of every mark of the SPT 5.0 port was taken out: a file write per mark cost 3.5 ms each and made the window lag)
         var now = Stopwatch.GetTimestamp();
         if (_name == null)
         {
@@ -73,7 +74,9 @@ internal static class Perf
             if (frame > HitchMs && Time.unscaledTime >= _nextHitch)
             {
                 _nextHitch = Time.unscaledTime + 2f;
-                Plugin.Log("TEST hitch: the last frame took " + frame.ToString("0") + " ms; the add-on had " + _updateMs.ToString("0.0") + " ms in Update and " + _guiMs.ToString("0.0") + " ms in OnGUI before it.");
+                var gc = System.GC.CollectionCount(0);
+                Plugin.Log("TEST hitch: the last frame took " + frame.ToString("0") + " ms; the add-on had " + _updateMs.ToString("0.0") + " ms in Update and " + _guiMs.ToString("0.0") + " ms in OnGUI before it (" + (gc - _gcSeen) + " garbage collection(s) since the last line).");
+                _gcSeen = gc;
             }
         }
     }

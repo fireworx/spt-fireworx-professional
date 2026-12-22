@@ -60,7 +60,7 @@ internal static class ForcedSpawnService
         }
 
         var mainPlayer = Singleton<GameWorld>.Instance?.MainPlayer;
-        if (mainPlayer != null && ReferenceEquals(player, mainPlayer) && TryGetAbpsPosition(out position))
+        if (mainPlayer != null && Il2.Same(player, mainPlayer) && TryGetAbpsPosition(out position))
         {
             return true;
         }

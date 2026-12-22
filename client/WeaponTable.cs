@@ -10,8 +10,8 @@ using EFT.UI;
 using JsonType;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
-using SPT.Reflection.Utils;
+using SPTushonka.Common.Http;
+using SPTushonka.Reflection.Utils;
 
 namespace Professional;
 

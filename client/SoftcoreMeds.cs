@@ -9,7 +9,7 @@ using EFT.InventoryLogic;
 using EFT.UI;
 using HarmonyLib;
 using UnityEngine;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 
 namespace Professional;
 
@@ -32,7 +32,7 @@ public static class SoftcoreMeds
     internal static bool IsMine(ActiveHealthController controller)
     {
         var player = Singleton<GameWorld>.Instance?.MainPlayer;
-        return player != null && ReferenceEquals(player.ActiveHealthController, controller);
+        return player != null && Il2.Same(player.ActiveHealthController, controller);
     }
 }
 
@@ -197,7 +197,7 @@ public class SoftcoreMedsAnimPatch : ModulePatch
                 return;
             }
 
-            var player = (Player)AccessTools.Field(typeof(Player.ItemHandsController), "_player")?.GetValue(__instance);
+            var player = (Player)Acc.Of(typeof(Player.ItemHandsController), "_player")?.GetValue(__instance);
             if (player == null || !player.IsYourPlayer)
             {
                 return;
@@ -219,8 +219,9 @@ public class SoftcoreNoPenaltyPatch : ModulePatch
     protected override MethodBase GetTargetMethod()
     {
         var args = new[] { typeof(EBodyPart), typeof(float) };
-        return AccessTools.Method(typeof(PlayerHealthController), "RestoreBodyPart", args)
-               ?? AccessTools.Method(typeof(ActiveHealthController), "RestoreBodyPart", args)
+        // the class that declares it (SPT 5.0: Harmony patches only implemented methods, the derived class has none of its own)
+        return AccessTools.DeclaredMethod(typeof(PlayerHealthController), "RestoreBodyPart", args)
+               ?? AccessTools.DeclaredMethod(typeof(ActiveHealthController), "RestoreBodyPart", args)
                ?? throw new InvalidOperationException("RestoreBodyPart(EBodyPart, float) not found.");
     }
 
@@ -284,7 +285,7 @@ public static class SoftcoreMedsMute
                 return true;
             }
 
-            var player = (Player)AccessTools.Field(typeof(Player.ItemHandsController), "_player")?.GetValue(__instance);
+            var player = (Player)Acc.Of(typeof(Player.ItemHandsController), "_player")?.GetValue(__instance);
             return player == null || !player.IsYourPlayer;
         }
         catch (Exception)
@@ -474,7 +475,7 @@ public static class SoftcoreDirect
                     return true;
                 }
 
-                if (pick != null && !ReferenceEquals(pick, item))
+                if (pick != null && !Il2.Same(pick, item))
                 {
                     Plugin.Log("TEST auto food: " + pick.ShortName.Localized() + " for " + why + " instead of " + item.ShortName.Localized() + " - ok.");
                     item = pick;
@@ -482,7 +483,7 @@ public static class SoftcoreDirect
                 }
             }
 
-            var food = item.GetItemComponent<FoodDrinkComponent>();
+            var food = item.Comp<FoodDrinkComponent>();
             if (food != null && food.MaxResource > 0f)
             {
                 amount = Mathf.Clamp(amount, 0f, food.HpPercent / food.MaxResource);
@@ -781,7 +782,7 @@ public class SoftcoreDirectManyPartsPatch : ModulePatch
     {
         var parts = new List<EBodyPart>();
         var type = bodyParts.GetType();
-        var length = (int)(type.GetProperty("Length")?.GetValue(bodyParts) ?? type.GetField("Length")?.GetValue(bodyParts) ?? 0);
+        var length = (int)(type.GetProperty("Length")?.GetValue(bodyParts) ?? Acc.Of(type, "Length")?.GetValue(bodyParts) ?? 0);
         var indexer = type.GetProperties().FirstOrDefault(p => p.GetIndexParameters().Length == 1);
         for (var i = 0; indexer != null && i < length; i++)
         {
@@ -822,7 +823,7 @@ public class SoftcoreDirectProceedMedsPatch : ModulePatch
     {
         var parts = new List<EBodyPart>();
         var type = bodyParts.GetType();
-        var length = (int)(type.GetProperty("Length")?.GetValue(bodyParts) ?? type.GetField("Length")?.GetValue(bodyParts) ?? 0);
+        var length = (int)(type.GetProperty("Length")?.GetValue(bodyParts) ?? Acc.Of(type, "Length")?.GetValue(bodyParts) ?? 0);
         var indexer = type.GetProperties().FirstOrDefault(p => p.GetIndexParameters().Length == 1);
         for (var i = 0; indexer != null && i < length; i++)
         {

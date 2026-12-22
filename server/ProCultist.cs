@@ -16,9 +16,8 @@ public sealed class CultistItem
     public int Count { get; set; }
 }
 
-public sealed class CultistResponse
+public sealed class CultistResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public int Level { get; set; }
     /// <summary>idle (items can be put in), running, ready (the reward can be collected).</summary>
     public string State { get; set; } = "idle";
@@ -28,7 +27,6 @@ public sealed class CultistResponse
     /// <summary>Estimated value of the sacrifice in roubles.</summary>
     public double Value { get; set; }
     public string? Where { get; set; }
-    public string? Error { get; set; }
 }
 
 /// <summary>
@@ -131,8 +129,7 @@ public static class ProCultist
             var pmc = profiles.GetPmcProfile(sessionId);
             if (pmc == null)
             {
-                response.Error = "No profile";
-                return response;
+                return response.NoProfile();
             }
 
             ProCraft.RefreshHideout(sessionId, pmc, services);
@@ -196,8 +193,20 @@ public static class ProCultist
                 return response;
             }
 
+            var place = new ItemLocation { X = 0, Y = 0, R = ItemRotation.Horizontal, IsSearched = true };
+            var count = root.Upd?.StackObjectsCount ?? 1;
+            if (count > 1)
+            {
+                // of a stack one goes into the circle, the rest stays in the stash (author 2026-12-13)
+                root.Upd!.StackObjectsCount = count - 1;
+                pmc.Inventory!.Items!.Add(new Item { Id = new MongoId(), Template = root.Template, ParentId = circle, SlotId = Grid, Location = place, Upd = new Upd { StackObjectsCount = 1, SpawnedInSession = root.Upd.SpawnedInSession } });
+                ProLog.Info("TEST cultist circle: one of the stack of " + count + " x " + root.Template + " put into the circle, " + (count - 1) + " stay in the stash - ok.");
+                response.Ok = true;
+                return response;
+            }
+
             var index = pmc.Inventory!.Items!.FindIndex(x => x.Id == root.Id);
-            pmc.Inventory.Items[index] = root with { ParentId = circle, SlotId = Grid, Location = new ItemLocation { X = 0, Y = 0, R = ItemRotation.Horizontal, IsSearched = true } };
+            pmc.Inventory.Items[index] = root with { ParentId = circle, SlotId = Grid, Location = place };
             ProLog.Info("Put " + root.Template + " into the circle of cultists.");
             response.Ok = true;
         }
@@ -263,8 +272,7 @@ public static class ProCultist
             var pmc = profiles.GetPmcProfile(sessionId);
             if (pmc == null)
             {
-                response.Error = "No profile";
-                return response;
+                return response.NoProfile();
             }
 
             if ((pmc.Hideout?.Areas?.FirstOrDefault(a => (int)a.Type == CircleArea)?.Level ?? 0) <= 0)
@@ -321,8 +329,7 @@ public static class ProCultist
             var pmc = profiles.GetPmcProfile(sessionId);
             if (pmc == null)
             {
-                response.Error = "No profile";
-                return response;
+                return response.NoProfile();
             }
 
             ProCraft.RefreshHideout(sessionId, pmc, services);

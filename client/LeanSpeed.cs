@@ -1,7 +1,7 @@
 using System.Reflection;
 using EFT;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace Professional;
@@ -22,7 +22,7 @@ internal class LeanSpeedPatch : ModulePatch
     {
         var percent = Plugin.InstantLeaningPercent;
         var player = GamePlayerOwner.MyPlayer;
-        if (percent <= 0 || player == null || !ReferenceEquals(player.MovementContext, __instance) || __instance.TiltDiff < float.Epsilon)
+        if (percent <= 0 || player == null || !Il2.Same(player.MovementContext, __instance) || __instance.TiltDiff < float.Epsilon)
         {
             return;
         }
@@ -32,6 +32,43 @@ internal class LeanSpeedPatch : ModulePatch
         if (player.ProceduralWeaponAnimation != null)
         {
             player.ProceduralWeaponAnimation.SmoothedTilt = __instance.SmoothedTilt;
+        }
+    }
+}
+
+/// <summary>5.0: MovementContext.SmoothTilt is built into its callers (CallerCount 0), the patch above is never reached (author 2026-12-10: "lehnen geht nicht").
+/// The lean is pushed every frame instead, the same way.</summary>
+internal static class LeanSpeed
+{
+    private const float Fastest = 40f;
+    private static bool _logged;
+
+    internal static void Tick()
+    {
+        var percent = Plugin.InstantLeaningPercent;
+        if (percent <= 0)
+        {
+            return;
+        }
+
+        var player = GamePlayerOwner.MyPlayer;
+        var context = player?.MovementContext;
+        if (context == null || Mathf.Abs(context.Tilt - context.SmoothedTilt) < 0.001f)
+        {
+            return;
+        }
+
+        var share = percent / 100f;
+        context.SmoothedTilt = percent >= 100 ? context.Tilt : Mathf.MoveTowards(context.SmoothedTilt, context.Tilt, Time.deltaTime * Fastest * share * share);
+        if (player.ProceduralWeaponAnimation != null)
+        {
+            player.ProceduralWeaponAnimation.SmoothedTilt = context.SmoothedTilt;
+        }
+
+        if (!_logged)
+        {
+            _logged = true;
+            Plugin.Log("TEST instant leaning: " + percent + " %, the lean is pushed every frame (tilt " + context.Tilt.ToString("0.0") + ") - ok.");
         }
     }
 }

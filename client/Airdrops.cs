@@ -38,7 +38,7 @@ internal static class Airdrops
         try
         {
             var world = Singleton<GameWorld>.Instance;
-            if (!ReferenceEquals(world, _world))
+            if (!Il2.Same(world, _world))
             {
                 _world = world;
                 Crates.Clear();
@@ -83,6 +83,7 @@ internal static class Airdrops
                     {
                         crate.Told = true;
                         Landed.Add(at);
+                        SceneObjects.ContainersChanged(); // the crate is a container of the raid now (loot markers, saved loot)
                         ProMarkers.Refreshed();
                         Tell("Airdrop landed - " + Where(player, at));
                     }

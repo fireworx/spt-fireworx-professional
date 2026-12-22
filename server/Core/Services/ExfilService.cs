@@ -403,7 +403,7 @@ internal static class ExfilService
             Name = definition.Identifier,
             Description = definition.Description,
             Conditions = string.Empty,
-            Id = definition.TransitPointId,
+            Id = definition.TransitPointId ?? 0,
             Location = definition.DestinationLocation,
             Target = ResolveLocationMongoId(
                 string.IsNullOrWhiteSpace(definition.AccessKeysSourceLocation)

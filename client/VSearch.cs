@@ -16,6 +16,7 @@ namespace Professional;
 public static partial class VStash
 {
     /// <summary>What is looted has to be searched.</summary>
+    // the search operation of the game always runs, also at 0 % (2026-12-08: without it the content of a container counts as not existing, every move failed with UnknownItemError)
     internal static bool Searching => _mode == Mode.Loot && _loot != null && _canvas != null && Plugin.IsInRaid()
                                       && !SeenStore.Has("searched:" + _loot.Id); // searched to the end once: it is not searched again, also in a later raid (author 2026-12-05)
 
@@ -48,7 +49,7 @@ public static partial class VStash
                 return;
             }
 
-            // the loot itself, the containers worn by a body (not the secure container) and the cases opened in a window
+            // the loot itself, the containers worn by a body and the cases opened in a window
             var targets = new List<SearchableItem>();
             if (_loot is SearchableItem whole)
             {
@@ -57,8 +58,8 @@ public static partial class VStash
 
             if (_loot is InventoryEquipment body)
             {
-                // what cannot be taken from the body is not searched (author 2026-12-05): it is shown at once
-                targets.AddRange(body.Slots.Where(s => s.ID != "SecuredContainer").Select(s => s.ContainedItem).OfType<SearchableItem>().Where(i => !Unlootable(i)));
+                // also what cannot be taken from the body (the pockets): SPT 5.0 refuses every item of an unsearched container (UnknownItemError, a grenade in the pockets)
+                targets.AddRange(body.Slots.Select(s => s.ContainedItem).OfType<SearchableItem>());
             }
 
             targets.AddRange(OpenBoxes.Select(id => Items.TryGetValue(id, out var box) ? box : null).OfType<SearchableItem>().Where(InLoot));
@@ -66,6 +67,7 @@ public static partial class VStash
             var unknown = targets.Sum(t => t.Grids.SelectMany(g => g.Items).Count(i => !search.IsItemKnown(i)));
             if (unknown != _unknownShown)
             {
+                DiscoverKnown(search);
                 if (_unknownShown >= 0)
                 {
                     RedrawItems();
@@ -84,13 +86,14 @@ public static partial class VStash
             if (next == null && targets.Count > 0)
             {
                 _searchingNow = null;
+                DiscoverKnown(search);
                 SeenStore.Add("searched:" + _loot.Id);
                 Plugin.Log("TEST loot search: " + _loot.ShortName.Localized() + " is searched to the end, it stays so - ok.");
                 RedrawItems();
                 return;
             }
 
-            if (next != null && !ReferenceEquals(next, _searchingNow) && search.CanStartNewSearchOperation())
+            if (next != null && !Il2.Same(next, _searchingNow) && search.CanStartNewSearchOperation())
             {
                 _searchingNow = next;
                 search.SearchContents(next);
@@ -101,6 +104,34 @@ public static partial class VStash
         {
             _searchAt = Time.unscaledTime + 10f;
             Plugin.LogError("Virtual stash: the search failed: " + e);
+        }
+    }
+
+    /// <summary>
+    /// SPT 5.0: the search of the game makes the found items known, but the items in the gear of a body (grenades in a rig) stay undiscovered, and every move of them
+    /// fails with UnknownItemError. Every known item of the loot is discovered as well.
+    /// </summary>
+    private static void DiscoverKnown(IPlayerSearchController search)
+    {
+        try
+        {
+            var active = (search as Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase)?.TryCast<ActiveSearchController>();
+            if (active == null || _loot == null)
+            {
+                return;
+            }
+
+            foreach (var item in _loot.GetAllItems().ToArray())
+            {
+                if (!Il2.Same(item, _loot) && search.IsItemKnown(item))
+                {
+                    active.DiscoverItem(item);
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.Trace("Discover known loot: " + e.Message);
         }
     }
 
@@ -129,7 +160,7 @@ public static partial class VStash
     private static bool InLockedPiece(Item item)
     {
         var current = item;
-        for (var steps = 0; current != null && !ReferenceEquals(current, _loot) && steps < 20; steps++)
+        for (var steps = 0; current != null && !Il2.Same(current, _loot) && steps < 20; steps++)
         {
             if (Unlootable(current))
             {
@@ -153,13 +184,6 @@ public static partial class VStash
         box.anchoredPosition = new Vector2(x * CellSize + 1f, -(y * CellSize + 1f));
         box.sizeDelta = new Vector2(w * CellSize - 2f, h * CellSize - 2f);
         box.gameObject.AddComponent<Image>().color = new Color32(70, 40, 38, 255);
-        var mark = MessagesPanel.Node(box, "question");
-        MessagesPanel.Stretch(mark);
-        var text = mark.gameObject.AddComponent<TextMeshProUGUI>();
-        text.text = "?";
-        text.fontSize = 22f;
-        text.color = MessagesPanel.Dim;
-        text.alignment = TextAlignmentOptions.Center;
-        text.raycastTarget = false;
+        var text = Ui.Overlay(box, "question", "?", 22f, MessagesPanel.Dim, TextAlignmentOptions.Center);
     }
 }

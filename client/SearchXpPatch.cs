@@ -2,7 +2,7 @@ using System;
 using System.Reflection;
 using EFT;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace Professional;
@@ -16,13 +16,13 @@ internal sealed class SearchXpPatch : ModulePatch
     /// <summary>Set while the fixed experience of a loose item is given: it is not scaled.</summary>
     internal static bool Bypass;
 
-    private static FieldInfo _start;
+    private static Acc _start;
     private static bool _logged;
 
     protected override MethodBase GetTargetMethod()
     {
         var type = AccessTools.TypeByName("EFT.SkillManager+SkillAction");
-        _start = type?.GetField("StartTime", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        _start = Acc.Of(type, "StartTime");
         return type == null ? null : AccessTools.Method(type, "Complete");
     }
 
@@ -38,7 +38,7 @@ internal sealed class SearchXpPatch : ModulePatch
             }
 
             var skills = GamePlayerOwner.MyPlayer?.Skills;
-            if (skills == null || !ReferenceEquals(__instance, skills.SearchAction))
+            if (skills == null || !Il2.Same(__instance, skills.SearchAction))
             {
                 return;
             }

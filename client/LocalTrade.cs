@@ -1,4 +1,4 @@
-// Adapted from ZeroMenuTime (https://github.com/r2rka1/ZeroMenuTime), MIT License, Copyright (c) 2026 r2rka1.
+﻿// Adapted from ZeroMenuTime (https://github.com/r2rka1/ZeroMenuTime), MIT License, Copyright (c) 2026 r2rka1.
 // Local trading on carried items; table/mail/room parts removed, loyalty report to a server mod not included.
 using System;
 using System.Collections.Generic;
@@ -13,7 +13,7 @@ using EFT.InventoryLogic;
 using EFT.Trading;
 using EFT.UI;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 
 namespace Professional
 {
@@ -283,7 +283,7 @@ namespace Professional
                 var order = secureFirst ? LandingSlots : CarryingSlots;
                 for (var i = 0; i < order.Length; i++)
                 {
-                    if (ReferenceEquals(equipment.GetSlot(order[i]).ContainedItem, current))
+                    if (Il2.Same(equipment.GetSlot(order[i]).ContainedItem, current))
                     {
                         return i;
                     }
@@ -375,8 +375,7 @@ namespace Professional
             var resources = item.GetAllItems().SelectMany(x => x.Template.AllResources).ToArray();
             if (resources.Length > 0)
             {
-                await Singleton<ObjectsFactory>.Instance.LoadBundlesAndCreatePools(
-                    ObjectsFactory.PoolsCategory.Raid, ObjectsFactory.AssemblyType.Local, resources, JobYieldPriority.General);
+                await Il2.LoadPool(resources);
             }
 
             var address = FindRoom(player, item, secureFirst);
@@ -439,7 +438,10 @@ namespace Professional
                     {
                         search.SetItemAsSearched(searchable);
                     }
-                    search.SetItemAsKnown(part, false);
+                    if (!search.IsItemKnown(part))
+                    {
+                        search.SetItemAsKnown(part, false);
+                    }
                 }
                 catch (Exception e)
                 {
@@ -460,7 +462,7 @@ namespace Professional
         /// </summary>
         public static async Task<bool> TakeForServer(Player player, Item item, int count, bool withContent = false)
         {
-            var used = item.GetAllItems().Select(x => new { Id = (string)x.Id, Tpl = (string)x.TemplateId, Count = ReferenceEquals(x, item) ? count : x.StackObjectsCount }).ToList();
+            var used = item.GetAllItems().Select(x => new { Id = (string)x.Id, Tpl = (string)x.TemplateId, Count = Il2.Same(x, item) ? count : x.StackObjectsCount }).ToList();
             if (!await Take(player, item, count, withContent))
             {
                 return false;
@@ -468,7 +470,7 @@ namespace Professional
 
             try
             {
-                await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/raidledger/used", Newtonsoft.Json.JsonConvert.SerializeObject(new { Used = used }));
+                await SPTushonka.Common.Http.RequestHandler.PostJsonAsync("/pro/raidledger/used", Newtonsoft.Json.JsonConvert.SerializeObject(new { Used = used }));
             }
             catch (Exception e)
             {
@@ -492,7 +494,7 @@ namespace Professional
             {
                 // Taking part of a stack: apply it directly (the game has no transaction form for this
                 // in a raid) and tell the inventory views the stack changed.
-                return await ItemMove.Apply(ItemManipulator.SplitToNowhere(item, count, controller, controller, false), controller, "Split");
+                return await ItemMove.Apply(ItemManipulator.SplitToNowhere(item, count, controller, false), controller, "Split");
             }
             return await ItemMove.Apply(ItemManipulator.Discard(item, controller, false), controller, "Discard");
         }
@@ -532,7 +534,7 @@ namespace Professional
                 }
 
                 var body = Newtonsoft.Json.JsonConvert.SerializeObject(new { TraderId = traderId, Money = money });
-                var reply = await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/trade", body);
+                var reply = await SPTushonka.Common.Http.RequestHandler.PostJsonAsync("/pro/trade", body);
                 var response = Newtonsoft.Json.JsonConvert.DeserializeObject<TradeReportResponse>(reply ?? "");
                 if (response == null || !response.Ok)
                 {
@@ -679,7 +681,7 @@ namespace Professional
                     int undelivered = 0;
                     while (remaining > 0)
                     {
-                        var money = Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), currency, null);
+                        var money = ItemTile.FromTpl(currency);
                         int amount = Math.Min(Math.Max(1, money.StackMaxSize), remaining);
                         money.StackObjectsCount = amount;
                         if (!await Give(player, money))
@@ -733,13 +735,13 @@ namespace Professional
         }
 
         [PatchPrefix]
-        public static bool Prefix(Assortment __instance, ref Task<IResult> __result)
+        public static bool Prefix(Assortment __instance, ref Il2CppSystem.Threading.Tasks.Task<IResult> __result) // SPT 5.0: the game's task type
         {
             if (!LocalTrade.Active)
             {
                 return true;
             }
-            __result = LocalTrade.Purchase(__instance);
+            __result = Il2.Bridge(LocalTrade.Purchase(__instance));
             return false;
         }
     }
@@ -775,14 +777,15 @@ namespace Professional
     {
         protected override MethodBase GetTargetMethod()
         {
+            // 5.0: Show(Grid, ...) is built into its callers; it ends in Show(IEnumerable<Item>, ..., raiseEvents), which the game calls directly
             return AccessTools.FirstMethod(typeof(EFT.UI.DragAndDrop.TradingGridView), m =>
-                m.Name == "Show" && m.GetParameters().Length == 5 && m.GetParameters()[0].ParameterType == typeof(Grid));
+                m.Name == "Show" && m.GetParameters().Length == 6);
         }
 
         [PatchPostfix]
-        public static void Postfix(EFT.UI.DragAndDrop.TradingGridView __instance, Grid grid, EFT.InventoryLogic.ItemContext sourceContext, Assortment assortment, InventoryController inventoryController, ItemUiContext itemUiContext)
+        public static void Postfix(EFT.UI.DragAndDrop.TradingGridView __instance, EFT.InventoryLogic.ItemContext sourceContext, Assortment assortment, InventoryController inventoryController, ItemUiContext itemUiContext)
         {
-            if (!LocalTrade.Active || grid == null)
+            if (!LocalTrade.Active)
             {
                 return;
             }

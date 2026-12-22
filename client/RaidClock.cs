@@ -54,59 +54,79 @@ internal static class RaidClock
         }
     }
 
-    /// <summary>The hour on the clock of the raid that is running, or null.</summary>
-    private static DateTime? CurrentTime()
+    /// <summary>The clock of the game that holds it (the running raid): on 5.0 the interop property, before that the private field.</summary>
+    internal static GameDateTime FindClock(object game)
     {
-        var game = Singleton<AbstractGame>.Instance;
         if (game == null)
         {
             return null;
         }
 
-        // the field is looked up for the running game every time (the hideout game is another generic type with its own field)
+#if SPT5
+        // SPT 5.0: fields of game classes are properties of the interop types; the clock of the raid is on the game and on the world
+        var local = (game as Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase)?.TryCast<BaseLocalGame<EftGamePlayerOwner>>();
+        return local?.GameDateTime ?? Singleton<GameWorld>.Instance?.GameDateTime;
+#else
         FieldInfo field = null;
         for (var type = game.GetType(); type != null && field == null; type = type.BaseType)
         {
             field = type.GetField("_gameDateTime", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.DeclaredOnly);
         }
 
-        var clock = field?.GetValue(game) as GameDateTime;
-        return clock?.Calculate();
+        return field?.GetValue(game) as GameDateTime;
+#endif
+    }
+
+    /// <summary>The hour on the clock of the raid that is running, or null.</summary>
+    private static DateTime? CurrentTime()
+    {
+        var clock = FindClock(Singleton<AbstractGame>.Instance);
+        var calculated = clock?.Calculate();
+        return calculated.HasValue ? new DateTime(calculated.Value.Ticks) : (DateTime?)null;
     }
 
     /// <summary>Game seconds per real second of the running raid, or null.</summary>
     public static float? Factor()
     {
-        var game = Singleton<AbstractGame>.Instance;
-        FieldInfo field = null;
-        for (var type = game?.GetType(); type != null && field == null; type = type.BaseType)
-        {
-            field = type.GetField("_gameDateTime", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.DeclaredOnly);
-        }
-
-        var clock = field?.GetValue(game) as GameDateTime;
+        var clock = FindClock(Singleton<AbstractGame>.Instance);
         return clock == null ? (float?)null : clock.TimeFactor;
     }
 
     /// <summary>The time on the clock of the raid that is running, or null.</summary>
     public static DateTime? Now() => CurrentTime();
 
+    /// <summary>The speed of the running raid's clock changes at once (author 2026-12-13: Raid Time Speed changed in a raid did nothing); the time of day stays where it is.</summary>
+    public static bool SetSpeed(float speed)
+    {
+        try
+        {
+            if (!Plugin.IsInRaid() || Plugin.IsHideout())
+            {
+                return false;
+            }
+
+            var clock = FindClock(Singleton<AbstractGame>.Instance);
+            if (clock == null || Math.Abs(clock.TimeFactor - speed) < 0.01f)
+            {
+                return false;
+            }
+
+            var before = clock.TimeFactor;
+            clock.Reset(clock.RealDateTime(), clock.Calculate(), speed, true);
+            Plugin.Log("TEST raid time speed: changed in the raid, " + before + " -> " + clock.TimeFactor + "x, the clock stays at " + clock.Calculate().ToString("HH:mm") + " - ok.");
+            return true;
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Raid clock speed: " + (e.InnerException ?? e).Message);
+            return false;
+        }
+    }
+
     /// <summary>Lets the clock of the running raid jump ahead by this many hours (sleeping). False when there is no clock.</summary>
     public static bool Skip(double hours)
     {
-        var game = Singleton<AbstractGame>.Instance;
-        if (game == null)
-        {
-            return false;
-        }
-
-        FieldInfo field = null;
-        for (var type = game.GetType(); type != null && field == null; type = type.BaseType)
-        {
-            field = type.GetField("_gameDateTime", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.DeclaredOnly);
-        }
-
-        var clock = field?.GetValue(game) as GameDateTime;
+        var clock = FindClock(Singleton<AbstractGame>.Instance);
         if (clock == null)
         {
             return false;
@@ -230,14 +250,14 @@ internal static class RaidClock
 /// The raid's own clock is set when the weather is initialised (the same place the "ImmersiveRaidTime" mod uses):
 /// right after it the game clock is moved to the saved time of day, keeping its speed.
 /// </summary>
-internal sealed class RaidClockInitPatch : SPT.Reflection.Patching.ModulePatch
+internal sealed class RaidClockInitPatch : SPTushonka.Reflection.Patching.ModulePatch
 {
     protected override MethodBase GetTargetMethod()
     {
         return HarmonyLib.AccessTools.Method(typeof(BaseLocalGame<EftGamePlayerOwner>), "InitWeather");
     }
 
-    [SPT.Reflection.Patching.PatchPostfix]
+    [SPTushonka.Reflection.Patching.PatchPostfix]
     private static void Postfix(object __instance)
     {
         try
@@ -252,13 +272,7 @@ internal sealed class RaidClockInitPatch : SPT.Reflection.Patching.ModulePatch
                 return;
             }
 
-            FieldInfo field = null;
-            for (var type = __instance.GetType(); type != null && field == null; type = type.BaseType)
-            {
-                field = type.GetField("_gameDateTime", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.DeclaredOnly);
-            }
-
-            var clock = field?.GetValue(__instance) as GameDateTime;
+            var clock = RaidClock.FindClock(__instance);
             if (clock == null)
             {
                 Plugin.Log("Raid clock: the game clock was not found.");
@@ -272,7 +286,7 @@ internal sealed class RaidClockInitPatch : SPT.Reflection.Patching.ModulePatch
             }
 
             // the speed of the raid clock is the setting Raid Time Speed (author 2026-11-25), the saved time of day is kept when that is on
-            var target = keep ? current.Date + new TimeSpan(RaidClock.Saved.Value, RaidClock.SavedMinute, 0) : current;
+            var target = keep ? current.Date.Add(new Il2CppSystem.TimeSpan(RaidClock.Saved.Value, RaidClock.SavedMinute, 0)) : current;
             var before = clock.TimeFactor;
             clock.Reset(clock.RealDateTime(), target, speed, true);
             Plugin.Log("Raid clock: " + current.ToString("HH:mm") + " -> " + clock.Calculate().ToString("HH:mm") + (keep ? " (time of the last raid)" : "") + ", speed " + before + " -> " + speed + "x.");

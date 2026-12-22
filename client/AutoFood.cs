@@ -31,7 +31,7 @@ internal static class AutoFood
     /// <summary>One of the things the key never chooses, taken by hand: used as the player says, also when nothing is missing.</summary>
     internal static bool ByHand(Item item) => Never.Contains(item.TemplateId.ToString()) && !FromKey(item);
 
-    internal static bool FromKey(Item item) => ReferenceEquals(item, _keyItem) && UnityEngine.Time.unscaledTime - _keyAt < 3f;
+    internal static bool FromKey(Item item) => Il2.Same(item, _keyItem) && UnityEngine.Time.unscaledTime - _keyAt < 3f;
 
     internal static FoodDrink Choose(Player player, Item trigger, out string reason, out string blocked)
     {
@@ -109,16 +109,43 @@ internal static class AutoFood
 }
 
 /// <summary>Notes which item a quick slot key is about to use.</summary>
-internal class QuickSlotUsePatch : SPT.Reflection.Patching.ModulePatch
+internal class QuickSlotUsePatch : SPTushonka.Reflection.Patching.ModulePatch
 {
     protected override System.Reflection.MethodBase GetTargetMethod() => HarmonyLib.AccessTools.Method(typeof(Player), nameof(Player.SetQuickSlotItem));
 
-    [SPT.Reflection.Patching.PatchPrefix]
-    private static void Prefix(Player __instance, EBoundItem quickSlot)
+    [SPTushonka.Reflection.Patching.PatchPrefix]
+    private static bool Prefix(Player __instance, EBoundItem quickSlot)
     {
-        if (__instance.IsYourPlayer)
+        if (!__instance.IsYourPlayer)
         {
-            AutoFood.KeyPressed(__instance.InventoryController.Inventory.FastAccess.GetBoundItem(quickSlot));
+            return true;
         }
+
+        var item = __instance.InventoryController.Inventory.FastAccess.GetBoundItem(quickSlot);
+        if (VehicleFuel.QuickSlot(item))
+        {
+            return false; // the silicone tube: the siphon at the car looked at (author 2026-12-13)
+        }
+
+        AutoFood.KeyPressed(item);
+        try
+        {
+            // a medical item bound from the backpack (author 2026-12-10: the Grizzly on a quick slot did nothing): the game does not take it into the hands from a place it calls unreachable,
+            // so it is used the way USE of the window does it (PRO's own treatment runs from there)
+            // medicine, and food and drink (author 2026-12-10: "food geht aus dem quickslot nicht")
+            var usable = (EFT.InventoryLogic.Item)item?.TryCast<EFT.InventoryLogic.Meds>() ?? item?.TryCast<EFT.InventoryLogic.FoodDrink>();
+            if (usable != null && !__instance.InventoryController.IsAtReachablePlace(usable) && EFT.UI.ItemUiContext.Instance != null)
+            {
+                EFT.UI.ItemUiContext.Instance.UseItem(usable);
+                Plugin.Log("TEST quick slot use: " + usable.ShortName.Localized() + " from a place the game does not reach (backpack) is used through USE - ok.");
+                return false;
+            }
+        }
+        catch (System.Exception e)
+        {
+            Plugin.LogError("Quick slot use: " + e.Message);
+        }
+
+        return true;
     }
 }

@@ -28,11 +28,9 @@ public sealed class LookPart
     public List<LookOption> Options { get; set; } = [];
 }
 
-public sealed class LookResponse
+public sealed class LookResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public List<LookPart> Parts { get; set; } = [];
-    public string? Error { get; set; }
 }
 
 /// <summary>The look of the hideout (walls, floor, ceiling, targets of the shooting range): the options of the game's customisation table with the conditions it names (blocked, hideout level, player level, finished quest), and applying one through the server's own HideoutCustomizationApply.</summary>
@@ -134,8 +132,7 @@ public static class ProLook
             var globals = table.Customisation?.Globals;
             if (pmc?.Hideout == null || globals == null)
             {
-                response.Error = "No profile";
-                return response;
+                return response.NoProfile();
             }
 
             var current = ProHideout.Prop(pmc.Hideout, "Customization") as IDictionary;
@@ -144,7 +141,7 @@ public static class ProLook
                 var key = Keys[group.Key];
                 var part = new LookPart { Type = key };
                 var chosen = current != null && current.Contains(key) ? current[key]?.ToString() : null;
-                foreach (var global in group.OrderBy(g => g.Index ?? 0).ThenBy(g => g.SystemName))
+                foreach (var global in group.OrderBy(g => g.Index).ThenBy(g => g.SystemName))
                 {
                     var why = Missing(pmc, global);
                     part.Options.Add(new LookOption
@@ -153,7 +150,7 @@ public static class ProLook
                         Name = global.SystemName ?? "",
                         Available = why == null,
                         Why = why ?? "",
-                        Selected = chosen != null && chosen == global.ItemId?.ToString()
+                        Selected = chosen != null && chosen == global.ItemId.ToString()
                     });
                 }
 
@@ -164,8 +161,7 @@ public static class ProLook
         }
         catch (Exception e)
         {
-            ProLog.Error("look/info", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("look/info", e);
         }
 
         return response;
@@ -197,8 +193,7 @@ public static class ProLook
         }
         catch (Exception e)
         {
-            ProLog.Error("look/set", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("look/set", e);
         }
 
         return response;

@@ -216,7 +216,7 @@ public static class RepairStation
         {
             try
             {
-                var reply = Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/repair/price", "{\"Tpl\":\"" + tpl + "\"}"));
+                var reply = await ProServer.Ask("/pro/repair/price", "{\"Tpl\":\"" + tpl + "\"}");
                 Prices[tpl] = (bool?)reply["Ok"] == true ? (double)reply["Price"] : 0;
                 if (Prices[tpl] <= 0)
                 {
@@ -282,7 +282,7 @@ public static class RepairStation
                 }
 
                 var part = PartOf(item);
-                var shown = offered.Any(p => ReferenceEquals(p.Item, item));
+                var shown = offered.Any(p => Il2.Same(p.Item, item));
                 string reading;
                 if (part != null)
                 {
@@ -557,7 +557,7 @@ public static class RepairStation
         var list = new List<StashKit>();
         try
         {
-            var reply = Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/repair/kits", "{}"));
+            var reply = await ProServer.Ask("/pro/repair/kits");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Repair kits in the stash: " + reply["Error"]);
@@ -586,7 +586,7 @@ public static class RepairStation
         try
         {
             var body = Newtonsoft.Json.JsonConvert.SerializeObject(new { kit.Id, Resource = left });
-            var reply = Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/repair/usekit", body));
+            var reply = await ProServer.Ask("/pro/repair/usekit", body);
             return (bool?)reply["Ok"] ?? false;
         }
         catch (Exception e)

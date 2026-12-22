@@ -1,9 +1,10 @@
 ﻿using System;
 using System.Linq;
 using System.Reflection;
+using EFT;
 using EFT.InventoryLogic;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 
 namespace Professional;
 
@@ -54,14 +55,29 @@ internal static class Foldables
     /// <summary>A bag that is folded now.</summary>
     internal static bool IsFolded(Item item)
     {
-        var component = item?.GetItemComponent<FoldableComponent>();
+        var component = item?.Comp<FoldableComponent>();
         return component != null && component.Folded && IsFoldableKind(item, out _);
     }
 
     /// <summary>Does a container hold anything (a bag with something in it cannot be folded, author 2026-12-02: empty it first)?</summary>
     internal static bool HoldsItems(Item item)
     {
-        return item is CompoundItem compound && compound.Grids != null && compound.Grids.Any(g => g.Items.Any());
+        // counted item by item (SPT 5.0: the content of the grids is an interop collection; the bag showed "empty it first" although it was empty)
+        if (!(item is CompoundItem))
+        {
+            return false;
+        }
+
+        foreach (var inside in item.GetAllItems().ToArray())
+        {
+            if (!Il2.Same(inside, item) && inside.CurrentAddress is GridItemAddress)
+            {
+                Plugin.Trace("Fold: " + item.ShortName.Localized() + " holds " + inside.ShortName.Localized() + ".");
+                return true;
+            }
+        }
+
+        return false;
     }
 }
 
@@ -75,13 +91,13 @@ internal sealed class FoldedHeightPatch : ModulePatch
     {
         try
         {
-            var component = __instance.GetItemComponent<FoldableComponent>();
+            var component = __instance.Comp<FoldableComponent>();
             if (component == null)
             {
                 return;
             }
 
-            var folded = ReferenceEquals(component, overrideFoldable) ? overrideValue : component.Folded;
+            var folded = Il2.Same(component, overrideFoldable) ? overrideValue : component.Folded;
             if (folded && Foldables.IsFoldableKind(__instance, out var reduce) && reduce > 0)
             {
                 __result.ForcedDown -= reduce;
@@ -92,16 +108,6 @@ internal sealed class FoldedHeightPatch : ModulePatch
             // the size stays as the game worked it out
         }
     }
-}
-
-/// <summary>The template of the foldable component of a bag: no slot that holds the folded part, and the width that goes away.</summary>
-internal sealed class BagFoldTemplate : IFoldableComponentTemplate
-{
-    public BagFoldTemplate(int reduceRight) => SizeReduceRight = reduceRight;
-
-    public string FoldedSlot => null;
-
-    public int SizeReduceRight { get; }
 }
 
 /// <summary>
@@ -126,9 +132,11 @@ internal sealed class FoldableComponentPatch : ModulePatch
                 Decided[key] = reduce;
             }
 
-            if (reduce >= 0 && __instance.GetItemComponent<FoldableComponent>() == null)
+            if (reduce >= 0 && __instance.Comp<FoldableComponent>() == null)
             {
-                __instance.Components.Add(new FoldableComponent(__instance, new BagFoldTemplate(reduce)));
+                // SPT 5.0 (IL2CPP): a class of our own cannot implement the game's interface; the game's stock template has it, with the width that goes away and no folded slot
+                var stock = new StockTemplate { SizeReduceRight = reduce, FoldedSlot = null };
+                __instance.Components.Add(new FoldableComponent(__instance, stock.Cast<IFoldableComponentTemplate>()));
             }
         }
         catch (Exception)
@@ -176,6 +184,18 @@ internal sealed class FoldedSavePatch : ModulePatch
     protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(EFT.ItemDeserializer), nameof(EFT.ItemDeserializer.GetItemProperties));
 
     [PatchPostfix]
+#if SPT5
+    private static void Postfix(Item item, Il2CppSystem.Collections.Generic.Dictionary<string, Il2CppSystem.Object> __result)
+    {
+        if (__result != null && Foldables.IsFolded(item))
+        {
+            // the game's own types (SPT 5.0): a dictionary of the game with the boxed value
+            var state = new Il2CppSystem.Collections.Generic.Dictionary<string, Il2CppSystem.Object>();
+            state["Folded"] = Il2.BoxBool(true);
+            __result["Foldable"] = state;
+        }
+    }
+#else
     private static void Postfix(Item item, System.Collections.Generic.Dictionary<string, object> __result)
     {
         if (__result != null && Foldables.IsFolded(item))
@@ -183,6 +203,7 @@ internal sealed class FoldedSavePatch : ModulePatch
             __result["Foldable"] = new System.Collections.Generic.Dictionary<string, object> { { "Folded", true } };
         }
     }
+#endif
 }
 
 /// <summary>The other way round: the saved state is read into the component of the loaded item.</summary>
@@ -195,12 +216,14 @@ internal sealed class FoldedLoadPatch : ModulePatch
     {
         try
         {
-            if (!Foldables.IsFoldableKind(item, out _) || !(properties?.JToken is Newtonsoft.Json.Linq.JObject saved) || !(saved["Foldable"] is Newtonsoft.Json.Linq.JObject foldable))
+            // SPT 5.0: the JToken is the game's Newtonsoft; its text is read with ours
+            var text = properties?.JToken?.ToString();
+            if (!Foldables.IsFoldableKind(item, out _) || string.IsNullOrEmpty(text) || !(Newtonsoft.Json.Linq.JToken.Parse(text) is Newtonsoft.Json.Linq.JObject saved) || !(saved["Foldable"] is Newtonsoft.Json.Linq.JObject foldable))
             {
                 return;
             }
 
-            var component = item.GetItemComponent<FoldableComponent>();
+            var component = item.Comp<FoldableComponent>();
             if (component != null)
             {
                 component.Folded = (bool?)foldable["Folded"] ?? false;

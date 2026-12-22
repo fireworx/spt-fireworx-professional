@@ -67,13 +67,11 @@ public sealed class HideoutAreaInfo
     public List<HideoutOtherRequirement> Others { get; set; } = [];
 }
 
-public sealed class HideoutListResponse
+public sealed class HideoutListResponse : ProResponse
 {
-    public bool Ok { get; set; }
     /// <summary>Skill points the server gave with this step (skill name to points); the client adds them to its own skills.</summary>
     public Dictionary<string, double> SkillPoints { get; set; } = [];
     public List<HideoutAreaInfo> Areas { get; set; } = [];
-    public string? Error { get; set; }
 }
 
 /// <summary>
@@ -94,8 +92,17 @@ public static class ProHideout
         return value == null ? 0 : Convert.ToInt32(value);
     }
 
-    /// <summary>The items that lie in the stash (directly or inside a container there), not the carried equipment.</summary>
-    internal static List<Item> StashItems(PmcData pmc)
+    /// <summary>The items that lie in the stash (directly or inside a container there), not the carried equipment; what is marked "don't touch" and what lies in it is left out
+    /// (crafts, fuel, builds, the needs do not use it, author 2026-12-12), <paramref name="all"/> true: those as well.</summary>
+    internal static List<Item> StashItems(PmcData pmc, bool all = false)
+    {
+        var items = StashItemsAll(pmc);
+        return all || items.Count == 0 ? items : items.Where(x => !ProDontTouch.Covered(x, _lastById!)).ToList();
+    }
+
+    [ThreadStatic] private static Dictionary<string, Item>? _lastById;
+
+    private static List<Item> StashItemsAll(PmcData pmc)
     {
         // a copy: another request (tidy up, sort) may change the inventory at the same time (found 2026-11-26: 'Collection was modified' in the needs)
         // the copy itself can meet the change (2026-11-29, stock list: "Destination array was not long enough"): it is taken again
@@ -119,6 +126,8 @@ public static class ProHideout
         {
             byId[item.Id.ToString()] = item;
         }
+
+        _lastById = byId;
 
         var result = new List<Item>();
         if (stash == null)
@@ -357,8 +366,7 @@ public static class ProHideout
         }
         catch (Exception e)
         {
-            ProLog.Error("hideout", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("hideout", e);
         }
 
         return response;
@@ -439,8 +447,7 @@ public static class ProHideout
         }
         catch (Exception e)
         {
-            ProLog.Error("hideout", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("hideout", e);
         }
 
         return response;
@@ -522,8 +529,7 @@ public static class ProHideout
         }
         catch (Exception e)
         {
-            ProLog.Error("hideout", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("hideout", e);
         }
 
         return response;

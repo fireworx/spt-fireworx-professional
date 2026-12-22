@@ -5,10 +5,11 @@ using System.Reflection;
 using Comfort.Common;
 using EFT;
 using EFT.Game.Spawning;
+using EFT.InventoryLogic;
 using HarmonyLib;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
-using SPT.Reflection.Patching;
+using SPTushonka.Common.Http;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 using UnityEngine.AI;
 
@@ -27,10 +28,91 @@ internal static class BotPersistence
     {
         public Vector3 At;
         public string Profile;
+        public Dictionary<string, string> Items; // what it carried when kept: id -> template (the root containers left out)
+    }
+
+    /// <summary>What a kept profile carries, read from its JSON (author 2026-12-12: "it keeps them with their gear but throws things off when loaded" - checked at the spawn and a while after).</summary>
+    private static Dictionary<string, string> ItemsOf(string json)
+    {
+        var result = new Dictionary<string, string>();
+        try
+        {
+            var inventory = JObject.Parse(json)["Inventory"] as JObject;
+            var roots = new HashSet<string>(new[] { "equipment", "stash", "questRaidItems", "questStashItems", "sortingTable", "hideoutCustomizationStashId" }
+                .Select(k => (string)inventory?[k]).Where(id => !string.IsNullOrEmpty(id)));
+            foreach (var item in inventory?["items"] as JArray ?? new JArray())
+            {
+                var id = (string)item["_id"];
+                if (!string.IsNullOrEmpty(id) && !roots.Contains(id))
+                {
+                    result[id] = (string)item["_tpl"];
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Bot persistence: the items of a kept bot could not be read: " + e.Message);
+        }
+
+        return result;
+    }
+
+    /// <summary>Compares what a kept bot has on it with what it had when it was kept; logs what is missing (and where such an item lies now).</summary>
+    private static void CheckItems(Player player, Dictionary<string, string> kept, string when)
+    {
+        try
+        {
+            if (player == null || kept == null || kept.Count == 0)
+            {
+                return;
+            }
+
+            var equipment = player.Profile?.Inventory?.Equipment;
+            var live = new HashSet<string>();
+            if (equipment != null)
+            {
+                foreach (var item in equipment.GetAllItems())
+                {
+                    live.Add(item.Id.ToString());
+                }
+            }
+
+            var missing = kept.Where(p => !live.Contains(p.Key)).ToList();
+            if (missing.Count == 0)
+            {
+                Plugin.Log("TEST bot persistence items: " + player.Profile.Nickname + " " + when + ": all " + kept.Count + " kept item(s) on it - ok.");
+                return;
+            }
+
+            var world = Singleton<GameWorld>.Instance;
+            var names = missing.Take(25).Select(p =>
+            {
+                var name = (p.Value + " ShortName").Localized();
+                var loose = world?.FindItemById(p.Key);
+                var where = loose != null && loose.Succeeded && loose.Value != null ? (loose.Value.Parent?.Container?.ParentItem?.ShortName.Localized() ?? "the world") : "gone";
+                return name + " (" + where + ")";
+            });
+            Plugin.Log("TEST bot persistence items: " + player.Profile.Nickname + " " + when + ": " + (kept.Count - missing.Count) + " of " + kept.Count + " kept item(s) on it, " + live.Count + " now; missing "
+                + missing.Count + ": " + string.Join(", ", names) + (missing.Count > 25 ? " ..." : "") + " - CHECK.");
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Bot persistence: checking the items failed: " + e.Message);
+        }
+    }
+
+    private static System.Collections.IEnumerator CheckLater(Player player, Dictionary<string, string> kept)
+    {
+        yield return new WaitForSeconds(20f);
+        if (player != null && player.HealthController != null && player.HealthController.IsAlive)
+        {
+            CheckItems(player, kept, "20 s after the spawn");
+        }
     }
 
     private static readonly Dictionary<string, Kept> Waiting = new Dictionary<string, Kept>(); // loaded and not spawned yet, by profile id
 
+    /// <summary>Only PMCs and scavs are kept and come back (author 2026-12-12): bosses, their followers, raiders, rogues and cultists spawn as the game wants, so there are never two of a boss.</summary>
     private static bool Wanted(Profile profile)
     {
         var role = profile?.Info?.Settings?.Role;
@@ -103,8 +185,15 @@ internal static class BotPersistence
             {
                 var json = (string)bot["Profile"];
                 var profile = new Profile(json.ParseJsonTo<ProfileDescriptor>());
+                if (!Wanted(profile))
+                {
+                    Plugin.Log("TEST bot persistence: a kept " + profile.Info?.Settings?.Role + " is left out: only PMCs and scavs come back (no second boss).");
+                    continue;
+                }
+
+                profile.Info.Settings.BotDifficulty = Plugin.SpawnDifficulty; // a kept one fights as the setting Bot Difficulty says now, not as when it was made
                 result.Add(profile);
-                Waiting[profile.Id] = new Kept { At = new Vector3((float)bot["X"], (float)bot["Y"], (float)bot["Z"]), Profile = json };
+                Waiting[profile.Id] = new Kept { At = new Vector3((float)bot["X"], (float)bot["Y"], (float)bot["Z"]), Profile = json, Items = ItemsOf(json) };
             }
             catch (Exception e)
             {
@@ -121,6 +210,33 @@ internal static class BotPersistence
     {
         protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(BotProfileClient), "TryLoadBotsProfilesOnStart");
 
+#if SPT5
+        // SPT 5.0: the game's task is an Il2Cpp task (the System task was the IL Compile Error), the fields are properties of the interop type
+        [PatchPostfix]
+        private static void Postfix(BotProfileClient __instance, ref Il2CppSystem.Threading.Tasks.Task __result)
+        {
+            __result = Il2.BridgeTask(Add(__instance, __result));
+        }
+
+        private static async System.Threading.Tasks.Task Add(BotProfileClient client, Il2CppSystem.Threading.Tasks.Task before)
+        {
+            await Il2.AwaitTask(before);
+            // 5.0: StartProfilesLoaded is a getter of the game without a field to set; the game marks it itself
+
+            try
+            {
+                var kept = Load();
+                var stock = client._simpleProfiles;
+                if (stock != null)
+                {
+                    BotSpawnTell.Client = client;
+                    for (var i = kept.Count - 1; i >= 0; i--)
+                    {
+                        stock.Insert(0, kept[i]);
+                    }
+                }
+            }
+#else
         [PatchPostfix]
         private static void Postfix(BotProfileClient __instance, ref System.Threading.Tasks.Task __result)
         {
@@ -141,6 +257,7 @@ internal static class BotPersistence
                     stock.InsertRange(0, kept);
                 }
             }
+#endif
             catch (Exception e)
             {
                 Plugin.LogError("Bot persistence: loading failed: " + e);
@@ -158,6 +275,47 @@ internal static class BotPersistence
         [PatchPrefix]
         private static bool Prefix(ABotProfileCreator __instance, BotCreationData data, bool withDelete, ref Profile __result)
         {
+#if SPT5
+            // SPT 5.0: the stock is a property of the interop type (Traverse.Field found nothing, so no kept one ever got its turn)
+            try
+            {
+                var stock = __instance._simpleProfiles;
+                if (Waiting.Count == 0 || stock == null || data?._profileData == null || !data._profileData.TryGetRole(out var role, out _))
+                {
+                    return true;
+                }
+
+                Profile kept = null;
+                for (var i = 0; i < stock.Count; i++)
+                {
+                    var p = stock[i];
+                    if (p != null && Waiting.ContainsKey(p.Id) && p.Info.Settings.Role == role)
+                    {
+                        kept = p;
+                        break;
+                    }
+                }
+
+                if (kept == null)
+                {
+                    return true;
+                }
+
+                if (withDelete)
+                {
+                    stock.Remove(kept);
+                }
+
+                Plugin.Log("TEST bot persistence: " + kept.Nickname + " takes the turn of a " + role + ".");
+                __result = kept;
+                return false;
+            }
+            catch (Exception e)
+            {
+                Plugin.LogError("Bot persistence: choosing a waiting bot failed: " + e.Message);
+                return true;
+            }
+#else
             try
             {
                 if (Waiting.Count == 0 || data?._profileData == null || !data._profileData.TryGetRole(out var role, out _)
@@ -185,13 +343,18 @@ internal static class BotPersistence
                 Plugin.LogError("Bot persistence: choosing a waiting bot failed: " + e.Message);
                 return true;
             }
+#endif
         }
     }
 
     /// <summary>A kept one appears: it goes to the spawn point nearest to where it stood, unless that is close to the player.</summary>
     internal class PlacePatch : ModulePatch
     {
+#if SPT5
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(BotCreatorClient), "ActivationFaze"); // 5.0: method_3 has its name now
+#else
         protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(BotCreatorClient), "method_3");
+#endif
 
         [PatchPostfix]
         private static void Postfix(BotOwner bot)
@@ -205,7 +368,18 @@ internal static class BotPersistence
                 }
 
                 Waiting.Remove(player.Profile.Id);
+                CheckItems(player, kept.Items, "at the spawn");
+                Plugin.Instance?.StartCoroutine(CheckLater(player, kept.Items));
                 var me = Singleton<GameWorld>.Instance?.MainPlayer;
+
+                // first its own place (author 2026-12-11: they shall come back where they were kept): where it stood alive is on the walkable mesh; not when the player is near
+                if ((me == null || Vector3.Distance(kept.At, me.Transform.position) >= AwayFromPlayer) && NavMesh.SamplePosition(kept.At, out var own, 3f, NavMesh.AllAreas))
+                {
+                    player.Teleport(own.position);
+                    Plugin.Log("TEST bot persistence: " + player.Profile.Nickname + " is back at its kept place (" + Mathf.RoundToInt(Vector3.Distance(own.position, kept.At)) + " m off) - ok.");
+                    return;
+                }
+
                 var points = UnityEngine.Object.FindObjectsOfType<SpawnPointMarker>()
                     .Select(m => m.transform.position)
                     .Where(p => me == null || Vector3.Distance(p, me.Transform.position) >= AwayFromPlayer)

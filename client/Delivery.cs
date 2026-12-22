@@ -8,7 +8,7 @@ using EFT;
 using EFT.InventoryLogic;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 
 namespace Professional;
 
@@ -33,6 +33,78 @@ internal static class Delivery
         return item.ShortName.Localized() + (item.StackObjectsCount > 1 ? " x" + item.StackObjectsCount : "");
     }
 
+    // ---- the parcel in the inventory tab (author 2026-12-13: the carried items in a grid beside the inventory instead of the list) ----
+
+    /// <summary>A delivery of carried items is open: the inventory tab shows the parcel on the right.</summary>
+    internal static bool Active { get; private set; }
+    internal static string Trader => _trader;
+    internal static IEnumerable<Item> Items => Outbox;
+    internal static int Count => Outbox.Count;
+    internal static int CellsOf(Item item) => Cells(item);
+    internal static int TotalCells => Outbox.Sum(Cells);
+    internal static long Price => (long)TotalCells * Plugin.RublesPerSlot;
+    internal static bool Holds(string id) => Active && Outbox.Any(o => o != null && o.Id == id);
+
+    /// <summary>Carried and sendable, not yet in the parcel (a container with something in it goes whole).</summary>
+    internal static bool CanAdd(Item item)
+    {
+        var player = GamePlayerOwner.MyPlayer;
+        return player != null && !Outbox.Any(o => Il2.Same(o, item)) && LocalTrade.SendableItems(player).Any(c => Il2.Same(c.Item, item));
+    }
+
+    internal static void Add(Item item)
+    {
+        if (item != null && CanAdd(item))
+        {
+            Outbox.Add(item);
+            Plugin.Log("TEST delivery parcel: " + Name(item) + " added (" + Outbox.Count + " item(s), " + TotalCells + " slots) - ok.");
+            VStash.DeliveryChanged();
+        }
+    }
+
+    internal static void Remove(Item item)
+    {
+        if (Outbox.RemoveAll(o => Il2.Same(o, item)) > 0)
+        {
+            VStash.DeliveryChanged();
+        }
+    }
+
+    internal static void Clear()
+    {
+        Outbox.Clear();
+        VStash.DeliveryChanged();
+    }
+
+    internal static void Close()
+    {
+        Active = false;
+        Outbox.Clear();
+        VStash.DeliveryChanged();
+    }
+
+    /// <summary>What is not carried any more leaves the parcel (dropped, moved into the stash).</summary>
+    internal static void Prune(Player player)
+    {
+        if (player == null || Outbox.Count == 0)
+        {
+            return;
+        }
+
+        var carried = LocalTrade.SendableItems(player);
+        Outbox.RemoveAll(o => !carried.Any(c => Il2.Same(c.Item, o)));
+    }
+
+    internal static async Task SendNow()
+    {
+        if (await Send())
+        {
+            Active = false;
+        }
+
+        VStash.DeliveryChanged();
+    }
+
     public static async void Open(string traderId, bool fromStash = false)
     {
         await Discovery.Load();
@@ -46,6 +118,16 @@ internal static class Delivery
         _trader = traderId;
         _fromStash = fromStash;
         Outbox.Clear();
+        if (!fromStash)
+        {
+            // the carried items: the parcel beside the inventory (the trader stash keeps its list, it is not in the inventory)
+            Active = true;
+            Plugin.Log("TEST delivery parcel: opened for " + traderId + " in the inventory tab - ok.");
+            VStash.ShowDelivery();
+            return;
+        }
+
+        Active = false;
         var groups = await Load();
         if (groups == null)
         {
@@ -162,7 +244,7 @@ internal static class Delivery
             }
 
             var body = new JObject { ["Items"] = flat, ["TraderId"] = _trader };
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/mail/send", body.ToString(Formatting.None)));
+            var reply = await ProServer.Ask("/pro/mail/send", body.ToString(Formatting.None));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Delivery failed: " + reply["Error"]);
@@ -178,7 +260,7 @@ internal static class Delivery
 
             Plugin.Log("Delivery sent: " + taken.Count + " item(s), " + price + " roubles.");
             Outbox.Clear();
-            NotificationGate.Message("Delivery sent. The trader's message with your items waits at the hideout.");
+            NotificationGate.Message(_trader == "vex" ? "Delivery sent. The message \"V-Ex Delivery\" with your items waits at the hideout." : "Delivery sent. The trader's message with your items waits at the hideout.");
             return true;
         }
         catch (Exception e)

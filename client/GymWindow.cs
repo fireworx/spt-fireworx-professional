@@ -6,7 +6,7 @@ using System.Reflection;
 using System.Threading.Tasks;
 using EFT;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using UnityEngine;
 
 namespace Professional;
@@ -146,7 +146,7 @@ public static class GymWindow
                 return;
             }
 
-            if (_sore > 0f && !ReferenceEquals(_acheOwner, player) && !ReferenceEquals(_acheFailed, player))
+            if (_sore > 0f && !Il2.Same(_acheOwner, player) && !Il2.Same(_acheFailed, player))
             {
                 if (Ache(player, _sore))
                 {
@@ -330,16 +330,25 @@ public static class GymWindow
     {
         try
         {
+            // SPT 5.0: reflection does not find the methods on the interop type (the log was flooded each frame); the calls are typed
             var controller = player.ActiveHealthController;
-            var call = controller?.GetType().GetMethod(method, new[] { typeof(float) });
-            if (call == null)
+            if (controller == null)
             {
-                Plugin.LogError("Gym: no " + method + "(float) on the health controller.");
                 return false;
             }
 
-            call.Invoke(controller, new object[] { delta });
-            return true;
+            switch (method)
+            {
+                case "ChangeEnergy":
+                    controller.ChangeEnergy(delta);
+                    return true;
+                case "ChangeHydration":
+                    controller.ChangeHydration(delta);
+                    return true;
+                default:
+                    Plugin.LogError("Gym: unknown change " + method + ".");
+                    return false;
+            }
         }
         catch (Exception e)
         {
@@ -360,7 +369,7 @@ public static class GymWindow
                 return null;
             }
 
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/gym/info", "{}"));
+            var reply = await ProServer.Ask("/pro/gym/info");
             var level = (int?)reply["Level"] ?? 0;
             var group = new MessagesPanel.Group { Name = "Gym", Key = "gym" };
             if (!((bool?)reply["Ok"] ?? false) || level <= 0)
@@ -432,6 +441,20 @@ public static class GymWindow
         }
     }
 
+    /// <summary>
+    /// A float or no value for a parameter of the game: on 5.0 it is an Il2CppSystem.Nullable (a System float? could not be converted, the sore muscles failed);
+    /// on 4.1.6 a normal float?.
+    /// </summary>
+    private static object Optional(Type type, float? value)
+    {
+        if (type.IsGenericType && type.FullName != null && type.FullName.StartsWith("Il2CppSystem.Nullable"))
+        {
+            return value.HasValue ? Activator.CreateInstance(type, value.Value) : Activator.CreateInstance(type);
+        }
+
+        return value;
+    }
+
     /// <summary>The game's own muscle pain effect (MildMusclePain / SevereMusclePain) for the given game hours, by AddEffect&lt;T&gt; (reflection).</summary>
     private static bool Ache(Player player, float gameHours)
     {
@@ -476,12 +499,13 @@ public static class GymWindow
             // the effect runs in real seconds, the soreness is counted in game hours
             var seconds = Math.Max(5f, gameHours * 3600f / Math.Max(1f, RaidClock.Factor() ?? 1f));
             // (bodyPart, delay, work, residue, strength [, initCallback]): the callback stays null
-            var args = new object[add.GetParameters().Length];
+            var parameters = add.GetParameters();
+            var args = new object[parameters.Length];
             args[0] = EBodyPart.Chest; // Common is no body part of the health controller (KeyNotFound)
-            args[1] = (float?)null;
-            args[2] = (float?)seconds;
-            args[3] = (float?)5f;
-            args[4] = (float?)1f;
+            args[1] = Optional(parameters[1].ParameterType, null);
+            args[2] = Optional(parameters[2].ParameterType, seconds);
+            args[3] = Optional(parameters[3].ParameterType, 5f);
+            args[4] = Optional(parameters[4].ParameterType, 1f);
             add.MakeGenericMethod(pain).Invoke(controller, args);
             Plugin.Log("Gym: " + name + " for " + Math.Round(gameHours, 1) + " game hours (" + Math.Round(seconds) + " real seconds).");
             return true;
@@ -535,7 +559,7 @@ public static class GymWindow
                 return false;
             }
 
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/gym/train", "{}"));
+            var reply = await ProServer.Ask("/pro/gym/train");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Gym failed: " + reply["Error"]);

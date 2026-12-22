@@ -1,72 +1,89 @@
-﻿using System.Collections.Generic;
-using Comfort.Common;
-using EFT;
+﻿using System.Reflection;
+using EFT.Interactive;
 using EFT.InventoryLogic;
-using UnityEngine;
+using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 
 namespace Professional;
 
 /// <summary>
-/// Immersion setting Key Uses (author 2026-11-28): how often a key opens a door. 0 = as often as you like, 1 to 40 = that many uses, -1 = as the game has it. The
-/// templates of the keys are set (the game reads them when a door is opened); the originals are kept so the setting can be switched back.
+/// Immersion setting Key Uses (author 2026-11-28; reworked 2026-12-11): how often a key opens a door. 1 to 40 and -1 (the game's own number) are put into the item table by the server
+/// (server/ProKeys.cs SetTemplates), the game gets them when it starts; nothing is changed here afterwards. 0 = no limit: the key keeps its number and only does not use up a use when it
+/// opens something (the game counts up and throws the key away inside UnlockOperation; the counter is moved out of reach there and put back afterwards).
 /// </summary>
 internal static class KeyUses
 {
-    private static readonly Dictionary<string, int> Originals = new Dictionary<string, int>();
-    private static int _applied = int.MinValue;
-    private static bool _hooked, _dirty = true;
+    private static KeyComponent _key;
+    private static int _used;
+    private static bool _logged;
 
-    internal static void Tick()
+    private const int OutOfReach = int.MinValue / 2;
+
+    internal static void Before(KeyComponent key)
     {
-        if (!_hooked && Plugin.Instance != null)
+        _key = null;
+        if (key == null || Plugin.KeyUsesSetting != 0)
         {
-            _hooked = true;
-            Plugin.Instance.Config.SettingChanged += (_, args) => { if (args.ChangedSetting.Definition.Key == "Key Uses") _dirty = true; };
+            return;
         }
 
-        if (!_dirty)
-        {
-            return; // set once the game's item table is there, then only when the setting is changed
-        }
+        _key = key;
+        _used = key.NumberOfUsages;
+        key.NumberOfUsages = OutOfReach; // counted up by one it is still far below any limit, so the game does not throw the key away
+    }
 
-        var wanted = Plugin.KeyUsesSetting;
-        if (wanted == _applied || !Singleton<ItemFactory>.Instantiated)
+    internal static void After()
+    {
+        if (_key == null)
         {
             return;
         }
 
         try
         {
-            var changed = 0;
-            foreach (var template in Singleton<ItemFactory>.Instance.ItemTemplates.Values)
+            _key.NumberOfUsages = _used;
+            if (!_logged)
             {
-                if (!(template is KeyTemplate key))
-                {
-                    continue;
-                }
-
-                var id = key._id.ToString();
-                if (!Originals.ContainsKey(id))
-                {
-                    Originals[id] = key.MaximumNumberOfUsage;
-                }
-
-                var target = wanted < 0 ? Originals[id] : wanted;
-                if (key.MaximumNumberOfUsage != target)
-                {
-                    key.MaximumNumberOfUsage = target;
-                    changed++;
-                }
+                _logged = true;
+                Plugin.Log("TEST key uses: no limit - the key kept its uses (" + _used + " used) - ok.");
             }
-
-            _applied = wanted;
-            _dirty = false;
-            Plugin.Log("TEST key uses: " + changed + " key(s) set to " + (wanted < 0 ? "the game's own uses" : wanted == 0 ? "no limit" : wanted + " uses") + " (" + Originals.Count + " keys known) - ok.");
         }
-        catch (System.Exception e)
+        finally
         {
-            _applied = wanted;
-            Plugin.LogError("Key uses: " + e.Message);
+            _key = null;
         }
+    }
+
+    internal class WorldPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(WorldInteractiveObject), nameof(WorldInteractiveObject.UnlockOperation));
+
+        [PatchPrefix]
+        private static void Prefix(KeyComponent key) => Before(key);
+
+        [PatchPostfix]
+        private static void Postfix() => After();
+    }
+
+    internal class KeycardDoorPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(KeycardDoor), nameof(KeycardDoor.UnlockOperation));
+
+        [PatchPrefix]
+        private static void Prefix(KeyComponent key) => Before(key);
+
+        [PatchPostfix]
+        private static void Postfix() => After();
+    }
+
+    internal class CardReaderPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(CardReader), nameof(CardReader.UnlockOperation));
+
+        [PatchPrefix]
+        private static void Prefix(KeyComponent key) => Before(key);
+
+        [PatchPostfix]
+        private static void Postfix() => After();
     }
 }

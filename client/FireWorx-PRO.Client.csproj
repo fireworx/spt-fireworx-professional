@@ -1,13 +1,19 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
+    <!-- Branch spt5: SPT 5.0 (EFT 1.3.5, IL2CPP, BepInEx 6). References come from the installed game: BepInEx\interop, BepInEx\core and the SPTushonka modules. -->
     <PropertyGroup>
-        <TargetFramework>netstandard2.1</TargetFramework>
+        <TargetFramework>net10.0</TargetFramework>
         <OutputType>Library</OutputType>
         <RootNamespace>Professional</RootNamespace>
         <AssemblyName>FireWorx-PRO.Client</AssemblyName>
         <LangVersion>latest</LangVersion>
-        <Version>2.2.0</Version>
+        <Version>3.0.0</Version>
         <Nullable>disable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <DefineConstants>$(DefineConstants);SPT5;NO_DYNAMICMAPS</DefineConstants>
+        <!-- the map baker (Raid And Map, MAP BAKE / RAYS) is in every build since 2026-12-22 (releases too): no pictures are shipped, every map is drawn on the first visit -->
+        <DefineConstants>$(DefineConstants);MAPBAKE</DefineConstants>
+        <NoWarn>$(NoWarn);CS0108;CS0618;CS1591;CS0649;CS0169;CS0414;CS0162;CS0168;CS0219;CS0067;CS0436;CS0472;CS8632</NoWarn>
 
         <!-- Output -->
         <OutputPath>bin\$(Configuration)\</OutputPath>
@@ -19,127 +25,23 @@
     </PropertyGroup>
 
     <PropertyGroup>
-        <TarkovDir Condition=" '$(TarkovDir)' == '' ">D:\SPT-dev\</TarkovDir>
-        <TarkovPluginsSPTDir>$(TarkovDir)BepInEx\plugins\spt\</TarkovPluginsSPTDir>
-        <TarkovManagedDir>$(TarkovDir)EscapeFromTarkov_Data\Managed\</TarkovManagedDir>
-        <TarkovBepInExCoreDir>$(TarkovDir)BepInEx\core\</TarkovBepInExCoreDir>
+        <TarkovDir Condition=" '$(TarkovDir)' == '' ">C:\_EFT\EFT_1.3.5_SPT_5.0\</TarkovDir>
     </PropertyGroup>
 
-    <ItemDefinitionGroup>
-        <Reference>
-            <Private>false</Private>
-        </Reference>
-    </ItemDefinitionGroup>
-
     <ItemGroup>
-        <!-- DynamicMaps (mpstark): optional at run time, only touched by DynamicMapsMarkers when the mod is loaded -->
-        <Reference Include="DynamicMaps">
-            <HintPath>$(TarkovDir)BepInEx\plugins\mpstark-dynamicmaps\DynamicMaps.dll</HintPath>
-        </Reference>
-    </ItemGroup>
-
-    <ItemGroup>
-        <Reference Include="0Harmony">
-            <HintPath>$(TarkovBepInExCoreDir)0Harmony.dll</HintPath>
-        </Reference>
-        <Reference Include="Spt.Common">
-            <HintPath>$(TarkovPluginsSPTDir)spt-common.dll</HintPath>
-        </Reference>
-        <Reference Include="spt-custom">
-            <HintPath>$(TarkovPluginsSPTDir)spt-custom.dll</HintPath>
-        </Reference>
-        <Reference Include="spt-singleplayer">
-            <HintPath>$(TarkovPluginsSPTDir)spt-singleplayer.dll</HintPath>
-        </Reference>
-        <Reference Include="Spt.Reflection">
-            <HintPath>$(TarkovPluginsSPTDir)spt-reflection.dll</HintPath>
-        </Reference>
-        <Reference Include="ItemComponent.Types">
-            <HintPath>$(TarkovManagedDir)ItemComponent.Types.dll</HintPath>
-        </Reference>
-        <Reference Include="Assembly-CSharp">
-            <HintPath>$(TarkovManagedDir)Assembly-CSharp.dll</HintPath>
-        </Reference>
-        <Reference Include="BepInEx">
-            <HintPath>$(TarkovBepInExCoreDir)BepInEx.dll</HintPath>
-        </Reference>
-        <Reference Include="Comfort">
-            <HintPath>$(TarkovManagedDir)Comfort.dll</HintPath>
-        </Reference>
-        <Reference Include="DissonanceVoip">
-            <HintPath>$(TarkovManagedDir)DissonanceVoip.dll</HintPath>
-        </Reference>
-        <Reference Include="Comfort.Unity">
-            <HintPath>$(TarkovManagedDir)Comfort.Unity.dll</HintPath>
-        </Reference>
-        <Reference Include="Newtonsoft.Json">
-            <HintPath>$(TarkovManagedDir)Newtonsoft.Json.dll</HintPath>
-        </Reference>
-        <Reference Include="Sirenix.Serialization">
-            <HintPath>$(TarkovManagedDir)Sirenix.Serialization.dll</HintPath>
-        </Reference>
-        <Reference Include="UnityEngine">
-            <HintPath>$(TarkovManagedDir)UnityEngine.dll</HintPath>
-        </Reference>
-        <Reference Include="UnityEngine.AssetBundleModule">
-            <HintPath>$(TarkovManagedDir)UnityEngine.AssetBundleModule.dll</HintPath>
-        </Reference>
-        <Reference Include="UnityEngine.CoreModule">
-            <HintPath>$(TarkovManagedDir)UnityEngine.CoreModule.dll</HintPath>
-        </Reference>
-        <Reference Include="Unity.VectorGraphics">
-            <HintPath>$(TarkovManagedDir)Unity.VectorGraphics.dll</HintPath>
-        </Reference>
-        <Reference Include="UnityEngine.ImageConversionModule">
-            <HintPath>$(TarkovManagedDir)UnityEngine.ImageConversionModule.dll</HintPath>
-        </Reference>
-        <Reference Include="UnityEngine.IMGUIModule">
-            <HintPath>$(TarkovManagedDir)UnityEngine.IMGUIModule.dll</HintPath>
-        </Reference>
-        <Reference Include="UnityEngine.AIModule">
-            <HintPath>$(TarkovManagedDir)UnityEngine.AIModule.dll</HintPath>
-        </Reference>
-        <Reference Include="UnityEngine.PhysicsModule">
-            <HintPath>$(TarkovManagedDir)UnityEngine.PhysicsModule.dll</HintPath>
-        </Reference>
-        <Reference Include="UnityEngine.TextRenderingModule">
-            <HintPath>$(TarkovManagedDir)UnityEngine.TextRenderingModule.dll</HintPath>
-        </Reference>
-        <Reference Include="UnityEngine.UI">
-            <HintPath>$(TarkovManagedDir)UnityEngine.UI.dll</HintPath>
-        </Reference>
-        <Reference Include="UnityEngine.UIModule">
-            <HintPath>$(TarkovManagedDir)UnityEngine.UIModule.dll</HintPath>
-        </Reference>
-        <Reference Include="UnityEngine.AudioModule">
-            <HintPath>$(TarkovManagedDir)UnityEngine.AudioModule.dll</HintPath>
-            <Private>false</Private>
-        </Reference>
-        <Reference Include="UnityEngine.InputLegacyModule">
-            <HintPath>$(TarkovManagedDir)UnityEngine.InputLegacyModule.dll</HintPath>
-        </Reference>
-        <Reference Include="DOTween">
-            <HintPath>$(TarkovManagedDir)DOTween.dll</HintPath>
-        </Reference>
-        <Reference Include="DOTween.Modules">
-            <HintPath>$(TarkovManagedDir)DOTween.Modules.dll</HintPath>
-        </Reference>
-        <Reference Include="CommonExtensions">
-            <HintPath>$(TarkovManagedDir)CommonExtensions.dll</HintPath>
-        </Reference>
-        <Reference Include="Unity.TextMeshPro">
-            <HintPath>$(TarkovManagedDir)Unity.TextMeshPro.dll</HintPath>
-        </Reference>
-        <Reference Include="Unity.Postprocessing.Runtime">
-            <HintPath>$(TarkovManagedDir)Unity.Postprocessing.Runtime.dll</HintPath>
-        </Reference>
+        <Reference Include="$(TarkovDir)BepInEx/interop/*.dll" Exclude="$(TarkovDir)BepInEx/interop/Newtonsoft.Json.dll" Private="false" />
+        <!-- the game's Newtonsoft.Json (interop) is IL2CPP and must stay alone in its name: PRO uses a copy renamed to ProNewtonsoft.Json (made with Mono.Cecil from Newtonsoft.Json 13.0.3, lib/), shipped next to the plugin -->
+        <Reference Include="lib/ProNewtonsoft.Json.dll" Private="true" />
+        <!-- the game's copy stays referenced under an alias, only so that the signatures of the SPT modules (ParseJsonTo and others) can be resolved -->
+        <Reference Include="$(TarkovDir)BepInEx/interop/Newtonsoft.Json.dll" Aliases="gamejson" Private="false" />
+        <Reference Include="$(TarkovDir)BepInEx\core\*.dll" Private="false" />
+        <Reference Include="$(TarkovDir)BepInEx\plugins\sptushonka\SPTushonka.*.dll" Private="false" />
     </ItemGroup>
 
     <!-- the shared sources (shared/) are compiled into the client and the server -->
     <ItemGroup>
         <Compile Include="..\shared\**\*.cs" Exclude="..\shared\obj\**;..\shared\bin\**" />
-        <!-- the outline plugin (private fork of Breakout Outlines) was taken out on 2026-11-28; the loot squares are client\LootMarkers.cs -->
-    <EmbeddedResource Include="Assets\kofi.png" LogicalName="kofi.png" />
+        <EmbeddedResource Include="Assets\kofi.png" LogicalName="kofi.png" />
     </ItemGroup>
 
     <!-- Output: bin\<Configuration>\FireWorx-PRO.Client.dll -> copy to BepInEx\plugins\FireWorx-PRO\ -->

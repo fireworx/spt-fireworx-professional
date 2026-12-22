@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 
 namespace Professional;
 
@@ -40,7 +40,7 @@ public static class LookWindow
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/look/info", "{}"));
+            var reply = await ProServer.Ask("/pro/look/info");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Hideout look failed: " + reply["Error"]);
@@ -90,7 +90,7 @@ public static class LookWindow
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/look/set", JsonConvert.SerializeObject(new { OfferId = id })));
+            var reply = await ProServer.Ask("/pro/look/set", JsonConvert.SerializeObject(new { OfferId = id }));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 NotificationGate.Warn("Could not apply: " + reply["Error"]);

@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 using EFT;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 
 namespace Professional;
 
@@ -70,16 +70,25 @@ public static class RestWindow
     {
         try
         {
+            // SPT 5.0: reflection does not find the methods on the interop type (the log was flooded each frame); the calls are typed
             var controller = player.ActiveHealthController;
-            var call = controller?.GetType().GetMethod(method, new[] { typeof(float) });
-            if (call == null)
+            if (controller == null)
             {
-                Plugin.LogError("Rest: no " + method + "(float) on the health controller.");
                 return false;
             }
 
-            call.Invoke(controller, new object[] { delta });
-            return true;
+            switch (method)
+            {
+                case "ChangeEnergy":
+                    controller.ChangeEnergy(delta);
+                    return true;
+                case "ChangeHydration":
+                    controller.ChangeHydration(delta);
+                    return true;
+                default:
+                    Plugin.LogError("Rest: unknown change " + method + ".");
+                    return false;
+            }
         }
         catch (Exception e)
         {
@@ -122,7 +131,7 @@ public static class RestWindow
             long? rate = null;
             if (_trader == null)
             {
-                var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/rest/info", "{}"));
+                var reply = await ProServer.Ask("/pro/rest/info");
                 var level = (int?)reply["Level"] ?? 0;
                 if (!((bool?)reply["Ok"] ?? false) || level <= 0)
                 {
@@ -228,7 +237,7 @@ public static class RestWindow
                 }
             }
 
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/rest/sleep", JsonConvert.SerializeObject(new { Hours = hours, Rented = _trader != null })));
+            var reply = await ProServer.Ask("/pro/rest/sleep", JsonConvert.SerializeObject(new { Hours = hours, Rented = _trader != null }));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Rest failed: " + reply["Error"]);

@@ -40,6 +40,11 @@ public static class ProBotKeep
 
     public static BotKeepResponse Save(MongoId sessionId, BotKeepRequest request)
     {
+        if (ProMapBake.Active(sessionId))
+        {
+            return new BotKeepResponse(); // the bake raid keeps nothing
+        }
+
         try
         {
             var bots = (request.Bots ?? []).Where(b => b.Profile.Length > 0).Take(Most).ToList();
@@ -56,6 +61,11 @@ public static class ProBotKeep
 
     public static BotKeepResponse Load(MongoId sessionId, BotKeepRequest request)
     {
+        if (ProMapBake.Active(sessionId))
+        {
+            return new BotKeepResponse { Bots = [] }; // the bake raid has no bots
+        }
+
         try
         {
             var file = FilePath(sessionId, request.Map);

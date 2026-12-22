@@ -11,8 +11,8 @@ using HarmonyLib;
 using JsonType;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
-using SPT.Reflection.Patching;
+using SPTushonka.Common.Http;
+using SPTushonka.Reflection.Patching;
 
 namespace Professional;
 
@@ -24,7 +24,7 @@ namespace Professional;
 internal class HideoutUnpackPatch : ModulePatch
 {
     private static float _logged;
-    private static readonly FieldInfo ItemField = AccessTools.Field(typeof(ItemContextInteractionsSwitcher), "_item");
+    private static readonly Acc ItemField = Acc.Of(typeof(ItemContextInteractionsSwitcher), "_item");
 
     protected override MethodBase GetTargetMethod()
     {
@@ -81,7 +81,7 @@ internal class UnpackNoticePatch : ModulePatch
     }
 
     [PatchPrefix]
-    private static bool Prefix(Item targetItem, ref Task<IResult> __result)
+    private static bool Prefix(Item targetItem, ref Il2CppSystem.Threading.Tasks.Task<IResult> __result) // SPT 5.0: the game's task type
     {
         if (!Plugin.IsInRaid() || targetItem == null)
         {
@@ -90,13 +90,13 @@ internal class UnpackNoticePatch : ModulePatch
 
         if (StashScreen.Holds(targetItem))
         {
-            __result = Run(targetItem, false);
+            __result = Il2.Bridge(Run(targetItem, false));
             return false;
         }
 
         if (RentStashScreen.Holds(targetItem))
         {
-            __result = Run(targetItem, true);
+            __result = Il2.Bridge(Run(targetItem, true));
             return false;
         }
 
@@ -128,7 +128,7 @@ internal class UnpackNoticePatch : ModulePatch
             var body = new JObject { ["Item"] = container.Id, ["Items"] = JArray.Parse(Singleton<ItemFactory>.Instance.TreeToFlatItems(new[] { container }).ToJson()) };
             body["TraderId"] = RentStashScreen.TraderId; // the loot comes as a message of that trader
 
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/unpack", body.ToString(Formatting.None)));
+            var reply = await ProServer.Ask("/pro/unpack", body.ToString(Formatting.None));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 var error = (string)reply["Error"] ?? "no answer";
@@ -174,7 +174,7 @@ internal class UnpackNoticePatch : ModulePatch
     {
         await RequestHandler.PostJsonAsync("/pro/keepcase/rate", "{\"Rate\":" + Plugin.KeepRatePercent + "}");
         var body = new JObject { ["Item"] = containerId, ["ToStash"] = true };
-        var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/unpack", body.ToString(Formatting.None)));
+        var reply = await ProServer.Ask("/pro/unpack", body.ToString(Formatting.None));
         var ok = (bool?)reply["Ok"] ?? false;
         if (!ok)
         {

@@ -16,15 +16,13 @@ public sealed class TableRequest : IRequestData
     public List<Item>? Items { get; set; }
 }
 
-public sealed class TableResponse
+public sealed class TableResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public List<Item> Table { get; set; } = [];
     /// <summary>The weapons and parts of the stash that can be put on the table.</summary>
     public List<StashEntry> Stash { get; set; } = [];
     /// <summary>take: where it went ("stash", "mail" or "both").</summary>
     public string? Where { get; set; }
-    public string? Error { get; set; }
 }
 
 /// <summary>
@@ -99,8 +97,7 @@ public static class ProWeaponTable
             var pmc = profiles.GetPmcProfile(sessionId);
             if (pmc == null)
             {
-                response.Error = "No profile";
-                return response;
+                return response.NoProfile();
             }
 
             response.Table = Read(pmc, json);
@@ -130,8 +127,7 @@ public static class ProWeaponTable
         }
         catch (Exception e)
         {
-            ProLog.Error("weapon table", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("weapon table", e);
         }
 
         return response;
@@ -194,8 +190,7 @@ public static class ProWeaponTable
         }
         catch (Exception e)
         {
-            ProLog.Error("weapon table", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("weapon table", e);
         }
 
         return response;
@@ -238,8 +233,7 @@ public static class ProWeaponTable
         }
         catch (Exception e)
         {
-            ProLog.Error("weapon table", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("weapon table", e);
         }
 
         return response;
@@ -254,8 +248,7 @@ public static class ProWeaponTable
             var pmc = profiles.GetPmcProfile(sessionId);
             if (pmc == null)
             {
-                response.Error = "No profile";
-                return response;
+                return response.NoProfile();
             }
 
             var items = (request.Items ?? []).GroupBy(x => x.Id.ToString()).Select(g => g.FirstOrDefault(x => x.ParentId != null) ?? g.First()).ToList(); // the same id twice: the one that sits in something (an attached part) wins over a loose copy
@@ -267,8 +260,7 @@ public static class ProWeaponTable
         }
         catch (Exception e)
         {
-            ProLog.Error("weapon table", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("weapon table", e);
         }
 
         return response;

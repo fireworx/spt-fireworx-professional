@@ -38,14 +38,12 @@ public sealed class KeyringStashKey
     public int Max { get; set; }
 }
 
-public sealed class KeyringResponse
+public sealed class KeyringResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public int Places { get; set; } = ProKeyring.PlaceCount;
     public List<KeyringSlot> Ring { get; set; } = [];
     /// <summary>The keys in the stash that could be put in.</summary>
     public List<KeyringStashKey> Stash { get; set; } = [];
-    public string? Error { get; set; }
 }
 
 /// <summary>
@@ -72,7 +70,7 @@ public static class ProKeyring
             if (File.Exists(file))
             {
                 var ring = System.Text.Json.JsonSerializer.Deserialize<List<KeyringSlot>>(File.ReadAllText(file)) ?? [];
-                Sort(ring);
+                Sort(ring, ProHideout.Prop(pmc, "Id")?.ToString() ?? "");
                 return ring;
             }
         }
@@ -96,21 +94,23 @@ public static class ProKeyring
     /// By map, the same keys next to each other (author 2026-11-29). The order of equal keys stays, so a use does not move them. Done when read and before written: the places the client names
     /// (take out, use) are those of the list it was sent.
     /// </summary>
-    private static void Sort(List<KeyringSlot> ring)
+    private static void Sort(List<KeyringSlot> ring, string profile)
     {
+        var maps = ProKeys.MapsOfKeys(profile); // a key's map only from a door of it you have seen (author 2026-12-14)
+        (int Order, string Name) MapOf(string tpl) => maps.TryGetValue(tpl, out var m) ? (m.Order, m.Name) : (int.MaxValue, ProKeys.UnknownMap);
         foreach (var slot in ring)
         {
-            slot.Map = ProKeys.MapOf(slot.Tpl).Name;
+            slot.Map = MapOf(slot.Tpl).Name;
         }
 
-        var sorted = ring.OrderBy(x => ProKeys.MapOf(x.Tpl).Order).ThenBy(x => x.Tpl, StringComparer.Ordinal).ToList(); // OrderBy keeps the order of equals
+        var sorted = ring.OrderBy(x => MapOf(x.Tpl).Order).ThenBy(x => x.Tpl, StringComparer.Ordinal).ToList(); // OrderBy keeps the order of equals
         ring.Clear();
         ring.AddRange(sorted);
     }
 
     private static void Save(PmcData pmc, List<KeyringSlot> ring)
     {
-        Sort(ring);
+        Sort(ring, ProHideout.Prop(pmc, "Id")?.ToString() ?? "");
         var file = FileOf(pmc);
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file)!);
         File.WriteAllText(file, System.Text.Json.JsonSerializer.Serialize(ring));
@@ -165,8 +165,7 @@ public static class ProKeyring
         }
         catch (Exception e)
         {
-            ProLog.Error("keyring", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("keyring", e);
             return response;
         }
     }
@@ -231,8 +230,7 @@ public static class ProKeyring
         }
         catch (Exception e)
         {
-            ProLog.Error("keyring", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("keyring", e);
             return response;
         }
     }
@@ -298,8 +296,7 @@ public static class ProKeyring
         }
         catch (Exception e)
         {
-            ProLog.Error("keyring", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("keyring", e);
             return response;
         }
     }
@@ -341,8 +338,7 @@ public static class ProKeyring
         }
         catch (Exception e)
         {
-            ProLog.Error("keyring", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("keyring", e);
             return response;
         }
     }

@@ -9,10 +9,12 @@ using EFT.UI;
 using EFT.UI.DragAndDrop;
 using JsonType;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
+
+using Grid = EFT.InventoryLogic.Grid;
 
 namespace Professional;
 
@@ -52,7 +54,7 @@ internal sealed class MessageGrid : CornucopiaGrid
 /// Diagnosis (author 2026-11-26, "Item is incompatible" while dragging in the message window): while the window is open, every time one of its two grids refuses an item the reason goes to the log
 /// (once for each item and grid). A refusal of the game that comes from somewhere else than the grid check does not show up here, and that is a result as well.
 /// </summary>
-internal sealed class MessagesRefusalPatch : SPT.Reflection.Patching.ModulePatch
+internal sealed class MessagesRefusalPatch : SPTushonka.Reflection.Patching.ModulePatch
 {
     private static readonly HashSet<string> Seen = new HashSet<string>();
 
@@ -61,7 +63,7 @@ internal sealed class MessagesRefusalPatch : SPT.Reflection.Patching.ModulePatch
         return HarmonyLib.AccessTools.Method(typeof(Grid), nameof(Grid.CheckCompatibility));
     }
 
-    [SPT.Reflection.Patching.PatchPostfix]
+    [SPTushonka.Reflection.Patching.PatchPostfix]
     private static void Postfix(Grid __instance, Item item, bool __result)
     {
         if (__result || !MessagesWindow.Visible || item == null)
@@ -158,7 +160,7 @@ internal static class MessagesWindow
             return "virtual stash (locked " + locked.Locked + ")";
         }
 
-        return _stash != null && ReferenceEquals(_stash.Grid, grid) ? "stash" : null;
+        return _stash != null && Il2.Same(_stash.Grid, grid) ? "stash" : null;
     }
 
     public static async void Open()
@@ -177,7 +179,7 @@ internal static class MessagesWindow
                 return;
             }
 
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/mail/all", "{}"));
+            var reply = await ProServer.Ask("/pro/mail/all");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Messages window: " + reply["Error"]);
@@ -287,7 +289,7 @@ internal static class MessagesWindow
                 var rootId = (string)parcel["RootId"];
                 try
                 {
-                    var flat = parcel["Items"].ToString().ParseJsonTo<FlatItem[]>();
+                    var flat = parcel["Items"].ToString().ParseJsonTo<Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<FlatItem>>();
                     var tree = factory.FlatItemsToTree(flat, true);
                     if (tree.Items != null && tree.Items.TryGetValue(rootId, out var root) && root != null)
                     {
@@ -387,7 +389,7 @@ internal static class MessagesWindow
 
         foreach (var sender in _senders.Where(s => s.Box != null))
         {
-            var inBox = sender.Box.GetAllItems().Where(x => !ReferenceEquals(x, sender.Box) && !target.Contains(x.Id) && LiesIn(x, sender.Box)).ToList();
+            var inBox = sender.Box.GetAllItems().Where(x => !Il2.Same(x, sender.Box) && !target.Contains(x.Id) && LiesIn(x, sender.Box)).ToList();
             var ids = new HashSet<string>(inBox.Select(x => (string)x.Id));
             var roots = sender.Notes.SelectMany(n => n.Items).Where(i => sender.Built.ContainsKey(i.Id)).ToList();
             foreach (var single in roots.Where(i => i.StackMaxSize <= 1 && !ids.Contains(i.Id)))
@@ -453,7 +455,7 @@ internal static class MessagesWindow
             }
 
             var body = new JObject { ["RootIds"] = new JArray(), ["Counts"] = JObject.FromObject(changes) };
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/mail/taken", body.ToString(Newtonsoft.Json.Formatting.None)));
+            var reply = await ProServer.Ask("/pro/mail/taken", body.ToString(Newtonsoft.Json.Formatting.None));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Messages window: the messages did not give the items up: " + reply["Error"]);
@@ -505,12 +507,12 @@ internal static class MessagesWindow
         for (var step = 0; item != null && step < 20; step++)
         {
             var parent = item.CurrentAddress?.Container?.ParentItem;
-            if (ReferenceEquals(parent, box))
+            if (Il2.Same(parent, box))
             {
                 return true;
             }
 
-            item = ReferenceEquals(parent, item) ? null : parent;
+            item = Il2.Same(parent, item) ? null : parent;
         }
 
         return false;
@@ -524,7 +526,7 @@ internal static class MessagesWindow
         foreach (var root in sender.Notes.SelectMany(n => n.Items))
         {
             sender.Built[root.Id] = root.StackObjectsCount;
-            foreach (var child in root.GetAllItems().Where(x => !ReferenceEquals(x, root)))
+            foreach (var child in root.GetAllItems().Where(x => !Il2.Same(x, root)))
             {
                 sender.Inner.Add(child.Id);
             }
@@ -567,7 +569,7 @@ internal static class MessagesWindow
                     if (!_carried)
                     {
                         var flat = JArray.Parse(Singleton<ItemFactory>.Instance.TreeToFlatItems(new[] { item }).ToJson());
-                        var stored = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/mail/send", new JObject { ["Items"] = flat }.ToString(Newtonsoft.Json.Formatting.None)));
+                        var stored = await ProServer.Ask("/pro/mail/send", new JObject { ["Items"] = flat }.ToString(Newtonsoft.Json.Formatting.None));
                         ok = (bool?)stored["Ok"] ?? false;
                         if (!ok)
                         {
@@ -600,7 +602,7 @@ internal static class MessagesWindow
             if (taken.Count > 0)
             {
                 var ids = taken.Select(x => (string)x.Item.Id).ToList();
-                var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/mail/taken", new JObject { ["RootIds"] = new JArray(ids) }.ToString(Newtonsoft.Json.Formatting.None)));
+                var reply = await ProServer.Ask("/pro/mail/taken", new JObject { ["RootIds"] = new JArray(ids) }.ToString(Newtonsoft.Json.Formatting.None));
                 if (!((bool?)reply["Ok"] ?? false))
                 {
                     Plugin.LogError("Messages window: take all, the messages did not give the items up: " + reply["Error"]);
@@ -753,15 +755,6 @@ internal static class MessagesWindow
 
     }
 
-    /// <summary>Every frame (LateUpdate): the raid keeps hiding the pointer.</summary>
-    public static void LateTick()
-    {
-        if (_canvas != null)
-        {
-            Cursor.visible = true;
-            Cursor.lockState = CursorLockMode.None;
-        }
-    }
 
     private static void Build()
     {
@@ -771,14 +764,7 @@ internal static class MessagesWindow
             UnityEngine.Object.Destroy(stale);
         }
 
-        _canvas = new GameObject(CanvasName, typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
-        var canvas = _canvas.GetComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 60;
-        var scaler = _canvas.GetComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920f, 1080f);
-        scaler.matchWidthOrHeight = 1f;
+        _canvas = Ui.Canvas(CanvasName, 60);
 
         var veil = MessagesPanel.Node(_canvas.transform, "veil");
         MessagesPanel.Stretch(veil);

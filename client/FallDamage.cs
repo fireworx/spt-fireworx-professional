@@ -2,7 +2,7 @@ using System.Reflection;
 using EFT;
 using EFT.HealthSystem;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 
 namespace Professional;
 
@@ -17,7 +17,7 @@ internal class FallDamagePatch : ModulePatch
         __state = -1f;
         var percent = Plugin.FallDamagePercent;
         var player = GamePlayerOwner.MyPlayer;
-        if (percent >= 100 || player?.Physical == null || !ReferenceEquals(__instance.Player, player))
+        if (percent >= 100 || player?.Physical == null || !Il2.Same(__instance.Player, player))
         {
             return true;
         }

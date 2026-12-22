@@ -63,7 +63,7 @@ internal static class Builder3D
             }
 
             _lastUse = Time.unscaledTime;
-            var node = new GameObject("3D", typeof(RectTransform), typeof(RawImage), typeof(Builder3DDrag));
+            var node = Il2.Go("3D", typeof(RectTransform), typeof(RawImage), typeof(Builder3DDrag));
             node.transform.SetParent(host, false);
             var rect = (RectTransform)node.transform;
             rect.anchorMin = Vector2.zero;
@@ -154,7 +154,7 @@ internal static class Builder3D
                 Transform found = null;
                 foreach (var t in node.GetComponentsInChildren<Transform>(true))
                 {
-                    if (!ReferenceEquals(t, node) && string.Equals(t.name, name, StringComparison.OrdinalIgnoreCase))
+                    if (!Il2.Same(t, node) && string.Equals(t.name, name, StringComparison.OrdinalIgnoreCase))
                     {
                         found = t;
                         break;
@@ -230,6 +230,10 @@ internal static class Builder3D
 /// <summary>The mouse turns the 3D weapon, the wheel zooms.</summary>
 public sealed class Builder3DDrag : MonoBehaviour, IDragHandler, IScrollHandler
 {
+    public Builder3DDrag(System.IntPtr pointer) : base(pointer)
+    {
+    }
+
     private void Update()
     {
         var raw = GetComponent<RawImage>();

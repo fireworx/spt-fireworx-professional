@@ -13,7 +13,8 @@ namespace Professional;
 /// </summary>
 internal static class BotRefill
 {
-    private const float Every = 45f, Away = 120f;
+    private const float Away = 120f;
+    private static float Every => Plugin.KeepFullSeconds;
     private static float _next;
     private static GameWorld _world;
     private static bool _busy;
@@ -32,7 +33,7 @@ internal static class BotRefill
             return;
         }
 
-        if (!ReferenceEquals(world, _world))
+        if (!Il2.Same(world, _world))
         {
             _world = world;
             _next = Time.unscaledTime + 120f; // the waves of the start come first
@@ -72,8 +73,15 @@ internal static class BotRefill
             var zone = zones[UnityEngine.Random.Range(0, zones.Count)];
             var roll = UnityEngine.Random.value;
             var role = roll < 0.2f ? WildSpawnType.pmcBEAR : roll < 0.4f ? WildSpawnType.pmcUSEC : WildSpawnType.assault;
-            var creator = (IBotCreator)Traverse.Create(spawner).Field("_botCreator").GetValue();
-            var data = await BotCreationData.Create(new GetProfileDataParams(EPlayerSide.Savage, role, BotDifficulty.normal, 5f, null), creator, 1, spawner);
+            // SPT 5.0: fields of game classes are properties of the interop types; Traverse.Field found nothing and handed a null creator to the game (NullReferenceException in Create)
+            var creator = spawner._botCreator;
+            if (creator == null)
+            {
+                Plugin.LogError("Keep the raid full: the spawner has no bot creator.");
+                return;
+            }
+
+            var data = await BotCreationData.Create(new GetProfileDataParams(EPlayerSide.Savage, role, Plugin.SpawnDifficulty, 5f, null), creator, 1, spawner);
             spawner.TryToSpawnInZoneInner(zone, data, 1, false, true, null, true);
             Plugin.Log("TEST keep raid full: " + spawner.AllBotsWithLoaded + " of " + spawner.MaxBots + " alive, one " + role + " is coming in " + zone.name + " (" + Mathf.RoundToInt(Vector3.Distance(zone.transform.position, me.Position)) + " m away).");
         }

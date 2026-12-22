@@ -47,16 +47,14 @@ public sealed class DiscoveryData
     public string? Last { get; set; }
 }
 
-public sealed class DiscoveryResponse
+public sealed class DiscoveryResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public List<string> Maps { get; set; } = [];
     public Dictionary<string, string> Traders { get; set; } = [];
     public List<string> Links { get; set; } = [];
     public List<string> Points { get; set; } = [];
     public List<string> Seen { get; set; } = [];
     public string? Last { get; set; }
-    public string? Error { get; set; }
 }
 
 /// <summary>

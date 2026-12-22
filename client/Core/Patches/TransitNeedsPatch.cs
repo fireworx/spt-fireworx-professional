@@ -5,7 +5,7 @@ using EFT;
 using EFT.Communications;
 using EFT.InventoryLogic;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using Professional.Shared.Definitions;
 
 namespace Professional.Core.Patches;

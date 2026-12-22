@@ -8,6 +8,7 @@ namespace Professional.Server;
 public static class ProLog
 {
     private static readonly object Gate = new();
+    private static readonly List<string> Early = new();
     private static readonly string Dir = FindDir();
     private static readonly string Run = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
     private static readonly string Name = "FireWorx-PRO.server." + Run + ".log";
@@ -54,6 +55,15 @@ public static class ProLog
     {
         if (!Enabled)
         {
+            // the lines of the start come before the client switches the log on: kept and written first (author 2026-12-12, the start of the item sizes could not be seen)
+            lock (Gate)
+            {
+                if (Early.Count < 400)
+                {
+                    Early.Add(DateTime.Now.ToString("HH:mm:ss.fff") + " " + text);
+                }
+            }
+
             return;
         }
 
@@ -66,7 +76,8 @@ public static class ProLog
                 {
                     _started = true;
                     ArchiveOld();
-                    File.WriteAllText(path, "FireWorx-PRO server log, started " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + Environment.NewLine);
+                    File.WriteAllText(path, "FireWorx-PRO server log, started " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + Environment.NewLine + (Early.Count > 0 ? string.Join(Environment.NewLine, Early) + Environment.NewLine : ""));
+                    Early.Clear();
                     Professional.Shared.LogKeep.Prune(Dir, "FireWorx-PRO.server."); // only the last five runs stay
                 }
 

@@ -28,11 +28,9 @@ public sealed class GunBuildRequest : IRequestData
     public List<GunBuildPart> Parts { get; set; } = [];
 }
 
-public sealed class GunBuildResponse
+public sealed class GunBuildResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public List<GunBuild> Builds { get; set; } = [];
-    public string? Error { get; set; }
 }
 
 /// <summary>
@@ -161,8 +159,7 @@ public static class ProGunBuilds
         }
         catch (Exception e)
         {
-            ProLog.Error("gun builds list", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("gun builds list", e);
         }
 
         return response;
@@ -195,8 +192,7 @@ public static class ProGunBuilds
         }
         catch (Exception e)
         {
-            ProLog.Error("gun builds save", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("gun builds save", e);
         }
 
         return response;
@@ -220,8 +216,7 @@ public static class ProGunBuilds
         }
         catch (Exception e)
         {
-            ProLog.Error("gun builds delete", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("gun builds delete", e);
         }
 
         return response;

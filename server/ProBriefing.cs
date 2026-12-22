@@ -4,9 +4,8 @@ using SPTarkov.Server.Core.Models.Common;
 
 namespace Professional.Server;
 
-public sealed class BriefingResponse
+public sealed class BriefingResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public int Day { get; set; }
 
     /// <summary>The date of the world: "Day 17", from the 31st day "Month 2, Day 1", from the 361st "Year 2, Month 1, Day 1" (months of 30 days, years of 12 months), counted from the world hours saved apart.</summary>
@@ -20,8 +19,6 @@ public sealed class BriefingResponse
 
     /// <summary>The stations that need something now (nothing in the slots, or only the last container left and it is opened: with the percentage), one line each.</summary>
     public List<string> Needs { get; set; } = [];
-
-    public string? Error { get; set; }
 }
 
 public static class ProBriefing
@@ -135,8 +132,7 @@ public static class ProBriefing
         }
         catch (Exception e)
         {
-            ProLog.Error("briefing", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("briefing", e);
         }
 
         return response;

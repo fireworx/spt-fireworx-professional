@@ -60,7 +60,7 @@ internal static class UseSpeed
                 return;
             }
 
-            if (!ReferenceEquals(player, _player))
+            if (!Il2.Same(player, _player))
             {
                 Release();
                 _player = player;

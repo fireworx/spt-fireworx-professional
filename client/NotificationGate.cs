@@ -44,7 +44,8 @@ public static class NotificationGate
             var patched = 0;
             foreach (var method in typeof(NotificationManager)
                          .GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
-                         .Where(m => m.Name.StartsWith("Display", StringComparison.Ordinal) && !m.IsGenericMethod))
+                         .Where(m => m.Name.StartsWith("Display", StringComparison.Ordinal) && !m.IsGenericMethod
+                                     && m.Name != "DisplaySingletonNotification")) // 5.0: built into the other Display methods (no caller of its own), those are patched
             {
                 try
                 {

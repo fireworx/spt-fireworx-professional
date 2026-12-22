@@ -11,11 +11,9 @@ public sealed class MailIdsRequest : IRequestData
     public bool Undo { get; set; }
 }
 
-public sealed class MailIdsResponse
+public sealed class MailIdsResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public int Count { get; set; }
-    public string? Error { get; set; }
 }
 
 /// <summary>
@@ -138,8 +136,7 @@ public static class ProMailArchive
         }
         catch (Exception e)
         {
-            ProLog.Error("mail archive", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("mail archive", e);
         }
 
         return response;
@@ -180,8 +177,7 @@ public static class ProMailArchive
         }
         catch (Exception e)
         {
-            ProLog.Error("mail delete messages", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("mail delete messages", e);
         }
 
         return response;

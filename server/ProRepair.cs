@@ -16,11 +16,9 @@ public sealed class RepairKitEntry
     public double Max { get; set; }
 }
 
-public sealed class RepairKitsResponse
+public sealed class RepairKitsResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public List<RepairKitEntry> Items { get; set; } = [];
-    public string? Error { get; set; }
 }
 
 public sealed class RepairKitRequest : IRequestData
@@ -29,10 +27,9 @@ public sealed class RepairKitRequest : IRequestData
     public double Resource { get; set; }
 }
 
-public sealed class RepairKitResponse
+public sealed class RepairKitResponse : ProResponse
 {
-    public bool Ok { get; set; }
-    public string? Error { get; set; }
+
 }
 
 public sealed class RepairPriceRequest : IRequestData
@@ -40,11 +37,9 @@ public sealed class RepairPriceRequest : IRequestData
     public string Tpl { get; set; } = "";
 }
 
-public sealed class RepairPriceResponse
+public sealed class RepairPriceResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public double Price { get; set; }
-    public string? Error { get; set; }
 }
 
 /// <summary>The repair kits in the stash (also in the boxes), for the repair station in the raid.</summary>
@@ -86,7 +81,8 @@ public static class ProRepair
                 return response;
             }
 
-            foreach (var item in items.Where(x => Kits.Contains(x.Template.ToString()) && InStash(x, items, stash)))
+            var byId = ProDontTouch.ById(items);
+            foreach (var item in items.Where(x => Kits.Contains(x.Template.ToString()) && InStash(x, items, stash) && !ProDontTouch.Covered(x, byId))) // "don't touch" is not used
             {
                 double max = 0;
                 try
@@ -106,8 +102,7 @@ public static class ProRepair
         }
         catch (Exception e)
         {
-            ProLog.Error("repair kits", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("repair kits", e);
         }
 
         return response;
@@ -133,8 +128,7 @@ public static class ProRepair
         }
         catch (Exception e)
         {
-            ProLog.Error("repair price", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("repair price", e);
         }
 
         return response;
@@ -172,8 +166,7 @@ public static class ProRepair
         }
         catch (Exception e)
         {
-            ProLog.Error("repair kit use", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("repair kit use", e);
         }
 
         return response;

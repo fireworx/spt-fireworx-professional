@@ -35,7 +35,7 @@ internal static class CarriedBundles
             return;
         }
 
-        if (!ReferenceEquals(world, _world))
+        if (!Il2.Same(world, _world))
         {
             _world = world;
             _started = false;
@@ -54,7 +54,7 @@ internal static class CarriedBundles
             var resources = fresh.SelectMany(i => i.Template.AllResources).ToArray();
             if (resources.Length > 0)
             {
-                await Singleton<ObjectsFactory>.Instance.LoadBundlesAndCreatePools(ObjectsFactory.PoolsCategory.Raid, ObjectsFactory.AssemblyType.Local, resources, JobYieldPriority.General);
+                await Il2.LoadPool(resources);
             }
 
             foreach (var item in fresh)

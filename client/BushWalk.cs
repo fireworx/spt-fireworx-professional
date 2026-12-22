@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Comfort.Common;
@@ -16,8 +16,10 @@ internal static class BushWalk
 {
     private static readonly List<Collider> Switched = new List<Collider>();
     private static GameWorld _scanned;
-    private static float _at;
     private static GameWorld _seen;
+    private static ObstacleCollider[] _todo = Array.Empty<ObstacleCollider>();
+    private static int _done, _found;
+    private const int PerFrame = 400;
 
     private static bool IsBush(Transform t)
     {
@@ -53,24 +55,34 @@ internal static class BushWalk
         }
 
         var world = Singleton<GameWorld>.Instance;
-        if (world != null && !ReferenceEquals(world, _seen) && Plugin.IsInRaid()) // counted from the raid, not from the loading
-        {
-            _seen = world;
-            _at = Time.unscaledTime + 17f; // staggered: each search of the whole scene gets its own moment
-        }
-
-        if (world == null || ReferenceEquals(world, _scanned) || !Plugin.IsInRaid() || Time.unscaledTime < _at)
+        if (world == null || !Plugin.IsInRaid() || Il2.Same(world, _scanned))
         {
             return;
         }
 
-        _at = Time.unscaledTime + 5f;
         try
         {
-            var obstacles = UnityEngine.Object.FindObjectsOfType<ObstacleCollider>(true);
-            Switched.Clear();
-            foreach (var obstacle in obstacles.Where(o => o != null && IsBush(o.transform)))
+            // the scene is searched when the raid comes up (the loading screen hitches anyway) and the bushes are switched off a share per frame
+            // (author 2026-12-13: all at once took 100 to 200 ms, 8827 bushes on Shoreline, a hitch 15 s into the raid)
+            if (!Il2.Same(world, _seen))
             {
+                _seen = world;
+                _todo = UnityEngine.Object.FindObjectsOfType<ObstacleCollider>(true);
+                _done = 0;
+                _found = _todo.Length;
+                Switched.Clear();
+                return;
+            }
+
+            var end = Math.Min(_todo.Length, _done + PerFrame);
+            for (; _done < end; _done++)
+            {
+                var obstacle = _todo[_done];
+                if (obstacle == null || !IsBush(obstacle.transform))
+                {
+                    continue;
+                }
+
                 foreach (var collider in obstacle.GetComponents<Collider>())
                 {
                     if (collider.enabled)
@@ -81,12 +93,20 @@ internal static class BushWalk
                 }
             }
 
+            if (_done < _todo.Length)
+            {
+                return;
+            }
+
             _scanned = world;
-            Plugin.Log("TEST bush slowdown: " + obstacles.Length + " obstacle collider(s) in the raid, " + Switched.Count + " of bushes switched off"
-                + (Switched.Count == 0 ? " (none matched: names " + string.Join(", ", obstacles.Select(o => o.name).Distinct().Take(8)) + ")" : "") + " - ok.");
+            var names = Switched.Count == 0 ? string.Join(", ", _todo.Where(o => o != null).Select(o => o.name).Distinct().Take(8)) : "";
+            _todo = Array.Empty<ObstacleCollider>();
+            Plugin.Log("TEST bush slowdown: " + _found + " obstacle collider(s) in the raid, " + Switched.Count + " of bushes switched off, " + PerFrame + " per frame"
+                + (Switched.Count == 0 ? " (none matched: names " + names + ")" : "") + " - ok.");
         }
         catch (Exception e)
         {
+            _scanned = world;
             Plugin.Trace("Bush walk: " + e.Message);
         }
     }

@@ -1,7 +1,7 @@
 using System;
 using System.Reflection;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using Comfort.Common;
 using EFT;
 using EFT.UI;
@@ -31,14 +31,14 @@ internal static class RaidLength
         try
         {
             var game = Singleton<AbstractGame>.Instance;
-            if (game == null || ReferenceEquals(game, _done) || game.Status != GameStatus.Started || !Plugin.IsInRaid() || game.GameTimer == null)
+            if (game == null || Il2.Same(game, _done) || !Il2.RaidRunning(game.Status) || !Plugin.IsInRaid() || game.GameTimer == null)
             {
                 return;
             }
 
             _done = game;
             var before = game.GameTimer.SessionTime;
-            game.GameTimer.ChangeSessionTime(Long);
+            game.GameTimer.ChangeSessionTime(new Il2CppSystem.TimeSpan(Long.Ticks));
             // the countdown on screen was given its end at the start and does not ask again
             var end = game.GameTimer.EscapeDateTime;
             var shown = 0;
@@ -46,7 +46,7 @@ internal static class RaidLength
             {
                 if (end.HasValue && panel._mainTimerPanel != null && panel.gameObject.scene.IsValid())
                 {
-                    panel._mainTimerPanel.Show(end.Value, new System.Text.StringBuilder(), EMainTimerState.FindEp);
+                    panel._mainTimerPanel.Show(end.Value, new Il2CppSystem.Text.StringBuilder(), EMainTimerState.FindEp);
                     shown++;
                 }
             }

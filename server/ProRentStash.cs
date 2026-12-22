@@ -17,9 +17,8 @@ public sealed class RentRequest : IRequestData
     public List<Item>? Items { get; set; }
 }
 
-public sealed class RentResponse
+public sealed class RentResponse : ProResponse
 {
-    public bool Ok { get; set; }
     /// <summary>Unix time (seconds) until which the stash is rented (full access); 0 = not rented.</summary>
     public long Until { get; set; }
     /// <summary>"none" (not rented, or deleted), "active" (rented: full access) or "grace" (rental ran out: items can be taken out, nothing can be put in; renting again gives full access).</summary>
@@ -29,7 +28,6 @@ public sealed class RentResponse
     /// <summary>The game clock of the profile (the rent counts on raid time); Until and Deletes are on this clock.</summary>
     public long Now { get; set; }
     public List<Item> Items { get; set; } = [];
-    public string? Error { get; set; }
 }
 
 public sealed class RentData

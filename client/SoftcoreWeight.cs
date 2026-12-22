@@ -23,9 +23,9 @@ public static class SoftcoreWeight
     private const string AmmoBoxClass = "543be5cb4bdc2deb348b4568";
     private static readonly BindingFlags Flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
 
-    private static readonly Dictionary<object, float> OriginalWeights = new Dictionary<object, float>();
+    private static readonly Dictionary<string, float> OriginalWeights = new Dictionary<string, float>();
     private static readonly Dictionary<string, object> OriginalLimits = new Dictionary<string, object>();
-    private static readonly Dictionary<object, int> OriginalStacks = new Dictionary<object, int>();
+    private static readonly Dictionary<string, int> OriginalStacks = new Dictionary<string, int>();
     private static float _next;
     private static int _appliedStacks = -1;
     private static int _appliedBarter = -1;
@@ -75,7 +75,7 @@ public static class SoftcoreWeight
         {
             // the game makes a new item factory (with new templates) after a character was created: what was set on the old templates is gone, so it is set again on the new ones
             var factory = Singleton<ItemFactory>.Instance;
-            if (factory != null && !ReferenceEquals(factory, _factory))
+            if (factory != null && !Il2.Same(factory, _factory))
             {
                 if (_factory != null)
                 {
@@ -111,7 +111,7 @@ public static class SoftcoreWeight
             // a new stamina settings object (new raid or character): the kept originals belong to the old one, everything is taken and set again
             var settings = FindSettings();
             var stamina = settings == null ? null : Member(settings, "Stamina");
-            if (stamina != null && !ReferenceEquals(stamina, _stamina))
+            if (stamina != null && !Il2.Same(stamina, _stamina))
             {
                 _stamina = stamina;
                 OriginalLimits.Clear();
@@ -157,26 +157,18 @@ public static class SoftcoreWeight
             return false;
         }
 
-        var sources = factory.GetType().GetProperties(Flags).Select(p => p.GetIndexParameters().Length == 0 ? p.GetValue(factory) : null)
-            .Concat(factory.GetType().GetFields(Flags).Select(f => f.GetValue(factory)));
         var count = 0;
-        foreach (var source in sources.OfType<IDictionary>())
+        foreach (var source in new[] { factory.ItemTemplates })
         {
             foreach (var template in source.Values)
             {
-                var type = template?.GetType();
-                if (type == null)
-                {
-                    continue;
-                }
-
-                var parent = (type.GetProperty("_parent", Flags) ?? type.GetProperty("ParentId", Flags))?.GetValue(template)?.ToString();
+                var parent = template?.ParentId?.ToString();
                 var isBarter = parent != null && BarterClasses.Contains(parent);
                 var isMoney = parent == MoneyClass;
                 // food and medicine stack only when they are used up in one go (no fill level)
                 var isFood = parent != null && ConsumableStacks.FoodClasses.Contains(parent);
                 var isMed = parent != null && ConsumableStacks.MedClasses.Contains(parent);
-                if ((isFood && Fill(template, "MaxResource") > 1.01f) || (isMed && Fill(template, "MaxHpResource") > 1.01f))
+                if ((isFood && template is FoodDrinkTemplate food && food.MaxResource > 1.01f) || (isMed && template is MedsTemplate meds && meds.MaxHpResource > 1.01f))
                 {
                     continue;
                 }
@@ -186,33 +178,16 @@ public static class SoftcoreWeight
                     continue;
                 }
 
-                var property = type.GetProperty("StackMaxSize", Flags);
-                var field = type.GetField("StackMaxSize", Flags);
-                var current = property != null ? property.GetValue(template) : field?.GetValue(template);
-                if (!(current is int size))
-                {
-                    continue;
-                }
-
-                if (!OriginalStacks.TryGetValue(template, out var original))
+                var size = template.StackMaxSize;
+                var key = template._id.ToString();
+                if (!OriginalStacks.TryGetValue(key, out var original))
                 {
                     original = size;
-                    OriginalStacks[template] = original;
+                    OriginalStacks[key] = original;
                 }
 
                 var scaled = isMoney ? MoneyStack : Math.Max(1, original * (isBarter ? barterFactor : isFood ? Plugin.FoodStackMultiplier : isMed ? Plugin.MedicalStackMultiplier : factor)); // money stacks are fixed (author 2026-11-27)
-                if (property != null && property.CanWrite)
-                {
-                    property.SetValue(template, scaled);
-                }
-                else if (field != null)
-                {
-                    field.SetValue(template, scaled);
-                }
-                else
-                {
-                    continue;
-                }
+                template.StackMaxSize = scaled;
 
                 count++;
             }
@@ -240,53 +215,25 @@ public static class SoftcoreWeight
             return false;
         }
 
-        var sources = factory.GetType().GetProperties(Flags).Select(p => p.GetIndexParameters().Length == 0 ? p.GetValue(factory) : null)
-            .Concat(factory.GetType().GetFields(Flags).Select(f => f.GetValue(factory)));
         var count = 0;
-        foreach (var source in sources.OfType<IDictionary>())
+        foreach (var source in new[] { factory.ItemTemplates })
         {
             foreach (var template in source.Values)
             {
-                var type = template?.GetType();
-                if (type == null)
-                {
-                    continue;
-                }
-
-                var parent = (type.GetProperty("_parent", Flags) ?? type.GetProperty("ParentId", Flags))?.GetValue(template)?.ToString();
+                var parent = template?.ParentId?.ToString();
                 if (parent != AmmoClass && parent != AmmoBoxClass)
                 {
                     continue;
                 }
 
-                var weightProperty = type.GetProperty("Weight", Flags);
-                var weightField = type.GetField("Weight", Flags);
-                var current = weightProperty != null ? weightProperty.GetValue(template) : weightField?.GetValue(template);
-                if (!(current is float weight))
+                var key = template._id.ToString();
+                if (!OriginalWeights.TryGetValue(key, out var original))
                 {
-                    continue;
+                    original = template.Weight;
+                    OriginalWeights[key] = original;
                 }
 
-                if (!OriginalWeights.TryGetValue(template, out var original))
-                {
-                    original = weight;
-                    OriginalWeights[template] = original;
-                }
-
-                var scaled = original * percent / 100f;
-                if (weightProperty != null && weightProperty.CanWrite)
-                {
-                    weightProperty.SetValue(template, scaled);
-                }
-                else if (weightField != null)
-                {
-                    weightField.SetValue(template, scaled);
-                }
-                else
-                {
-                    continue;
-                }
-
+                template.Weight = original * percent / 100f;
                 count++;
             }
         }

@@ -34,29 +34,52 @@ internal static class NoDeployCharacter
         Plugin.Log("Deploy screens: the 3D character is not loaded (PlayerModelView.Show skipped on the deploy screens).");
     }
 
-    private static bool Skip(PlayerModelView __instance, ref Task __result)
-    {
-        try
+    #if SPT5
+        private static bool Skip(PlayerModelView __instance, ref Il2CppSystem.Threading.Tasks.Task __result)
         {
-            if (__instance == null || (__instance.GetComponentInParent<MatchmakerTimeHasCome>(true) == null && __instance.GetComponentInParent<MatchMakerAcceptScreen>(true) == null))
+            if (!SkipCore(__instance))
             {
-                return true;
+                __result = Il2.Completed<bool>(true); // Task<object> cannot exist in IL2CPP (TypeLoadException in the log)
+                return false;
             }
 
-            __instance.LoadingComplete = true;
-            __result = Task.CompletedTask;
-            _skipped++;
-            if (_skipped == 1 || _skipped % 20 == 0)
-            {
-                Plugin.Log("TEST deploy character: the 3D character of the deploy screen was not loaded (" + _skipped + "x) - ok.");
-            }
-
-            return false;
-        }
-        catch (Exception e)
-        {
-            Plugin.Trace("Deploy character skipping failed: " + e.Message);
             return true;
         }
-    }
+#else
+        private static bool Skip(PlayerModelView __instance, ref Task __result)
+        {
+            if (!SkipCore(__instance))
+            {
+                __result = Task.CompletedTask;
+                return false;
+            }
+
+            return true;
+        }
+#endif
+
+        private static bool SkipCore(PlayerModelView __instance)
+        {
+            try
+            {
+                if (__instance == null || (__instance.GetComponentInParent<MatchmakerTimeHasCome>(true) == null && __instance.GetComponentInParent<MatchMakerAcceptScreen>(true) == null))
+                {
+                    return true;
+                }
+
+                __instance.LoadingComplete = true;
+                _skipped++;
+                if (_skipped == 1 || _skipped % 20 == 0)
+                {
+                    Plugin.Log("TEST deploy character: the 3D character of the deploy screen was not loaded (" + _skipped + "x) - ok.");
+                }
+
+                return false;
+            }
+            catch (Exception e)
+            {
+                Plugin.Trace("Deploy character skipping failed: " + e.Message);
+                return true;
+            }
+        }
 }

@@ -9,8 +9,8 @@ using EFT.Quests;
 using HarmonyLib;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
-using SPT.Reflection.Patching;
+using SPTushonka.Common.Http;
+using SPTushonka.Reflection.Patching;
 
 namespace Professional;
 
@@ -45,7 +45,7 @@ public class QuestStartItemsPatch : ModulePatch
             if (result != null && !result.Failed && !string.IsNullOrEmpty(questId))
             {
                 var body = JsonConvert.SerializeObject(new { QuestId = questId });
-                var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/quest/started", body));
+                var reply = await ProServer.Ask("/pro/quest/started", body);
             Professional.Core.Services.RaidService.RefreshSoon();
                 var count = (int?)reply["Count"] ?? 0;
                 if (!((bool?)reply["Ok"] ?? false))
@@ -152,7 +152,7 @@ public class QuestFinishRewardsPatch : ModulePatch
         {
             if (!result.Failed && !string.IsNullOrEmpty(questId))
             {
-                var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/quest/rewards", JsonConvert.SerializeObject(new { QuestId = questId })));
+                var reply = await ProServer.Ask("/pro/quest/rewards", JsonConvert.SerializeObject(new { QuestId = questId }));
             Professional.Core.Services.RaidService.RefreshSoon();
                 if (!((bool?)reply["Ok"] ?? false))
                 {
@@ -174,3 +174,99 @@ public class QuestFinishRewardsPatch : ModulePatch
         return result;
     }
 }
+
+#if SPT5
+/// <summary>SPT 5.0 (IL2CPP): a quest accepted in a raid hands its starting items over by message. The game's task is not replaced, the server is asked when it has finished.</summary>
+public class QuestStartItemsPatch5 : ModulePatch
+{
+    protected override MethodBase GetTargetMethod() => typeof(EFT.Quests.QuestControllerClient).GetMethod("AcceptQuest", new[] { typeof(Quest), typeof(bool) });
+
+    [PatchPostfix]
+    public static void Postfix(Quest quest, Il2CppSystem.Threading.Tasks.Task<OperationResult<EFT.InventoryLogic.QuestAcceptResult>> __result)
+    {
+        if (!Plugin.IsInRaid() || quest == null)
+        {
+            return;
+        }
+
+        var id = quest.Id.ToString();
+        Il2.Then(__result, result =>
+        {
+            if (!result.Failed)
+            {
+                Ask(id);
+            }
+        });
+    }
+
+    private static async void Ask(string questId)
+    {
+        try
+        {
+            var reply = await ProServer.Ask("/pro/quest/started", JsonConvert.SerializeObject(new { QuestId = questId }));
+            Professional.Core.Services.RaidService.RefreshSoon();
+            var count = (int?)reply["Count"] ?? 0;
+            if (!((bool?)reply["Ok"] ?? false))
+            {
+                Plugin.LogError("Starting items for quest " + questId + " not handed over: " + reply["Error"]);
+            }
+            else if (count > 0)
+            {
+                Plugin.Log("Quest " + questId + " started; " + count + " starting item(s) are in your messages.");
+                NotificationGate.Message("Quest started. Its items are in your messages (Read messages).");
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Quest starting items failed: " + e.Message);
+        }
+    }
+}
+
+/// <summary>SPT 5.0 (IL2CPP): a quest handed in during a raid gets its reward items from the server as a message (the game's own reward items are taken away by QuestRewardItemsPatch).</summary>
+public class QuestFinishRewardsPatch5 : ModulePatch
+{
+    protected override MethodBase GetTargetMethod() => typeof(EFT.Quests.QuestControllerClient).GetMethod("FinishQuest", new[] { typeof(Quest), typeof(bool) });
+
+    [PatchPostfix]
+    public static void Postfix(Quest quest, Il2CppSystem.Threading.Tasks.Task<OperationResult<EFT.InventoryLogic.ConditionalFinishResult<Quest>>> __result)
+    {
+        if (!Plugin.IsInRaid() || quest == null)
+        {
+            return;
+        }
+
+        var id = quest.Id.ToString();
+        Il2.Then(__result, result =>
+        {
+            if (!result.Failed)
+            {
+                Ask(id);
+            }
+        });
+    }
+
+    private static async void Ask(string questId)
+    {
+        try
+        {
+            var reply = await ProServer.Ask("/pro/quest/rewards", JsonConvert.SerializeObject(new { QuestId = questId }));
+            Professional.Core.Services.RaidService.RefreshSoon();
+            if (!((bool?)reply["Ok"] ?? false))
+            {
+                Plugin.LogError("Reward items for quest " + questId + " not handed over: " + reply["Error"]);
+                NotificationGate.Warn("The reward items of this quest could not be sent.");
+            }
+            else if (((int?)reply["Count"] ?? 0) > 0)
+            {
+                Plugin.Log("Quest " + questId + " handed in; " + reply["Count"] + " reward item(s) are in your messages.");
+                NotificationGate.Message("Quest handed in. The reward items are in your messages (Read messages).");
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Quest reward items failed: " + e.Message);
+        }
+    }
+}
+#endif

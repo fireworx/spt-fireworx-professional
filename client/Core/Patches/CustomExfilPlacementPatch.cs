@@ -11,7 +11,7 @@ using EFT.Interactive.SecretExfiltrations;
 using EFT.UI;
 using HarmonyLib;
 using JsonType;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 using Professional.Core.Services;
 using Professional.Shared.Data;
@@ -56,6 +56,9 @@ internal class CustomExfilPlacementPatch : ModulePatch
         _exfilPointsMissingLogged = false;
     }
 
+    /// <summary>5.0: the exit settings of the raid as the backend sent them (InitAllExfiltrationPoints): the entry points of the map are named there.</summary>
+    private static Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<BackendExitTriggerSettings> _backendExits;
+
     protected override MethodBase GetTargetMethod()
     {
         return AccessTools.Method(typeof(ExfiltrationController),
@@ -63,9 +66,10 @@ internal class CustomExfilPlacementPatch : ModulePatch
     }
 
     [PatchPostfix]
-    public static void Postfix(ExfiltrationController __instance, BackendExitTriggerSettings[] settings)
+    public static void Postfix(ExfiltrationController __instance, Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<BackendExitTriggerSettings> settings)
     {
         RaidInitCompletedThisRaid = true;
+        _backendExits = settings;
 
         if (ExtractsAppliedThisRaid && TransitsAppliedThisRaid)
         {
@@ -567,12 +571,28 @@ internal class CustomExfilPlacementPatch : ModulePatch
             eventsEnable = definition.Events
         };
 
+        // SPT 5.0: the template is a native point the game disabled ("no backend transit config"): the clone inherits the switched off
+        // behaviour and colliders, so entering never fired. Everything the trigger needs is switched on again, and the state is logged.
+        clone.enabled = true;
+        var all = clone.GetComponentsInChildren<Collider>(true);
+        foreach (var each in all)
+        {
+            each.enabled = true;
+            if (!each.gameObject.activeSelf)
+            {
+                each.gameObject.SetActive(true);
+            }
+        }
+
         var collider = clone.GetComponent<Collider>();
         if (collider != null)
         {
             collider.enabled = true;
             collider.isTrigger = true;
         }
+
+        ProCore.Log($"Transit clone '{definition.Identifier}': behaviour {(clone.enabled ? "on" : "off")}, " +
+            $"{all.Length} collider(s) on, root {(collider == null ? "none" : collider.GetType().Name + " trigger=" + collider.isTrigger + " layer=" + collider.gameObject.layer)}.");
 
         var templateCollider = template.GetComponent<Collider>();
         if (collider is BoxCollider box && templateCollider is BoxCollider templateBox)
@@ -712,6 +732,33 @@ internal class CustomExfilPlacementPatch : ModulePatch
             }
         }
 
+        if (eligible.Count == 0)
+        {
+            AddEntryPoints(eligible, template?.Settings?.EntryPoints);
+        }
+
+        // SPT 5.0: the points of the scene are not filled yet: the exit settings the backend sent for this raid name the entry points (all of them, the template's exit first)
+        var backend = 0;
+        if (eligible.Count == 0 && _backendExits != null)
+        {
+            foreach (var exit in _backendExits)
+            {
+                backend++;
+                if (exit != null && (template?.Settings?.Name == null || exit.Name == template.Settings.Name))
+                {
+                    AddEntryPoints(eligible, exit.EntryPoints);
+                }
+            }
+
+            if (eligible.Count == 0)
+            {
+                foreach (var exit in _backendExits)
+                {
+                    AddEntryPoints(eligible, exit?.EntryPoints);
+                }
+            }
+        }
+
         if (eligible.Count == 0 && template?.EligibleEntryPoints != null)
         {
             foreach (var entryPoint in template.EligibleEntryPoints)
@@ -732,7 +779,7 @@ internal class CustomExfilPlacementPatch : ModulePatch
         if (eligible.Count == 0)
         {
             ProCore.LogError(
-                $"BuildEligibleEntryPoints: resolved no entry points for '{definition.Identifier}'.");
+                $"BuildEligibleEntryPoints: resolved no entry points for '{definition.Identifier}' (template '{template?.Settings?.Name}', {backend} exit setting(s) of the backend).");
         }
 
         return eligible.ToArray();
@@ -814,12 +861,12 @@ internal class CustomExfilPlacementPatch : ModulePatch
                 continue;
             }
 
-            if (point.EligibleEntryPoints == null)
-            {
-                continue;
-            }
+            // SPT 5.0: at InitAllExfiltrationPoints the list of a point is still empty (and no player exists yet); its settings already name the entry points
+            var entries = point.EligibleEntryPoints != null && point.EligibleEntryPoints.Length > 0
+                ? point.EligibleEntryPoints.ToArray()
+                : (point.Settings.EntryPoints ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries);
 
-            foreach (var entry in point.EligibleEntryPoints)
+            foreach (var entry in entries)
             {
                 if (string.IsNullOrWhiteSpace(entry))
                 {
@@ -937,7 +984,8 @@ internal class CustomExfilPlacementPatch : ModulePatch
         var expectedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var setting in settings)
         {
-            if (!string.IsNullOrWhiteSpace(setting?.Name))
+            // SPT 5.0: the backend list holds only the extracts of PRO (PRO_...), not the native ones of the map, so they say nothing about the location
+            if (!string.IsNullOrWhiteSpace(setting?.Name) && !setting.Name.StartsWith("PRO_", StringComparison.OrdinalIgnoreCase))
             {
                 expectedNames.Add(setting.Name);
             }
@@ -970,14 +1018,15 @@ internal class CustomExfilPlacementPatch : ModulePatch
             }
         }
 
-        if (total == 0 || matched * 2 >= total)
+        // SPT 5.0: the backend list holds only a few entries (the extracts of PRO, by display name), not the exits of the map: it cannot tell the map
+        if (total == 0 || matched * 2 >= total || expectedNames.Count * 2 < total)
         {
             return false;
         }
 
         ProCore.LogError(
             $"LOCATION DESYNC DETECTED (issue 136): gameWorld.LocationId claims '{locationId}' but only " +
-            $"{matched}/{total} scene exfil points match that map's exit list " +
+            $"{matched}/{total} scene exfil points match that map's exit list [{string.Join(", ", expectedNames)}] " +
             $"(scene-only exits: {string.Join(", ", unmatched)}). Profi will NOT place custom " +
             "extracts/transits and will NOT hide native exits for this raid — all of the real map's " +
             "extracts stay available. Extract normally and report this raid (map shown may be wrong).");
@@ -1092,8 +1141,12 @@ internal class CustomExfilCleanupPatch : ModulePatch
         return AccessTools.Method(typeof(GameWorld), nameof(GameWorld.OnDestroy));
     }
 
+    // SPT 5.0 (IL2CPP): OnDestroy is a Unity message that the engine calls itself, a patch on it crashed the game when a raid map was loaded or left. The state is reset by Reset() when the
+    // game world is gone (Plugin.Tick), the patch is not enabled any more.
     [PatchPrefix]
-    private static void Prefix()
+    private static void Prefix() => Reset();
+
+    internal static void Reset()
     {
         CustomExfilPlacementPatch.TransitsAppliedThisRaid = false;
         CustomExfilPlacementPatch.ExtractsAppliedThisRaid = false;

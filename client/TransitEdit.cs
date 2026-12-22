@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 using EFT;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using UnityEngine;
 
 namespace Professional;
@@ -40,7 +40,7 @@ internal static class TransitEdit
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/transit/list", "{}"));
+            var reply = await ProServer.Ask("/pro/transit/list");
             var list = Read(reply);
             if (list != null)
             {
@@ -82,7 +82,7 @@ internal static class TransitEdit
         try
         {
             var body = new { Id = id, Needs = tpls.Select(t => new { Tpl = t, Count = 1 }).ToList() };
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/transit/needs", JsonConvert.SerializeObject(body)));
+            var reply = await ProServer.Ask("/pro/transit/needs", JsonConvert.SerializeObject(body));
             if ((bool?)reply["Ok"] ?? false)
             {
                 LastResult = "SAVED: the way needs " + (tpls.Count == 0 ? "nothing" : string.Join(", ", tpls.Select(FastTravel.ItemName)));
@@ -150,7 +150,7 @@ internal static class TransitEdit
         {
             var p = player.Position;
             var body = new { Id = id, Map = map, X = p.x, Y = p.y, Z = p.z, R = player.Transform.eulerAngles.y, Size = size };
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/transit/point", JsonConvert.SerializeObject(body)));
+            var reply = await ProServer.Ask("/pro/transit/point", JsonConvert.SerializeObject(body));
             Finish(reply, string.IsNullOrEmpty(id) ? "Free point added (" + size + " x " + size + " m)." : "Zone now " + size + " x " + size + " m.");
         }
         catch (Exception e)
@@ -185,6 +185,7 @@ internal static class TransitEdit
         {
             var t = transit;
             var ok = t.HasArrival && (!t.TwoWay || t.HasReturn);
+            var first = group.Rows.Count;
             group.Rows.Add(new MessagesPanel.Row { Label = "To " + FastTravel.MapName(t.Dest) + "   (" + t.Id + ")", Note = Status(t), Good = ok, NoBulk = true });
             group.Rows.Add(new MessagesPanel.Row
             {
@@ -198,28 +199,35 @@ internal static class TransitEdit
                 },
             });
             group.Rows.Add(SizeRow(player, t.Id, map, t.Size, "    its zone", done));
-            group.Rows.Add(new MessagesPanel.Row
+            var deleteRow = new MessagesPanel.Row { Label = "    delete it", Verb = "DELETE", NoBulk = true };
+            var own = group.Rows.Skip(first).ToList();
+            own.Add(deleteRow);
+            deleteRow.Act = async () =>
             {
-                Label = "    delete it" + (_deleteAsked == t.Id && Time.unscaledTime - _deleteAskedAt < 10f ? "   (press again to delete)" : ""),
-                Verb = "DELETE",
-                NoBulk = true,
-                Act = () =>
+                MessagesPanel.KeepAsIs(); // only the lines of this transit change (author 2026-12-13: a delete drew the whole menu anew)
+                if (_deleteAsked == t.Id && Time.unscaledTime - _deleteAskedAt < 10f)
                 {
-                    if (_deleteAsked == t.Id && Time.unscaledTime - _deleteAskedAt < 10f)
+                    _deleteAsked = null;
+                    if (await DeleteNow(t.Id))
                     {
-                        _deleteAsked = null;
-                        Delete(t.Id, done);
+                        own.ForEach(MessagesPanel.DropRow);
                     }
                     else
                     {
-                        _deleteAsked = t.Id;
-                        _deleteAskedAt = Time.unscaledTime;
-                        NotificationGate.Warn("Press DELETE again within 10 seconds to delete the transit to " + FastTravel.MapName(t.Dest) + ".");
+                        MessagesPanel.SetLabel(deleteRow, "    delete it");
                     }
+                }
+                else
+                {
+                    _deleteAsked = t.Id;
+                    _deleteAskedAt = Time.unscaledTime;
+                    MessagesPanel.SetLabel(deleteRow, "    delete it   (press again to delete)");
+                    NotificationGate.Warn("Press DELETE again within 10 seconds to delete the transit to " + FastTravel.MapName(t.Dest) + ".");
+                }
 
-                    return Task.FromResult(false);
-                },
-            });
+                return false;
+            };
+            group.Rows.Add(deleteRow);
         }
 
         foreach (var transit in all.Where(t => string.Equals(t.Dest, map, StringComparison.OrdinalIgnoreCase)).OrderBy(t => t.Map))
@@ -271,7 +279,7 @@ internal static class TransitEdit
         try
         {
             var body = new { Id = id, Map = map, Dest = dest, X = at.x, Y = at.y, Z = at.z, R = rot, TwoWay = twoWay };
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/transit/set", JsonConvert.SerializeObject(body)));
+            var reply = await ProServer.Ask("/pro/transit/set", JsonConvert.SerializeObject(body));
             Finish(reply, "Transit moved: " + FastTravel.MapName(map) + " to " + FastTravel.MapName(dest) + ".");
         }
         catch (Exception e)
@@ -289,7 +297,7 @@ internal static class TransitEdit
         {
             var p = player.Position;
             var body = new { Id = id, Map = map, Dest = dest, X = p.x, Y = p.y, Z = p.z, R = player.Transform.eulerAngles.y, TwoWay = twoWay };
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/transit/set", JsonConvert.SerializeObject(body)));
+            var reply = await ProServer.Ask("/pro/transit/set", JsonConvert.SerializeObject(body));
             Finish(reply, (string.IsNullOrEmpty(id) ? "Transit made" : "Transit moved") + ": " + FastTravel.MapName(map) + " to " + FastTravel.MapName(dest) + (twoWay ? " (two ways)" : " (one way)") + ".");
         }
         catch (Exception e)
@@ -318,7 +326,7 @@ internal static class TransitEdit
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/debugtravel/list", "{}"));
+            var reply = await ProServer.Ask("/pro/debugtravel/list");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 return;
@@ -348,7 +356,7 @@ internal static class TransitEdit
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/transit/spawns", "{}"));
+            var reply = await ProServer.Ask("/pro/transit/spawns");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 return;
@@ -390,7 +398,7 @@ internal static class TransitEdit
                 // only a way that starts at this very point is changed; else a new one is made (several ways between two maps, author 2026-12-05)
                 var existing = WayAt(from, to, leave);
                 var end = new { X = arrive.x, Y = arrive.y, Z = arrive.z, R = arriveRot, Random = random };
-                var set = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/transit/set", JsonConvert.SerializeObject(new { Id = existing?.Id ?? "", Map = from, Dest = to, X = leave.x, Y = leave.y, Z = leave.z, R = leaveRot, TwoWay = twoWay, Arrival = end })));
+                var set = await ProServer.Ask("/pro/transit/set", JsonConvert.SerializeObject(new { Id = existing?.Id ?? "", Map = from, Dest = to, X = leave.x, Y = leave.y, Z = leave.z, R = leaveRot, TwoWay = twoWay, Arrival = end }));
                 if (!((bool?)set["Ok"] ?? false))
                 {
                     LastResult = "NOT saved: " + FastTravel.MapName(from) + " > " + FastTravel.MapName(to) + ": " + (string)set["Error"];
@@ -435,7 +443,7 @@ internal static class TransitEdit
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/network/reset", "{}"));
+            var reply = await ProServer.Ask("/pro/network/reset");
             if (reply.Value<bool?>("Ok") == true)
             {
                 LastResult = reply.Value<string>("Message") ?? "The default network is back.";
@@ -457,11 +465,28 @@ internal static class TransitEdit
     }
 
     /// <summary>Deletes the way of a transit (its point stays free), or with withPoint the point too; the id of a free point removes that.</summary>
+    /// <summary>Deletes the transit and tells whether the server took it (the debug menu then takes out only its lines).</summary>
+    private static async Task<bool> DeleteNow(string id)
+    {
+        try
+        {
+            var reply = await ProServer.Ask("/pro/transit/delete", JsonConvert.SerializeObject(new { Id = id, WithPoint = false }));
+            Finish(reply, id.StartsWith("SPOT_", StringComparison.Ordinal) ? "Point removed." : "Transit deleted, its point stays.");
+            return (bool?)reply["Ok"] ?? false;
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Transits: " + e);
+            NotificationGate.Warn("The transit could not be deleted (see the log).");
+            return false;
+        }
+    }
+
     internal static async void Delete(string id, Action done, bool withPoint = false)
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/transit/delete", JsonConvert.SerializeObject(new { Id = id, WithPoint = withPoint })));
+            var reply = await ProServer.Ask("/pro/transit/delete", JsonConvert.SerializeObject(new { Id = id, WithPoint = withPoint }));
             Finish(reply, id.StartsWith("SPOT_", StringComparison.Ordinal) ? "Point removed." : withPoint ? "Transit and point deleted." : "Transit deleted, its point stays.");
         }
         catch (Exception e)
@@ -479,7 +504,7 @@ internal static class TransitEdit
         {
             var p = player.Position;
             var body = new { From = from, To = to, X = p.x, Y = p.y, Z = p.z, R = player.Transform.eulerAngles.y };
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/transit/arrival", JsonConvert.SerializeObject(body)));
+            var reply = await ProServer.Ask("/pro/transit/arrival", JsonConvert.SerializeObject(body));
             Finish(reply, "Arrival set: the way from " + FastTravel.MapName(from) + " ends here.");
         }
         catch (Exception e)

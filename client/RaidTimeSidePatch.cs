@@ -2,7 +2,7 @@
 using System.Text.RegularExpressions;
 using EFT;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 
 namespace Professional;
 
@@ -12,7 +12,7 @@ namespace Professional;
 /// </summary>
 internal class RaidTimeSidePatch : ModulePatch
 {
-    protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(SPT.Common.Http.RequestHandler), "PostJson", new[] { typeof(string), typeof(string) });
+    protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(SPTushonka.Common.Http.RequestHandler), "PostJson", new[] { typeof(string), typeof(string) });
 
     [PatchPrefix]
     private static void Prefix(string __0, ref string __1)

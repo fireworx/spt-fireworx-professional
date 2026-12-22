@@ -101,7 +101,7 @@ internal static class QuestNotify
                 return;
             }
 
-            if (!ReferenceEquals(world, _world))
+            if (!Il2.Same(world, _world))
             {
                 _world = world;
                 Told.Clear();

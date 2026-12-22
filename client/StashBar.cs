@@ -59,7 +59,7 @@ internal static class StashBar
         {
             Hide();
             var font = panel._containerName;
-            _bar = new GameObject("ProStashBar", typeof(RectTransform));
+            _bar = Il2.Go("ProStashBar", typeof(RectTransform));
             var rect = (RectTransform)_bar.transform;
             rect.SetParent(panel.transform, false);
             rect.anchorMin = new Vector2(0f, 1f);
@@ -91,7 +91,7 @@ internal static class StashBar
 
     private static void AddButton(RectTransform bar, TextMeshProUGUI font, string text, Action click, float from, float to)
     {
-        var go = new GameObject(text, typeof(RectTransform));
+        var go = Il2.Go(text, typeof(RectTransform));
         go.transform.SetParent(bar, false);
         var place = (RectTransform)go.transform;
         place.anchorMin = new Vector2(from, 0f);
@@ -104,7 +104,7 @@ internal static class StashBar
         button.targetGraphic = image;
         button.onClick.AddListener(() => click());
 
-        var label = new GameObject("Label", typeof(RectTransform)).AddComponent<TextMeshProUGUI>();
+        var label = Il2.Go("Label", typeof(RectTransform)).AddComponent<TextMeshProUGUI>();
         label.transform.SetParent(go.transform, false);
         if (font != null)
         {

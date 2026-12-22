@@ -22,11 +22,9 @@ public sealed class WishCraftEntry
     public int Count { get; set; }
 }
 
-public sealed class WishCraftResponse
+public sealed class WishCraftResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public List<WishCraftEntry> Crafts { get; set; } = [];
-    public string? Error { get; set; }
 }
 
 /// <summary>
@@ -80,8 +78,7 @@ public static class ProWishCraft
             var pmc = profiles.GetPmcProfile(sessionId);
             if (pmc == null)
             {
-                response.Error = "No profile";
-                return response;
+                return response.NoProfile();
             }
 
             lock (Lock)
@@ -93,8 +90,7 @@ public static class ProWishCraft
         }
         catch (Exception e)
         {
-            ProLog.Error("wish crafts", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("wish crafts", e);
         }
 
         return response;
@@ -135,8 +131,7 @@ public static class ProWishCraft
         }
         catch (Exception e)
         {
-            ProLog.Error("wish crafts", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("wish crafts", e);
         }
 
         return response;

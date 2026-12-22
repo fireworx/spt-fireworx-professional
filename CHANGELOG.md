@@ -1,5 +1,38 @@
 # Changelog
 
+## 3.0.0
+
+**The version for SPT 5.0.** It does not run on SPT 4.1.x; for that, 2.2.0 stays available.
+
+**Note when updating:** move your character with the transfer: in 4.1.6 (PROFESSIONAL 2.2.0) mod settings, section
+Transfer, EXPORT; copy the file into the folder `import` of the server mod in the 5.0 installation and press IMPORT
+there. Stash, worn gear, hideout levels, key ring and rented stashes come along. Quests do not (the questlines are
+arranged differently in 5.0), nor do level, skills and trader standing. The maps are not shipped: the first time you
+enter a map it is drawn by itself, which takes a minute or more; mouse and keys are locked meanwhile and you cannot be hurt.
+
+### New
+- **Own maps:** world map and raid map are drawn from the game itself. Dynamic Maps is not needed any more.
+- **Raid map** (key M): the map of the place with its floors following you, exits, traders, hideout, quest items and
+  your markers; outside under fog, inside the live floor plans.
+- **Start screen:** START, mod settings and autostart; no side, map, ready or profile and mode screen. A briefing with
+  your quests stands in place of the loading screen.
+- **Original questline of 5.0:** the main story steps stand under their chapter.
+- **Transfer:** import of a character exported with 2.2.0.
+- **Stash:** SORT and Tidy up sort inside the containers too; *don't touch* (key T) keeps an item and its contents
+  where they are.
+- **Bots:** Bot Difficulty, a weekly boss per map, single scavs instead of waves.
+- **Immersion:** free look up to 100 degrees.
+- **Less clutter:** every item counts as examined; Arena items are no loot any more (GP coins and Lega Medals stay).
+- **Overlap check:** the start screen shows which places of the game another mod changes too, with DETAILS.
+
+### Changed
+- Incompatible mods are named in a warning, START is no longer locked.
+- The map case is gone, the maps need no map item any more.
+
+### Not in yet
+- The connections to Terminal and Icebreaker come in the next updates.
+- Fika is not supported on 5.0 yet.
+
 ## 2.2.0
 
 **Note when updating:** this release brings the **export** for the move to the SPT 5.0 version of PROFESSIONAL: mod

@@ -61,10 +61,8 @@ public sealed class BoardRequest : SPTarkov.Server.Core.Models.Utils.IRequestDat
     public string Stash { get; set; } = "";
 }
 
-public sealed class BoardResponse
+public sealed class BoardResponse : ProResponse
 {
-    public bool Ok { get; set; }
-    public string? Error { get; set; }
     public string? Message { get; set; }
     public int Intelligence { get; set; }
     /// <summary>The raid time of the profile in hours (the slots' ReadyAt is on the same clock).</summary>

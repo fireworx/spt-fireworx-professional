@@ -3,7 +3,7 @@ using System.Reflection;
 using EFT;
 using EFT.Game.Spawning;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 using Professional.Core.Services;
 

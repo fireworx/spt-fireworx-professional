@@ -9,7 +9,7 @@ using EFT.InventoryLogic;
 using EFT.UI;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using UnityEngine;
 
 namespace Professional;
@@ -40,25 +40,6 @@ public static class StandsWindow
     {
         var spaced = Regex.Replace(slot.Replace('_', ' '), "([a-z])([A-Z0-9])", "$1 $2");
         return spaced.Length == 0 ? slot : char.ToUpperInvariant(spaced[0]) + spaced.Substring(1);
-    }
-
-    private static Item Make(string tpl, int count)
-    {
-        try
-        {
-            var item = Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), tpl, null);
-            if (count > 1)
-            {
-                item.StackObjectsCount = count;
-            }
-
-            return item;
-        }
-        catch (Exception e)
-        {
-            Plugin.LogError("Stands: no item for " + tpl + ": " + e.Message);
-            return null;
-        }
     }
 
     /// <summary>"  lvl 42 Name" for a dog tag item the player carries (read from its component), else "".</summary>
@@ -99,7 +80,7 @@ public static class StandsWindow
         var inside = (int)entry["Inside"];
         var name = item != null ? item.ShortName.Localized() : (string)entry["Tpl"];
         var holder = (string)entry["InTpl"];
-        var holderItem = string.IsNullOrEmpty(holder) ? null : Make(holder, 1);
+        var holderItem = string.IsNullOrEmpty(holder) ? null : ItemTile.FromTpl(holder, 1);
         var level = (int?)entry["Level"] ?? 0;
         var tag = level > 0 ? "  lvl " + level + (string.IsNullOrEmpty((string)entry["Nick"]) ? "" : " " + Shorten((string)entry["Nick"])) : "";
         return name + tag + (count > 1 ? "  x" + count : "") + (inside > 0 ? "  (+" + inside + " parts/contents)" : "")
@@ -123,7 +104,7 @@ public static class StandsWindow
             }
 
             var ask = new JObject { ["Carried"] = new JArray(carried.Select(c => new JObject { ["Id"] = c.Id.ToString(), ["Tpl"] = c.TemplateId.ToString() })) };
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/stands/info", ask.ToString(Formatting.None)));
+            var reply = await ProServer.Ask("/pro/stands/info", ask.ToString(Formatting.None));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Stands failed: " + reply["Error"]);
@@ -160,7 +141,7 @@ public static class StandsWindow
                     var heldList = slot["Held"] as JArray ?? new JArray();
                     foreach (var held in heldList)
                     {
-                        var item = Make((string)held["Tpl"], (int)held["Count"]);
+                        var item = ItemTile.FromTpl((string)held["Tpl"], (int)held["Count"]);
                         var heldId = (string)held["Id"];
                         group.Frame = new Color32(120, 205, 120, 255);
                         group.Rows.Add(new MessagesPanel.Row
@@ -184,7 +165,7 @@ public static class StandsWindow
                                 continue;
                             }
 
-                            var item = Make((string)entry["Tpl"], (int)entry["Count"]);
+                            var item = ItemTile.FromTpl((string)entry["Tpl"], (int)entry["Count"]);
                             var rid = (string)id;
                             any = true;
                             group.Rows.Add(new MessagesPanel.Row
@@ -249,7 +230,7 @@ public static class StandsWindow
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/stands/" + route, JsonConvert.SerializeObject(body)));
+            var reply = await ProServer.Ask("/pro/stands/" + route, JsonConvert.SerializeObject(body));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Stands " + route + " failed: " + reply["Error"]);
@@ -267,7 +248,7 @@ public static class StandsWindow
         }
     }
 
-    private static async Task<bool> PutCarried(int area, string slot, Item item, string name)
+    internal static async Task<bool> PutCarried(int area, string slot, Item item, string name, int? x = null, int? y = null, bool vertical = false)
     {
         var guarded = false;
         try
@@ -303,7 +284,14 @@ public static class StandsWindow
             }
 
             var body = new JObject { ["Area"] = area, ["Slot"] = slot, ["Items"] = flat };
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/stands/put", body.ToString(Formatting.None)));
+            if (x != null && y != null)
+            {
+                body["X"] = x.Value;
+                body["Y"] = y.Value;
+                body["Vertical"] = vertical;
+            }
+
+            var reply = await ProServer.Ask("/pro/stands/put", body.ToString(Formatting.None));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Stands put (carried) failed: " + reply["Error"]);
@@ -338,7 +326,8 @@ public static class StandsWindow
         }
     }
 
-    private static Task<bool> Put(int area, string slot, string id, string name) => Post("put", new { Area = area, Slot = slot, Id = id }, "Could not place " + name);
+    internal static Task<bool> Put(int area, string slot, string id, string name, int? x = null, int? y = null, bool vertical = false) =>
+        Post("put", x != null && y != null ? (object)new { Area = area, Slot = slot, Id = id, X = x, Y = y, Vertical = vertical } : new { Area = area, Slot = slot, Id = id }, "Could not place " + name);
 
-    private static Task<bool> Take(int area, string slot, string id, string name) => Post("take", new { Area = area, Slot = slot, Id = id }, "Could not take " + name + " out");
+    internal static Task<bool> Take(int area, string slot, string id, string name) => Post("take", new { Area = area, Slot = slot, Id = id }, "Could not take " + name + " out");
 }

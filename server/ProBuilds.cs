@@ -59,10 +59,8 @@ public sealed class WeaponQuest
     public List<string> Limits { get; set; } = [];
 }
 
-public sealed class AssembleResponse
+public sealed class AssembleResponse : ProResponse
 {
-    public bool Ok { get; set; }
-    public string? Error { get; set; }
     public int Attached { get; set; }
     public int Kept { get; set; }
     public int Removed { get; set; }
@@ -71,12 +69,10 @@ public sealed class AssembleResponse
     public List<string> Missing { get; set; } = [];
 }
 
-public sealed class BuildsResponse
+public sealed class BuildsResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public List<BuildInfo> Builds { get; set; } = [];
     public List<WeaponQuest> Quests { get; set; } = [];
-    public string? Error { get; set; }
 }
 
 /// <summary>
@@ -113,8 +109,7 @@ public static class ProBuilds
         }
         catch (Exception e)
         {
-            ProLog.Error("builds", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("builds", e);
         }
 
         return response;
@@ -259,7 +254,7 @@ public static class ProBuilds
                 weaponQuests.Add(new WeaponQuest
                 {
                     Id = quest.Id.ToString(),
-                    Name = quest.QuestName ?? quest.Id.ToString(),
+                    Name = quest.Name ?? quest.Id.ToString(),
                     TraderId = quest.TraderId.ToString(),
                     Weapons = weapons,
                     Parts = (condition.ContainsItems ?? []).GroupBy(x => x).Select(g => new BuildPart { Tpl = g.Key, Need = g.Count() }).ToList(),
@@ -459,8 +454,7 @@ public static class ProBuilds
         }
         catch (Exception e)
         {
-            ProLog.Error("builds assemble", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("builds assemble", e);
         }
 
         return response;

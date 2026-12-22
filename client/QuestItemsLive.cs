@@ -61,7 +61,7 @@ internal static class QuestItemsLive
             {
                 foreach (var condition in quest.GetConditions<ConditionFindItem>(EQuestStatus.AvailableForFinish))
                 {
-                    if (quest.CompletedConditions.Contains(condition.id) || (quest.ProgressCheckers.TryGetValue(condition, out var checker) && checker.Test()))
+                    if (quest.CompletedConditions.Contains(condition) || (quest.ProgressCheckers.TryGetValue(condition, out var checker) && checker.Test()))
                     {
                         continue;
                     }

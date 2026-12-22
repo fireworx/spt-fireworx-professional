@@ -3,7 +3,7 @@ using System.Linq;
 using System.Reflection;
 using EFT;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 
 namespace Professional;
 
@@ -44,12 +44,12 @@ internal class NoInventoryAnimationPatch : ModulePatch
 /// </summary>
 internal class NoFireInInventoryPatch : ModulePatch
 {
-    private static FieldInfo _player;
+    private static Acc _player;
 
     protected override MethodBase GetTargetMethod()
     {
         var type = AccessTools.Inner(typeof(Player), "FirearmController") ?? throw new Exception("Player.FirearmController not found");
-        _player = AccessTools.Field(type, "_player") ?? throw new Exception("FirearmController._player not found");
+        _player = Acc.Of(type, "_player") ?? throw new Exception("FirearmController._player not found"); // SPT 5.0: an interop property
         return AccessTools.Method(type, "SetTriggerPressed");
     }
 
@@ -95,7 +95,7 @@ internal class NoFireInInventoryPatch : ModulePatch
     private static float _logged, _loggedHeal;
 
     [PatchPrefix]
-    private static bool Prefix(object __instance, bool pressed)
+    private static bool Prefix(Player.FirearmController __instance, bool pressed)
     {
         // no shot while a treatment is under way (author 2026-11-25); the cancel key (Heal Cancel Key, R) stops it
         if (pressed && SoftcoreWait.Busy && _player.GetValue(__instance) is Player healing && healing.IsYourPlayer)

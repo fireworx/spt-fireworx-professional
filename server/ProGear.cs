@@ -34,10 +34,9 @@ public sealed class GearSyncRequest : IRequestData
     public List<SPTarkov.Server.Core.Models.Eft.Common.Tables.Item>? Items { get; set; }
 }
 
-public sealed class GearMoveResponse
+public sealed class GearMoveResponse : ProResponse
 {
-    public bool Ok { get; set; }
-    public string? Error { get; set; }
+
 }
 
 /// <summary>
@@ -47,6 +46,27 @@ public sealed class GearMoveResponse
 /// </summary>
 public static class ProGear
 {
+    /// <summary>The place of the item as the client sent it (a JSON number or object) in the form SPT 5.0 wants: a grid place or the index of a cartridge stack.</summary>
+    private static SPTarkov.Server.Core.Models.Eft.Common.Tables.ItemLocationOrIndex? AsLocation(object? raw)
+    {
+        switch (raw)
+        {
+            case null:
+                return null;
+            case SPTarkov.Server.Core.Models.Eft.Common.Tables.ItemLocation place:
+                return new SPTarkov.Server.Core.Models.Eft.Common.Tables.ItemLocationOrIndex(place);
+            case int index:
+                return new SPTarkov.Server.Core.Models.Eft.Common.Tables.ItemLocationOrIndex(index);
+            case System.Text.Json.JsonElement element when element.ValueKind == System.Text.Json.JsonValueKind.Number:
+                return new SPTarkov.Server.Core.Models.Eft.Common.Tables.ItemLocationOrIndex(element.GetInt32());
+            case System.Text.Json.JsonElement element when element.ValueKind == System.Text.Json.JsonValueKind.Object:
+                var parsed = System.Text.Json.JsonSerializer.Deserialize<SPTarkov.Server.Core.Models.Eft.Common.Tables.ItemLocation>(element.GetRawText());
+                return parsed == null ? null : new SPTarkov.Server.Core.Models.Eft.Common.Tables.ItemLocationOrIndex(parsed);
+            default:
+                return null;
+        }
+    }
+
     public static GearMoveResponse Move(MongoId sessionId, GearMoveRequest request, ProfileHelper profiles)
     {
         var response = new GearMoveResponse();
@@ -81,7 +101,7 @@ public static class ProGear
             {
                 var index = items.FindIndex(x => x.Id.ToString() == step.Item);
                 var old = items[index];
-                items[index] = old with { ParentId = step.ToId, SlotId = step.Container, Location = step.Location };
+                items[index] = old with { ParentId = step.ToId, SlotId = step.Container, Location = AsLocation(step.Location) };
                 ProLog.Info("Gear move: " + step.Item + " (" + old.Template + ") from " + (old.SlotId ?? "?") + " to " + step.Container + " of " + step.ToId + ".");
             }
 
@@ -89,8 +109,7 @@ public static class ProGear
         }
         catch (Exception e)
         {
-            ProLog.Error("gear move", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("gear move", e);
         }
 
         return response;
@@ -152,8 +171,7 @@ public static class ProGear
         }
         catch (Exception e)
         {
-            ProLog.Error("gear sync", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("gear sync", e);
         }
 
         return response;
@@ -180,8 +198,7 @@ public static class ProGear
         }
         catch (Exception e)
         {
-            ProLog.Error("gear pin", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("gear pin", e);
         }
 
         return response;

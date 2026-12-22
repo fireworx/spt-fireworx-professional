@@ -4,13 +4,13 @@ using System.IO;
 using System.Linq;
 using BepInEx.Bootstrap;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 
 namespace Professional;
 
 /// <summary>
 /// Mods that do not work together with this one (author 2026-11-29): client plugins are looked for here, server mods are asked from the server. While one is installed the start screen names it
-/// and its START does nothing. Nothing of the other mod is touched.
+/// in a window and a red line (since 2026-12-22 START works, the hint is enough). Nothing of the other mod is touched.
 /// </summary>
 internal static class Incompatible
 {
@@ -64,9 +64,9 @@ internal static class Incompatible
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/incompatible", "{}"));
+            var reply = await ProServer.Ask("/pro/incompatible");
             // once at the start of the game: a raid that never ended gives back to the stash what left it (author 2026-11-30)
-            var ledger = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/raidledger/start", "{}"));
+            var ledger = await ProServer.Ask("/pro/raidledger/start");
             if (((int?)ledger["Restored"] ?? 0) > 0)
             {
                 Plugin.Log("TEST raid ledger: " + ledger["Restored"] + " thing(s) of the unfinished raid are back in the stash - ok.");
@@ -74,6 +74,11 @@ internal static class Incompatible
             }
 
             _server = (reply["Mods"] as JArray ?? new JArray()).Select(m => (string)m).ToList();
+            PatchOverlap.Server = (reply["Overlaps"] as JArray ?? new JArray()).Select(m => "server: " + (string)m).ToList();
+            foreach (var line in PatchOverlap.Server)
+            {
+                Plugin.Log("TEST patch overlap: " + line);
+            }
             if (_server.Count > 0)
             {
                 Plugin.Log("TEST incompatible: the server has " + string.Join("; ", _server) + " - ok.");

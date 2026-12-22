@@ -7,6 +7,8 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
+using Grid = EFT.InventoryLogic.Grid;
+
 namespace Professional;
 
 /// <summary>Smaller parts of the window (author 2026-12-05): the cases inside the searched grids, the number to split off and the marker button over the loot.</summary>
@@ -81,7 +83,7 @@ public static partial class VStash
             return;
         }
 
-        if (_stash == null || _busy || ReferenceEquals(Singleton<GameWorld>.Instance, _openedIn))
+        if (_stash == null || _busy || Il2.Same(Singleton<GameWorld>.Instance, _openedIn))
         {
             return;
         }
@@ -105,7 +107,7 @@ public static partial class VStash
         Wished.Clear();
         if (Alive)
         {
-            RedrawItems();
+            MarksFollow(_ => true); // only the marks, in place
         }
     }
 
@@ -128,7 +130,7 @@ public static partial class VStash
     private static async void AskSplit(Item item, ItemAddress to)
     {
         var at = Input.mousePosition;
-        Redraw();
+        SpringBack();
         await System.Threading.Tasks.Task.Delay(150);
         OpenSplitAmount(item, to, at);
     }
@@ -154,7 +156,12 @@ public static partial class VStash
         MessagesPanel.Vertical(menu, 6f, new RectOffset(10, 10, 10, 10));
         menu.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
         menu.sizeDelta = new Vector2(250f, 0f);
-        MessagesPanel.Text(menu, "SPLIT OFF  (of " + item.StackObjectsCount + ")", 18f, MessagesPanel.Gold, true);
+        // a stack of uses (a Grizzly 3 x 1800 is one item, author 2026-12-12: "Shift + drag to split did not work") splits off full ones
+        // an item of uses that is no stack (a fuel tank, a medkit) is never split by the game (author 2026-12-13: Shift + drag of a merged fuel tank made an empty new tank and took nothing off): only full ones come off it
+        var usesItem = !Stacks(item) && UsesOf(item, out _, out _);
+        var full = usesItem || item.StackObjectsCount <= 1 ? FullOnes(item) : 0;
+        var of = full > 1 ? full : usesItem ? 1 : item.StackObjectsCount;
+        MessagesPanel.Text(menu, "SPLIT OFF  (of " + of + ")", 18f, MessagesPanel.Gold, true);
 
         var holder = MessagesPanel.Node(menu, "number");
         var size = holder.gameObject.AddComponent<LayoutElement>();
@@ -173,7 +180,7 @@ public static partial class VStash
         input.textComponent = text;
         input.targetGraphic = back;
         input.contentType = TMP_InputField.ContentType.IntegerNumber;
-        input.text = Mathf.Max(1, item.StackObjectsCount / 2).ToString();
+        input.text = Mathf.Max(1, of / 2).ToString();
 
         async void Go()
         {
@@ -184,7 +191,13 @@ public static partial class VStash
 
             CloseMenu();
             var controller = ControllerFor(item, to);
-            if (count >= item.StackObjectsCount)
+            if (full > 1 && count < full)
+            {
+                await TakeUses(item, count, to);
+                return;
+            }
+
+            if (count >= of || usesItem)
             {
                 await RunMove("move " + item.ShortName.Localized(), item, to, controller);
                 return;
@@ -196,6 +209,7 @@ public static partial class VStash
         input.onSubmit.AddListener(_ => Go());
         MessagesPanel.Button(menu, "SPLIT", Go, true, 230f, false);
         MessagesPanel.Button(menu, "CANCEL", CloseMenu, true, 230f, false);
+        PlaceMenu(menu, item.Id); // at the tile of the stack that is split (author 2026-12-12)
         input.ActivateInputField();
     }
 
@@ -233,11 +247,21 @@ public static partial class VStash
             row.anchoredPosition = Vector2.zero;
             row.sizeDelta = new Vector2(260f, 42f);
         }
+        TMPro.TextMeshProUGUI label = null;
         MessagesPanel.Button(row, loot ? (there ? "REMOVE LOOT MARKER" : "MARK LOOT") : (there ? "REMOVE POI" : "MARK POI"), () =>
         {
             ProMarkers.LootScreen = loot;
             ProMarkers.Toggle();
-            Redraw();
+            there = !there;
+            if (label != null)
+            {
+                label.text = loot ? (there ? "REMOVE LOOT MARKER" : "MARK LOOT") : (there ? "REMOVE POI" : "MARK POI"); // only the words of the button change
+            }
+            else
+            {
+                Redraw();
+            }
         }, true, 260f, false);
+        label = row.childCount > 0 ? row.GetChild(row.childCount - 1).GetComponentInChildren<TMPro.TextMeshProUGUI>() : null;
     }
 }

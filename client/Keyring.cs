@@ -10,7 +10,7 @@ using EFT.InventoryLogic;
 using HarmonyLib;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using UnityEngine;
 
 namespace Professional;
@@ -58,13 +58,27 @@ public static class Keyring
         return KeyMapCodes.TryGetValue(tpl, out var code) ? code : null;
     }
 
+    /// <summary>A door was seen: the map of its key is known now, the labels are read again.</summary>
+    internal static void MapCodesChanged()
+    {
+        if (_mapCodesAsked)
+        {
+            _ = LoadMapCodes();
+        }
+    }
+
     private static async Task LoadMapCodes()
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/keys", OwnedBody()));
+            var reply = await ProServer.Ask("/pro/keys", OwnedBody());
             foreach (var map in reply["Maps"] as JArray ?? new JArray())
             {
+                if ((string)map["Id"] == "unknown")
+                {
+                    continue; // no door of it seen yet: no map on the key (author 2026-12-14)
+                }
+
                 var code = CodeOfMap((string)map["Id"], (string)map["Name"]);
                 foreach (var key in map["Keys"] as JArray ?? new JArray())
                 {
@@ -78,7 +92,7 @@ public static class Keyring
                 }
             }
 
-            VStash.Redraw();
+            VStash.TilesFollow(i => KeyMapCodes.ContainsKey(i.TemplateId.ToString())); // only the keys get their label
         }
         catch (Exception e)
         {
@@ -87,7 +101,7 @@ public static class Keyring
         }
     }
 
-    internal static KeyComponent KeyOf(EFT.InventoryLogic.Item item) => item == null ? null : item.GetItemComponent<KeyComponent>() ?? item.GetItemComponent<KeycardComponent>()?.Key;
+    internal static KeyComponent KeyOf(EFT.InventoryLogic.Item item) => item == null ? null : item.Comp<KeyComponent>() ?? item.Comp<KeycardComponent>()?.Key;
 
     private sealed class Slot
     {
@@ -201,17 +215,6 @@ public static class Keyring
         }
     }
 
-    private static Item MakeItem(string tpl)
-    {
-        try
-        {
-            return Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), tpl, null);
-        }
-        catch (Exception)
-        {
-            return null;
-        }
-    }
 
     private static void Apply(JArray ring)
     {
@@ -220,7 +223,7 @@ public static class Keyring
         foreach (var entry in ring ?? new JArray())
         {
             var tpl = (string)entry["Tpl"];
-            var item = MakeItem(tpl);
+            var item = ItemTile.FromTpl(tpl);
             var component = Keyring.KeyOf(item);
             if (component == null)
             {
@@ -240,7 +243,7 @@ public static class Keyring
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/keyring/list", "{}"));
+            var reply = await ProServer.Ask("/pro/keyring/list");
             if ((bool?)reply["Ok"] ?? false)
             {
                 _places = (int?)reply["Places"] ?? 3;
@@ -299,7 +302,7 @@ public static class Keyring
         for (var t = target?.GetType(); t != null; t = t.BaseType)
         {
             var flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
-            var field = t.GetField(name, flags);
+            var field = Acc.Of(t, name);
             if (field != null)
             {
                 return field.GetValue(target);
@@ -323,7 +326,7 @@ public static class Keyring
     private static void SetMember(object target, string name, object value)
     {
         var flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-        var field = target.GetType().GetField(name, flags);
+        var field = Acc.Of(target.GetType(), name);
         if (field != null)
         {
             field.SetValue(target, value);
@@ -337,25 +340,24 @@ public static class Keyring
     /// The game's own unlock action starts a door interaction that works with the key item (which a ring key does not have in any inventory) and
     /// leaves the player stuck in it. For a door that is opened by a ring key the action is replaced by one that unlocks the door directly.
     /// </summary>
-    public static void AddPost(GamePlayerOwner owner, WorldInteractiveObject worldInteractiveObject, System.Collections.IList actions)
+    public static void AddPost(GamePlayerOwner owner, WorldInteractiveObject worldInteractiveObject, Il2CppSystem.Collections.Generic.List<EFT.UI.InteractionAction> actions)
     {
         try
         {
-            if (_ringDoor == null || !ReferenceEquals(_ringDoor, worldInteractiveObject) || actions == null || actions.Count == 0)
+            if (_ringDoor == null || !Il2.Same(_ringDoor, worldInteractiveObject) || actions == null || actions.Count == 0)
             {
                 return;
             }
 
-            var index = actions.Count - 1;
-            var last = actions[index];
-            if (!(Member(last, "Name") is string name) || name != "Unlock")
+            var last = actions[actions.Count - 1];
+            if (last == null || last.Name != "Unlock")
             {
                 return;
             }
 
+            // SPT 5.0 (IL2CPP): the list and the actions are the game's own objects, the action is turned into a delegate of the game
             Action unlock = () => RingUnlock(worldInteractiveObject, owner);
-            SetMember(last, "Action", unlock);
-            actions[index] = last;
+            last.Action = Il2CppInterop.Runtime.DelegateSupport.ConvertDelegate<Il2CppSystem.Action>(unlock);
         }
         catch (Exception e)
         {
@@ -388,9 +390,19 @@ public static class Keyring
             // unlocking takes a moment, the input is blocked (no walking, no shooting)
             _unlocking = true;
             locked = true;
-            NotificationGate.Message("Unlocking ...");
+            var kind = KeyDiscoveryPatch.Kind(door);
+            var keyName = KeyDiscoveryPatch.KeyName(slot.Tpl);
+            NotificationGate.Message("Unlocking " + kind + " with " + keyName + " (key ring) ...");
             MessagesPanel.LockInput(true);
-            await Task.Delay(UnlockMilliseconds);
+            // the game's own unlock animation (author 2026-12-12): the player's door interaction with an unlock result of the ring key; the key is no item of the inventory, so the game
+            // takes no charge of it (that is counted here). When the animation does not start or does not come back in time, the waiting time stands in for it, as before.
+            var started = DateTime.UtcNow;
+            var animated = await Animate(door, owner, slot);
+            if (!animated && (DateTime.UtcNow - started).TotalMilliseconds < UnlockMilliseconds)
+            {
+                await Task.Delay(UnlockMilliseconds); // no animation could be started: the plain wait (after a hung one of 6 s no more waiting)
+            }
+
             if (door == null || owner?.Player == null || !Plugin.IsInRaid())
             {
                 return;
@@ -398,8 +410,11 @@ public static class Keyring
 
             owner.Player.MovementContext.ResetCanUsePropState();
             var index = Ring.IndexOf(slot);
-            slot.Used++;
-            slot.Component.NumberOfUsages = slot.Used;
+            if (Plugin.KeyUsesSetting != 0)
+            {
+                slot.Used++; // Key Uses 0 = no limit: the key of the ring keeps its uses
+                slot.Component.NumberOfUsages = slot.Used;
+            }
             if (slot.Max > 0 && slot.Used >= slot.Max)
             {
                 Ring.RemoveAt(index);
@@ -407,8 +422,23 @@ public static class Keyring
             }
 
             _ = Report(index, slot);
-            door.Unlock();
-            Plugin.Log("Key ring: door unlocked with a key of the ring (uses " + slot.Used + ").");
+            if (door.DoorState == EDoorState.Locked || door.DoorState == EDoorState.Interacting)
+            {
+                // the animation did not unlock it (or there was none); a hung one leaves the door Interacting (GCHECK 2026-12-13: "something is wrong when unlocking",
+                // the door stayed Interacting and was not unlocked): it is unlocked and shut here
+                var was = door.DoorState;
+                door.Unlock();
+                if (door.DoorState != EDoorState.Shut && door.DoorState != EDoorState.Open)
+                {
+                    door.DoorState = EDoorState.Shut;
+                }
+
+                Plugin.Log("TEST key ring unlock: the door was " + was + ", now " + door.DoorState + " - ok.");
+            }
+
+            var done = kind + " unlocked with " + keyName + " (key ring) - " + KeyDiscoveryPatch.UsesText(slot.Used, slot.Max);
+            NotificationGate.Message(char.ToUpperInvariant(done[0]) + done.Substring(1));
+            Plugin.Log("TEST key used: " + done + " (uses " + slot.Used + ").");
         }
         catch (Exception e)
         {
@@ -422,6 +452,59 @@ public static class Keyring
                 _unlocking = false;
             }
         }
+    }
+
+    /// <summary>
+    /// Plays the game's unlock of the door with the ring key (Player.StartInteraction with an UnlockResult, no key charge taken by the game). True when it came back (the callback) within
+    /// a few seconds; false when it could not be started or hung (then the door interaction is cancelled).
+    /// </summary>
+    private static async Task<bool> Animate(WorldInteractiveObject door, GamePlayerOwner owner, Slot slot)
+    {
+        var player = owner?.Player;
+        if (player == null || door == null)
+        {
+            return false;
+        }
+
+        UnlockResult result = null;
+        var done = new TaskCompletionSource<bool>();
+        try
+        {
+            // the constructor asks the key for its place in the inventory (a ring key has none: "Trying to get parent of an item that doesn't have a parent"); the result is made
+            // empty and filled here instead, without the place it would be taken from
+            result = new UnlockResult(Il2CppInterop.Runtime.IL2CPP.il2cpp_object_new(Il2CppInterop.Runtime.Il2CppClassPointerStore<UnlockResult>.NativeClassPtr));
+            result.InteractionType = EInteractionType.Unlock;
+            result.Key = slot.Component;
+            result.Succeed = true;
+            result.KeyChargeConsumed = false;
+            Action back = () => done.TrySetResult(true);
+            player.StartInteraction(door, result, Il2CppInterop.Runtime.DelegateSupport.ConvertDelegate<Il2CppSystem.Action>(back));
+        }
+        catch (Exception e)
+        {
+            Plugin.Log("TEST key ring animation: could not be started (" + e.Message + "), the plain wait stands in.");
+            return false;
+        }
+
+        var finished = await Task.WhenAny(done.Task, Task.Delay(6000)) == done.Task;
+        if (!finished)
+        {
+            try
+            {
+                player.CancelDoorInteraction(door, result);
+            }
+            catch (Exception)
+            {
+                // nothing to cancel
+            }
+
+            Plugin.Log("TEST key ring animation: did not come back within 6 s, cancelled; the door is " + door.DoorState + ".");
+            Unstuck.Run("the key ring animation hung");
+            return false;
+        }
+
+        Plugin.Log("TEST key ring animation: the unlock animation was played, the door is " + door.DoorState + " - ok.");
+        return true;
     }
 
     private static async Task Report(int index, Slot slot)
@@ -477,7 +560,7 @@ public static class Keyring
                 var slot = Ring[i];
                 ring.Rows.Add(new MessagesPanel.Row
                 {
-                    Item = MakeItem(slot.Tpl),
+                    Item = ItemTile.FromTpl(slot.Tpl),
                     Label = (string.IsNullOrEmpty(slot.Map) ? "" : slot.Map + ":   ") + Name(slot.Item, slot.Tpl) + "   " + Uses(slot.Used, slot.Max),
                     Verb = "TAKE OUT",
                     NoBulk = true,
@@ -497,7 +580,7 @@ public static class Keyring
                 var tpl = (string)key["Tpl"];
                 var used = (int?)key["Used"] ?? 0;
                 var max = (int?)key["Max"] ?? 0;
-                var item = MakeItem(tpl);
+                var item = ItemTile.FromTpl(tpl);
                 stash.Rows.Add(new MessagesPanel.Row
                 {
                     Item = item,
@@ -556,16 +639,57 @@ public static class Keyring
     /// <summary>One key of this kind goes from the ring back into the stash (needs overview).</summary>
     internal static async Task<bool> TakeOutKind(string tpl)
     {
-        var taken = await TakeOut(new { Index = -1, Tpl = tpl });
+        // the most worn copy first (author 2026-12-11): the server finds it by template and uses
+        var used = Ring.Where(s => s.Tpl == tpl).Select(s => s.Used).DefaultIfEmpty(0).Max();
+        var taken = await TakeOut(new { Index = -1, Tpl = tpl, Used = used });
         await Refresh();
         return taken;
+    }
+
+    /// <summary>
+    /// Out of the ring into the carried gear (a raid, a trader: no stash to put it into). The server takes the most worn copy off the ring (Carried: nothing goes into the stash), the
+    /// client makes the key with its uses and puts it into backpack, rig or pockets; when there is no room it goes back into the ring.
+    /// </summary>
+    internal static async Task<bool> TakeOutCarried(Player player, string tpl)
+    {
+        var used = Ring.Where(s => s.Tpl == tpl).Select(s => s.Used).DefaultIfEmpty(0).Max();
+        var key = ItemTile.FromTpl(tpl);
+        if (key == null)
+        {
+            return false;
+        }
+
+        var component = KeyOf(key);
+        if (component != null)
+        {
+            component.NumberOfUsages = used;
+        }
+
+        var reply = await ProServer.Ask("/pro/keyring/take", JsonConvert.SerializeObject(new { Index = -1, Tpl = tpl, Used = used, Carried = true }));
+        if (!((bool?)reply["Ok"] ?? false))
+        {
+            NotificationGate.Warn("Could not take the key out: " + reply["Error"]);
+            return false;
+        }
+
+        if (!await LocalTrade.Give(player, key, false))
+        {
+            await ProServer.Ask("/pro/keyring/put", JsonConvert.SerializeObject(new { Id = "", Tpl = tpl, Used = used }));
+            NotificationGate.Warn("No room in your gear for the key, it stays in the key ring.");
+            await Refresh();
+            return false;
+        }
+
+        NotificationGate.Message("Key taken out, it is in your gear.");
+        await Refresh();
+        return true;
     }
 
     private static async Task<bool> TakeOut(object body)
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/keyring/take", JsonConvert.SerializeObject(body)));
+            var reply = await ProServer.Ask("/pro/keyring/take", JsonConvert.SerializeObject(body));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 NotificationGate.Warn("Could not take the key out: " + reply["Error"]);
@@ -606,7 +730,7 @@ public static class Keyring
             }
 
             var body = JsonConvert.SerializeObject(new { Id = stashId ?? "", Tpl = tpl, Used = used });
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/keyring/put", body));
+            var reply = await ProServer.Ask("/pro/keyring/put", body);
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Key ring: putting a key in failed on the server: " + reply["Error"] + (carried != null ? " (the key was already taken)" : ""));

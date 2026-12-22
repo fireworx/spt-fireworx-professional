@@ -186,6 +186,8 @@ public class ProSoftcoreStart : IOnLoad
         {
             // always on: each raid end asks ProSoftcore.Enabled, which the client can change with its setting
             new SoftcoreRaidEndPatch().Enable();
+            new QuestKeepRaidEndPatch().Enable(); // quests handed in during the raid stay handed in
+            new LanguageLocalePatch().Enable(); // the names PRO sends are in the game's language
             new SkillBankRaidEndPatch().Enable();
             new InsuranceOffPatch().Enable();
             new SoftcoreKeepGearPatch().Enable();

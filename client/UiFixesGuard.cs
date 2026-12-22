@@ -33,12 +33,12 @@ internal static class UiFixesGuard
     {
         try
         {
-            if (!BepInEx.Bootstrap.Chainloader.PluginInfos.TryGetValue("com.tyfon.uifixes", out var info) || info.Instance == null)
+            if (!Chainloader.PluginInfos.TryGetValue("com.tyfon.uifixes", out var info) || info.Instance == null)
             {
                 return;
             }
 
-            var config = info.Instance.Config;
+            var config = (info.Instance as BepInEx.Unity.IL2CPP.BasePlugin)?.Config;
             // the switch is for this session only: the file of UI Fixes must not get the false values (they stayed there when the game was closed with a virtual stash open, 2026-11-28 found: all seven false, drag and drop
             // for normal looting gone); so the config is not saved while the values are off
             _config = config;

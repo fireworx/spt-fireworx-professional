@@ -18,6 +18,7 @@ internal static class StartMenu
     private static MenuScreen _wired;
     private static float _next;
     private static bool _fikaTold;
+    private static bool _modeHidden;
     private static readonly List<CanvasGroup> Locked = new List<CanvasGroup>();
 
     private static bool MenuThere => Menu != null && Menu.isActiveAndEnabled && !Plugin.IsInRaid();
@@ -26,7 +27,7 @@ internal static class StartMenu
     internal static bool Ready => MenuThere && Menu._playButton != null;
 
     /// <summary>The game has just shown its menu, or a second has passed: its buttons are set up.</summary>
-    internal static void Prepare(MenuScreen menu)
+    internal static void Prepare(MenuScreen menu, bool shown = false)
     {
         try
         {
@@ -36,12 +37,24 @@ internal static class StartMenu
             }
 
             Menu = menu;
-            if (_wired != menu)
+            // the game sets its own start on the button again each time the menu shows (5.0, author 2026-12-14: shown twice, the second time START ran the game's start behind ours): taken off at every show
+            if (_wired != menu || shown)
             {
+                var first = _wired != menu;
                 _wired = menu;
-                menu._playButton.OnClick.RemoveAllListeners();
-                menu._playButton.OnClick.AddListener(StartScreen.Open);
-                Plugin.Log("TEST start menu: START of the game's menu opens ours, its other buttons but EXIT are locked - ok.");
+                var click = menu._playButton.OnClick;
+                click.RemoveAllListeners();
+                var fixedOnes = click.GetPersistentEventCount();
+                for (var i = 0; i < fixedOnes; i++)
+                {
+                    click.SetPersistentListenerState(i, UnityEngine.Events.UnityEventCallState.Off);
+                }
+
+                click.AddListener(StartScreen.Open);
+                if (first)
+                {
+                    Plugin.Log("TEST start menu: START of the game's menu opens ours, its other buttons but EXIT are locked (" + fixedOnes + " fixed listener(s) switched off) - ok.");
+                }
             }
 
             if (menu._playButton.HeaderText != "START")
@@ -57,10 +70,18 @@ internal static class StartMenu
                 }
             }
 
-            if (menu._toggleGameModeButton != null && menu._toggleGameModeButton.Interactable)
+            // the PvE Zone button (author 2026-12-22) would open the profile and mode screen again: hidden
+            var mode = menu._changeGameModeButton;
+            if (mode != null && mode.gameObject.activeSelf)
             {
-                menu._toggleGameModeButton.Interactable = false;
+                mode.gameObject.SetActive(false);
+                if (!_modeHidden)
+                {
+                    _modeHidden = true;
+                    Plugin.Log("TEST start menu: the PvE Zone button is hidden - ok.");
+                }
             }
+
         }
         catch (Exception e)
         {

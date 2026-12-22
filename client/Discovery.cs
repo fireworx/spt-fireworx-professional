@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 using EFT;
 using HarmonyLib;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using UnityEngine;
 
 namespace Professional;
@@ -89,7 +89,7 @@ internal static class Discovery
 
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync(Route + "info", "{}"));
+            var reply = await ProServer.Ask(Route + "info");
             if ((bool?)reply["Ok"] ?? false)
             {
                 Take(reply);
@@ -150,7 +150,7 @@ internal static class Discovery
         try
         {
             var body = new JObject { ["Map"] = map, ["Traders"] = new JArray(list) };
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync(Route + "mark", body.ToString(Newtonsoft.Json.Formatting.None)));
+            var reply = await ProServer.Ask(Route + "mark", body.ToString(Newtonsoft.Json.Formatting.None));
             if ((bool?)reply["Ok"] ?? false)
             {
                 Take(reply);
@@ -174,11 +174,11 @@ internal static class Discovery
                 return;
             }
 
-            if (!ReferenceEquals(_entered, controller))
+            if (!Il2.Same(_entered, controller))
             {
                 // the zone of a transit point: stepping into it is enough to know the point and the name of the map behind it
                 _entered = controller;
-                controller.OnPlayerEnter += TransitEntered;
+                controller.OnPlayerEnter += Il2CppInterop.Runtime.DelegateSupport.ConvertDelegate<Il2CppSystem.Action<EFT.Interactive.TransitPoint, Player>>(new System.Action<EFT.Interactive.TransitPoint, Player>(TransitEntered));
                 Entered = true;
                 Plugin.Log("Discovery: entering a transit zone is recorded.");
             }
@@ -222,16 +222,15 @@ internal static class Discovery
     {
         try
         {
-            if (FastTravel.Teleporting || point == null || player == null || !player.IsYourPlayer || (ReferenceEquals(point, _toldPoint) && UnityEngine.Time.unscaledTime < _toldAt + 5f))
+            if (FastTravel.Teleporting || point == null || player == null || !player.IsYourPlayer || (Il2.Same(point, _toldPoint) && UnityEngine.Time.unscaledTime < _toldAt + 5f))
             {
                 return;
             }
 
             _toldPoint = point;
             _toldAt = UnityEngine.Time.unscaledTime;
-            _parametersField = _parametersField ?? typeof(EFT.Interactive.TransitPoint).GetField("parameters", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            var parameters = _parametersField?.GetValue(point);
-            var target = FastTravel.Key(parameters?.GetType().GetField("location", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(parameters) as string);
+            // typed (SPT 5.0: the fields are interop properties, reflection found nothing)
+            var target = FastTravel.Key(point.parameters?.location);
             if (!string.IsNullOrEmpty(target))
             {
                 NotificationGate.Message("Transit to " + FastTravel.MapName(target));
@@ -244,7 +243,6 @@ internal static class Discovery
         }
     }
 
-    private static FieldInfo _parametersField, _idField, _locationField;
 
     /// <summary>The player takes a transit point (not the add-on's own fast travel): the point and its way are remembered.</summary>
     public static void TransitUsed(object[] __args)
@@ -254,8 +252,7 @@ internal static class Discovery
             Note(__args != null && __args.Length > 0 ? __args[0] as EFT.Interactive.TransitPoint : null, __args != null && __args.Length > 4 ? __args[4] as EFT.Player : null);
             // the player really takes a transit point of the game: the briefing says "Travelling to <map>" (author 2026-11-28); without it the raid start screen would say "your hideout"
             var taken = __args != null && __args.Length > 0 ? __args[0] as EFT.Interactive.TransitPoint : null;
-            var takenParameters = taken == null ? null : (_parametersField ?? (_parametersField = typeof(EFT.Interactive.TransitPoint).GetField("parameters", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)))?.GetValue(taken);
-            var takenTarget = takenParameters == null ? null : FastTravel.Key((takenParameters.GetType().GetField("location", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(takenParameters)) as string);
+            var takenTarget = taken?.parameters == null ? null : FastTravel.Key(taken.parameters.location);
             if (!FastTravel.Teleporting && !string.IsNullOrEmpty(takenTarget))
             {
                 TransitNotice.Start(takenTarget);
@@ -276,17 +273,14 @@ internal static class Discovery
                 return;
             }
 
-            _parametersField = _parametersField ?? typeof(EFT.Interactive.TransitPoint).GetField("parameters", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            var parameters = _parametersField?.GetValue(point);
+            var parameters = point.parameters;
             if (parameters == null)
             {
                 return;
             }
 
-            _idField = _idField ?? parameters.GetType().GetField("id", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            _locationField = _locationField ?? parameters.GetType().GetField("location", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            var id = _idField?.GetValue(parameters);
-            var target = FastTravel.Key(_locationField?.GetValue(parameters) as string);
+            object id = parameters.id;
+            var target = FastTravel.Key(parameters.location);
             var map = FastTravel.CurrentMap();
             if (id == null || string.IsNullOrEmpty(map) || string.IsNullOrEmpty(target))
             {
@@ -312,11 +306,30 @@ internal static class Discovery
         }
     }
 
+    private static string VexEntry(string map, string key) => ("vex:" + map + ":" + key).ToLowerInvariant();
+
+    /// <summary>A V-Ex point the player has walked into (author 2026-12-13): kept with the transit points as "vex:map:key".</summary>
+    internal static bool KnowsVex(string map, string key) => Points.Contains(VexEntry(map, key));
+
+    internal static void MarkVex(string map, string key, string title)
+    {
+        var entry = VexEntry(map, key);
+        if (!Points.Add(entry))
+        {
+            return;
+        }
+
+        Plugin.Log("TEST vex point discovered: " + entry + " - ok.");
+        NotificationGate.Message("V-Ex point discovered: " + title + " (fast travel and delivery)");
+        ProMarkers.RaiseChanged();
+        Send(new JObject { ["Map"] = map, ["Point"] = entry, ["Traders"] = new JArray() });
+    }
+
     private static async void Send(JObject body)
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync(Route + "mark", body.ToString(Newtonsoft.Json.Formatting.None)));
+            var reply = await ProServer.Ask(Route + "mark", body.ToString(Newtonsoft.Json.Formatting.None));
             if ((bool?)reply["Ok"] ?? false)
             {
                 Take(reply);
@@ -341,7 +354,7 @@ internal static class Discovery
         try
         {
             var body = new JObject { ["Map"] = map, ["From"] = from, ["Arrive"] = true, ["Traders"] = new JArray() };
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync(Route + "mark", body.ToString(Newtonsoft.Json.Formatting.None)));
+            var reply = await ProServer.Ask(Route + "mark", body.ToString(Newtonsoft.Json.Formatting.None));
             if ((bool?)reply["Ok"] ?? false)
             {
                 Take(reply);

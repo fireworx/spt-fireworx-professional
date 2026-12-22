@@ -38,7 +38,7 @@ public static partial class VStash
             foreach (var other in equipment.Slots)
             {
                 var worn = other.ContainedItem;
-                var blocker = worn?.GetItemComponent<SlotBlockerComponent>();
+                var blocker = worn?.Comp<SlotBlockerComponent>();
                 if (blocker == null)
                 {
                     continue;
@@ -60,7 +60,7 @@ public static partial class VStash
             }
 
             // an armored rig takes the place of the body armor
-            return slot.ID == "ArmorVest" && equipment.GetSlot(EquipmentSlot.TacticalVest)?.ContainedItem is Item rig && rig.GetAllItems().Any(i => i.GetItemComponent<ArmorComponent>() != null);
+            return slot.ID == "ArmorVest" && equipment.GetSlot(EquipmentSlot.TacticalVest)?.ContainedItem is Item rig && rig.GetAllItems().Any(i => i.Comp<ArmorComponent>() != null);
         }
         catch (Exception)
         {
@@ -88,7 +88,7 @@ public static partial class VStash
             float now = 0f, full = 0f;
             foreach (var part in parts)
             {
-                var repair = part.Item.GetItemComponent<RepairableComponent>();
+                var repair = part.Item.Comp<RepairableComponent>();
                 if (repair != null && repair.MaxDurability > 0)
                 {
                     now += repair.Durability;
@@ -138,16 +138,8 @@ public static partial class VStash
 
     private static void ClassLabel(RectTransform box, int armorClass)
     {
-        var node = MessagesPanel.Node(box, "armor class");
-        MessagesPanel.Stretch(node);
-        var text = node.gameObject.AddComponent<TextMeshProUGUI>();
-        text.text = "C" + armorClass;
-        text.fontSize = 13f;
+        var text = Ui.Overlay(box, "armor class", "C" + armorClass, 13f, MessagesPanel.Ink, TextAlignmentOptions.BottomLeft, new Vector4(3f, 0f, 0f, 4f));
         text.fontStyle = FontStyles.Bold;
-        text.color = MessagesPanel.Ink;
-        text.alignment = TextAlignmentOptions.BottomLeft;
-        text.margin = new Vector4(3f, 0f, 0f, 4f);
-        text.raycastTarget = false;
     }
 
     /// <summary>The magazine built into a weapon that is loaded round by round (pump and bolt guns), else null.</summary>
@@ -255,7 +247,7 @@ public static partial class VStash
     {
         try
         {
-            var reply = JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/needs", "{}"));
+            var reply = await ProServer.Ask("/pro/needs");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 return;
@@ -280,11 +272,14 @@ public static partial class VStash
                 }
             }
 
-            if (!set.SetEquals(_questWanted))
+            // the quest marks follow in place, also the colour "enough" of the kinds asked for: no redraw of the window (author 2026-12-12)
+            var changed = !set.SetEquals(_questWanted);
+            var kinds = new HashSet<string>(set.Concat(_questWanted));
+            _questWanted = set;
+            var tiles = MarksFollow(i => kinds.Contains(i.TemplateId.ToString()));
+            if (changed)
             {
-                _questWanted = set;
-                Plugin.Log("TEST quest marks: " + set.Count + " item kind(s) wanted by the quests - ok.");
-                Redraw();
+                Plugin.Log("TEST quest marks: " + set.Count + " item kind(s) wanted by the quests, " + tiles + " tile(s) marked anew in place - ok.");
             }
         }
         catch (Exception e)
@@ -323,15 +318,8 @@ public static partial class VStash
             old.gameObject.SetActive(false);
         }
 
-        var node = MessagesPanel.Node(cell, "own level");
-        MessagesPanel.Stretch(node);
-        var text = node.gameObject.AddComponent<TextMeshProUGUI>();
-        text.text = level.Value.ToString();
-        text.fontSize = 20f;
+        var text = Ui.Overlay(cell, "own level", level.Value.ToString(), 20f, MessagesPanel.Gold, TextAlignmentOptions.Center);
         text.fontStyle = FontStyles.Bold;
-        text.color = MessagesPanel.Gold;
-        text.alignment = TextAlignmentOptions.Center;
-        text.raycastTarget = false;
     }
 
     /// <summary>A menu lies above every other layer of the window (opened containers, inspect windows).</summary>

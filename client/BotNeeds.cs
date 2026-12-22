@@ -38,12 +38,14 @@ internal static class BotNeeds
         {
             var mine = GamePlayerOwner.MyPlayer?.ActiveHealthController;
             var list = Singleton<IBotGame>.Instance?.BotsController?.Bots;
-            var owners = list == null ? null : AccessTools.Field(typeof(BotsList), "_botOwners")?.GetValue(list) as IEnumerable<BotOwner>;
+            var owners = list == null ? null : Il2.BotOwnersOf(list);
             var bots = (owners ?? Enumerable.Empty<BotOwner>()).Where(o => o != null && o.GetPlayer != null && o.GetPlayer.HealthController.IsAlive && o.Profile?.Info?.Settings != null && Roles.Contains(o.Profile.Info.Settings.Role)).ToList();
             if (bots.Count == 0)
             {
                 LastMeal.Clear();
                 Slowed.Clear();
+                BotFoodSeek.ClearMeds();
+                BotFoodSeek.Clear();
                 Done.Clear(); // a new raid numbers its bots anew
             }
 
@@ -63,14 +65,14 @@ internal static class BotNeeds
                 Done.Add(owner.Id); // noted once per bot (the game's own metabolism of bots does not run: the log showed it for every bot)
             }
 
-            // the drain by hand: the rates of the player times the speed, per minute
+            // the drain by hand (author 2026-12-13): 5 % of the maximum per minute, fixed
             foreach (var owner in bots)
             {
                 var health = owner.GetPlayer.ActiveHealthController;
                 if (health != null)
                 {
-                    health.ChangeEnergy(mine.EnergyRate * passed / 60f * Plugin.BotNeedsSpeed);
-                    health.ChangeHydration(mine.HydrationRate * passed / 60f * Plugin.BotNeedsSpeed);
+                    health.ChangeEnergy(-health.Energy.Maximum * Plugin.BotNeedsLossPerMinute * passed / 60f);
+                    health.ChangeHydration(-health.Hydration.Maximum * Plugin.BotNeedsLossPerMinute * passed / 60f);
                 }
             }
 
@@ -78,7 +80,10 @@ internal static class BotNeeds
             {
                 Eat(owner);
                 Slow(owner);
+                BotFoodSeek.SeekMeds(owner);
             }
+
+            BotFoodSeek.Tick();
 
             if (bots.Count == 0 || _lines > 80 || (int)(UnityEngine.Time.unscaledTime / 5f) % 4 != 0)
             {
@@ -94,7 +99,7 @@ internal static class BotNeeds
                 _lines++;
                 Plugin.Log("TEST bot needs: " + owner.Profile.Info.Nickname + " (" + owner.Profile.Info.Settings.Role + ") energy " + Math.Round(health.Energy.Current, 1) + "/" + Math.Round(health.Energy.Maximum)
                     + ", hydration " + Math.Round(health.Hydration.Current, 1) + "/" + Math.Round(health.Hydration.Maximum) + ", rates " + Math.Round(health.EnergyRate, 2) + "/" + Math.Round(health.HydrationRate, 2) + " (own " + Math.Round(mine.EnergyRate, 2) + "/" + Math.Round(mine.HydrationRate, 2)
-                    + "), has food " + (data != null && data.HaveEat()) + ", eating now " + (data != null && data.Using) + " - ok.");
+                     + "), loss " + Math.Round(Plugin.BotNeedsLossPerMinute * 100f) + " %/min, has food " + (data != null && data.HaveEat()) + ", eating now " + (data != null && data.Using) + " - ok.");
             }
 
             _round += 3;
@@ -105,7 +110,7 @@ internal static class BotNeeds
         }
     }
 
-    private const float Hungry = 0.35f;
+    internal const float Hungry = 0.30f; // eats, drinks or looks for it under 30 % (author 2026-12-13), and is not called to the player then
 
     /// <summary>
     /// A bot that is hungry or thirsty (under 35 %) and out of a fight eats or drinks what it carries: the game's own logic of the bot (EatDrinkData) did not start in the log, even at 0 energy with food in the bag. The meal is without hands and animation:
@@ -129,9 +134,20 @@ internal static class BotNeeds
                 return;
             }
 
-            // first the game's own way with hands and animation (the bot's EatDrinkData); when it does not start, the meal below
+            bool Gives(FoodDrink f, EHealthFactorType type) => f.HealthEffectsComponent?.HealthEffects != null && f.HealthEffectsComponent.HealthEffects.TryGetValue(type, out var e) && e.Value > 0f;
+            var all = player.Profile.Inventory.Equipment.GetAllItems().OfType<FoodDrink>().Where(f => f.FoodDrinkComponent != null && f.FoodDrinkComponent.HpPercent > 0f).ToList();
+            var food = all.Where(f => (hungry && Gives(f, EHealthFactorType.Energy)) || (thirsty && Gives(f, EHealthFactorType.Hydration)))
+                .OrderBy(f => f.FoodDrinkComponent.HpPercent).FirstOrDefault();
+            LastMeal[owner.Id] = UnityEngine.Time.unscaledTime;
+            if (food == null)
+            {
+                BotFoodSeek.Seek(owner, hungry, thirsty); // nothing carried that helps: it goes for food lying near it (author 2026-12-13; a thirsty bot with only food ate it again and again at water 0)
+                return;
+            }
+
+            // first the game's own way with hands and animation (the bot's EatDrinkData), only when everything it carries helps (it picks the item itself); else the meal below with the right item
             var data = owner.EatDrinkData;
-            if (data != null && !data.Using)
+            if (data != null && !data.Using && all.All(f => (hungry && Gives(f, EHealthFactorType.Energy)) || (thirsty && Gives(f, EHealthFactorType.Hydration))))
             {
                 try
                 {
@@ -151,16 +167,6 @@ internal static class BotNeeds
                 {
                     Plugin.Log("Bot meal: the game's own eating threw " + e.Message + ", the meal without animation follows.");
                 }
-            }
-
-            bool Gives(FoodDrink f, EHealthFactorType type) => f.HealthEffectsComponent?.HealthEffects != null && f.HealthEffectsComponent.HealthEffects.TryGetValue(type, out var e) && e.Value > 0f;
-            var food = player.Profile.Inventory.Equipment.GetAllItems().OfType<FoodDrink>()
-                .Where(f => f.FoodDrinkComponent != null && f.FoodDrinkComponent.HpPercent > 0f && ((hungry && Gives(f, EHealthFactorType.Energy)) || (thirsty && Gives(f, EHealthFactorType.Hydration))))
-                .OrderBy(f => f.FoodDrinkComponent.HpPercent).FirstOrDefault();
-            LastMeal[owner.Id] = UnityEngine.Time.unscaledTime;
-            if (food == null)
-            {
-                return;
             }
 
             var before = Math.Round(health.Energy.Current) + "/" + Math.Round(health.Hydration.Current);

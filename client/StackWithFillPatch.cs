@@ -1,7 +1,7 @@
 using System.Reflection;
 using EFT.UI.DragAndDrop;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 
 namespace Professional;
 
@@ -25,15 +25,15 @@ internal sealed class StackWithFillPatch : ModulePatch
             }
 
             // stacked food and medicine (author 2026-11-29): used up in one go, so only the number of the stack
-            var food = item.GetItemComponent<EFT.InventoryLogic.FoodDrinkComponent>();
-            var kit = item.GetItemComponent<EFT.InventoryLogic.MedKitComponent>();
+            var food = item.Comp<EFT.InventoryLogic.FoodDrinkComponent>();
+            var kit = item.Comp<EFT.InventoryLogic.MedKitComponent>();
             if ((food != null && food.MaxResource <= 1.01f) || (kit != null && kit.MaxHpResource <= 1))
             {
                 __instance.CurrentItemValue = "<color=" + GridItemView.GetStackColor(item) + ">x" + item.StackObjectsCount + "</color>";
                 return;
             }
 
-            var resource = item.GetItemComponent<EFT.InventoryLogic.ResourceComponent>();
+            var resource = item.Comp<EFT.InventoryLogic.ResourceComponent>();
             if (resource == null)
             {
                 return; // only items with a fill level (fuel tanks); money and ammo show their number as the game does

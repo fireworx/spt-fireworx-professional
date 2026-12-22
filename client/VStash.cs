@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
@@ -14,6 +14,8 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
+
+using Grid = EFT.InventoryLogic.Grid;
 
 namespace Professional;
 
@@ -133,7 +135,7 @@ public static partial class VStash
         try
         {
             var hands = GamePlayerOwner.MyPlayer?.HandsController?.Item;
-            return hands != null && (ReferenceEquals(hands, item) || item.GetAllItems().Contains(hands));
+            return hands != null && (Il2.Same(hands, item) || item.GetAllItems().Contains(hands));
         }
         catch (Exception)
         {
@@ -148,7 +150,7 @@ public static partial class VStash
     private static int _openFrame;
     private static float _openedAt;
     private static CompoundItem _loot;
-    private static Action _exitAction;
+    private static Il2CppSystem.Action _exitAction;
 
     /// <summary>The window is open and has something to draw.</summary>
     private static bool Alive => _canvas != null && (_stash != null || _mode != Mode.Stash);
@@ -172,6 +174,16 @@ public static partial class VStash
         if (RentOn())
         {
             await RentStashScreen.SaveNow(); // the rented stash of the trader
+        }
+
+        if (StandStore.Loaded)
+        {
+            await StandStore.SaveNow(); // the racks: after the stash, so nothing exists twice
+        }
+
+        if (_moneyText != null)
+        {
+            MoneyStashLoad(); // the stash changed: the money of the stash is read anew (once, not every few seconds)
         }
     }
 
@@ -197,7 +209,7 @@ public static partial class VStash
                 return;
             }
 
-            var reply = JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/gear/sync", "{\"Items\":" + flat + "}"));
+            var reply = await ProServer.Ask("/pro/gear/sync", "{\"Items\":" + flat + "}");
             if ((bool?)reply["Ok"] == true)
             {
                 _gearSent = flat;
@@ -226,7 +238,7 @@ public static partial class VStash
         var current = item;
         for (var steps = 0; current != null && steps < 40; steps++)
         {
-            if (ReferenceEquals(current, _loot))
+            if (Il2.Same(current, _loot))
             {
                 return true;
             }
@@ -255,8 +267,8 @@ public static partial class VStash
         {
             foreach (var part in _loot.GetAllItems().OfType<CompoundItem>())
             {
-                // the secure container of a body is not shown and cannot be looted: nothing is put into it (an unloaded magazine went in there and was lost)
-                if (part.Grids != null && !(part is Weapon) && !InSecureContainer(part))
+                // everything of a body can be looted (author 2026-12-11: no exception for the secure container any more; the bots have none)
+                if (part.Grids != null && !(part is Weapon))
                 {
                     grids.AddRange(part.Grids);
                 }
@@ -266,22 +278,6 @@ public static partial class VStash
         return grids;
     }
 
-    private static bool InSecureContainer(Item item)
-    {
-        var current = item;
-        for (var steps = 0; current != null && steps < 40; steps++)
-        {
-            if (current.CurrentAddress is SlotItemAddress slotAddress && slotAddress.Container != null && slotAddress.Container.ID == "SecuredContainer")
-            {
-                return true;
-            }
-
-            current = current.CurrentAddress?.Container?.ParentItem;
-        }
-
-        return false;
-    }
-
     internal static readonly List<VStashBlock> Blocks = new List<VStashBlock>();
     internal static readonly Dictionary<string, Item> Items = new Dictionary<string, Item>();
 
@@ -289,21 +285,12 @@ public static partial class VStash
 
     internal static bool IsOpen => _canvas != null || _loading;
 
-    /// <summary>Every frame (LateUpdate): the raid keeps hiding the pointer, the window needs it.</summary>
-    internal static void LateTick()
-    {
-        if (_canvas != null)
-        {
-            Cursor.visible = true;
-            Cursor.lockState = CursorLockMode.None;
-        }
-    }
 
     private static void Listen(bool on)
     {
         try
         {
-            UIEventSystem.Instance.SetTemporaryStatus(on);
+            UIEventSystem.Instance.SetTemporaryStatus(UIEventSystem.EInputEnabler.Notes | UIEventSystem.EInputEnabler.Console, on); // SPT5 port: the call takes the enabler flags now, check in the game
         }
         catch (Exception e)
         {
@@ -378,6 +365,63 @@ public static partial class VStash
     private static bool _itemsPending;
 
     /// <summary>After a change of items (a move, a stack, a load ...): only the grids whose content changed are drawn again, the window stays (author 2026-12-03: drawing all of it took half a second).</summary>
+    internal static void RedrawSoon() => RedrawItems();
+
+    /// <summary>The tiles of the items asked for are drawn again (their label changed, e.g. the map code of a key); the other tiles stay.</summary>
+    internal static void TilesFollow(Func<Item, bool> which)
+    {
+        if (_canvas == null)
+        {
+            return;
+        }
+
+        var count = 0;
+        foreach (var box in AllBoxes)
+        {
+            if (box == null || box.Id == null || !Items.TryGetValue(box.Id, out var item) || !which(item))
+            {
+                continue;
+            }
+
+            box.Sig = null; // differs from what the item is now: drawn again
+            if (box.Home != null)
+            {
+                box.Home.Sig = null;
+            }
+
+            count++;
+        }
+
+        if (count > 0)
+        {
+            Plugin.Log("TEST tiles follow: " + count + " tile(s) drawn again alone - ok.");
+            RedrawItems();
+        }
+    }
+
+    /// <summary>The tile that was just dropped and the time: a drop that is refused sends only it back (author 2026-12-12, no redraw of the window).</summary>
+    internal static VStashBox LastDrop;
+    internal static float LastDropAt;
+
+    /// <summary>A move was refused: the dropped tile goes back to its place, the rest stays; the places that did change are drawn again.</summary>
+    private static void SpringBack()
+    {
+        try
+        {
+            if (LastDrop != null && Time.unscaledTime - LastDropAt < 15f)
+            {
+                LastDrop.SnapBack();
+            }
+        }
+        catch (Exception)
+        {
+            // the tile is gone already
+        }
+
+        LastDrop = null;
+        RedrawItems();
+    }
+
     private static void RedrawItems()
     {
         if (_canvas != null)
@@ -393,7 +437,12 @@ public static partial class VStash
         {
             if (block.Grid != null)
             {
-                return string.Join(";", block.Grid.Items.Select(i => ItemSig(i) + (i.CurrentAddress is GridItemAddress at ? "@" + at.LocationInGrid.x + "," + at.LocationInGrid.y + "," + (int)at.LocationInGrid.r : "") + (Unsearched(i) ? "?" : "")).OrderBy(s => s, StringComparer.Ordinal));
+                return string.Join(";", block.Grid.Items.Select(TileSig).OrderBy(s => s, StringComparer.Ordinal));
+            }
+
+            if (block.List != null)
+            {
+                return string.Join(";", block.List().Select(ItemSig));
             }
 
             var item = block.Slot?.ContainedItem;
@@ -404,6 +453,9 @@ public static partial class VStash
             return "?" + Time.frameCount; // never equal: it is drawn again
         }
     }
+
+    /// <summary>One tile of a grid as text: the item, its place and turn, searched or not.</summary>
+    private static string TileSig(Item i) => ItemSig(i) + (i.CurrentAddress is GridItemAddress at ? "@" + at.LocationInGrid.x + "," + at.LocationInGrid.y + "," + (int)at.LocationInGrid.r : "") + (Unsearched(i) ? "?" : "");
 
     private static string ItemSig(Item item)
     {
@@ -425,15 +477,64 @@ public static partial class VStash
         return text;
     }
 
+    private static bool HasGrids(Item item) => item is CompoundItem box && !(item is Weapon) && box.Grids != null && box.Grids.Length > 0;
+
+    /// <summary>One slot drawn again alone: its tile, its ground and its heading; the rest of the part stays.</summary>
+    private static void RedrawSlot(VStashBlock block)
+    {
+        foreach (var box in block.GetComponentsInChildren<VStashBox>(true).Where(b => b != null && b.Home == block).ToList())
+        {
+            Items.Remove(box.Id);
+            AllBoxes.Remove(box);
+            box.gameObject.SetActive(false);
+            UnityEngine.Object.Destroy(box.gameObject);
+        }
+
+        // what DrawAt puts into the slot besides the tile (an unknown place) goes too
+        for (var i = block.transform.childCount - 1; i >= 0; i--)
+        {
+            var child = block.transform.GetChild(i).gameObject;
+            if (child.GetComponent<VStashBox>() == null && child.name == "unknown")
+            {
+                child.SetActive(false);
+                UnityEngine.Object.Destroy(child);
+            }
+        }
+
+        var item = block.Slot?.ContainedItem;
+        var ground = block.GetComponent<Image>();
+        if (ground != null)
+        {
+            ground.color = item == null ? Blocked(block.Slot) ? new Color32(160, 62, 55, 120) : new Color32(110, 110, 108, 70) : new Color32(231, 229, 212, 14);
+        }
+
+        if (block.Label != null)
+        {
+            block.Label.text = (item != null ? item.ShortName.Localized() : block.SlotName ?? "").ToUpperInvariant();
+        }
+
+        if (item != null)
+        {
+            DrawAt(block, item, 0, 0, false, true, block.Fit ? block.Width : 0, block.Fit ? block.Height : 0);
+        }
+
+        block.HeldGrids = HasGrids(item);
+        block.Decorate?.Invoke(block);
+        block.Sig = ContentSig(block);
+    }
+
     /// <summary>Draws again the grids whose content changed. False when more than a grid changed (a slot, a container, an opened box ...): then the whole window is drawn.</summary>
     private static bool RefreshBlocks()
     {
-        if (_tab != 0 || InspectIsOpen || _canvas == null)
+        if ((_tab != 0 && !BlocksOnly() && !TradeBlocksOnly()) || _canvas == null)
         {
             return false;
         }
 
         var changed = new List<VStashBlock>();
+        var lists = new List<VStashBlock>();
+        var slotsOnly = new List<VStashBlock>();
+        var parts = new HashSet<string>();
         foreach (var block in Blocks)
         {
             if (block == null)
@@ -447,33 +548,117 @@ public static partial class VStash
                 continue;
             }
 
+            if (block.List != null)
+            {
+                lists.Add(block); // a list of items: drawn again alone
+                continue;
+            }
+
+            if (block.Grid == null && block.NoGrids)
+            {
+                slotsOnly.Add(block); // a slot of the gear rack: its grids are never shown
+                continue;
+            }
+
+            if (block.Grid == null && !block.HeldGrids && !HasGrids(block.Slot?.ContainedItem) && block.Width > 0)
+            {
+                // a slot without a container before and after (a weapon, a helmet taken from a body, author 2026-12-12: the whole body was drawn again): only this slot
+                slotsOnly.Add(block);
+                continue;
+            }
+
+            if (block.Grid == null && block.Slot?.ContainedItem != null && block.Sig != null && block.Sig.StartsWith(block.Slot.ContainedItem.Id + "|", StringComparison.Ordinal))
+            {
+                // the same backpack or rig, only what is in it changed (its count of used cells): only this slot, its grids are drawn as grids
+                slotsOnly.Add(block);
+                continue;
+            }
+
             if (block.Grid == null)
             {
-                return false; // a slot of the gear changed: its name and the containers around it change too
+                // a slot changed: its name and the containers around it change too, so its part (own gear, loot column) is built again; a slot elsewhere: the whole window
+                if ((block.Part == "own" || block.Part == "loot") && PartRoots(block.Part).All(r => r != null))
+                {
+                    parts.Add(block.Part);
+                    continue;
+                }
+
+                return false;
             }
 
             changed.Add(block);
         }
 
-        // first everything that is gone from all changed places, then the drawing: an item that moved from one changed grid to the other keeps its entry (Ctrl + click did nothing after a move)
+        changed.RemoveAll(b => parts.Contains(b.Part)); // drawn with their part
+        slotsOnly.RemoveAll(b => parts.Contains(b.Part));
+        foreach (var block in slotsOnly)
+        {
+            RedrawSlot(block);
+        }
+
+        foreach (var block in lists)
+        {
+            FillList(block);
+        }
+
+        // first everything that is gone from all changed places and parts, then the drawing: an item that moved from one changed grid to the other keeps its entry (Ctrl + click did nothing after a move)
+        foreach (var part in parts)
+        {
+            ClearPart(part);
+        }
+
+        // only the tiles whose item changed, moved or left go; the others stay as they are (no flicker of the whole grid)
+        var keep = new Dictionary<VStashBlock, HashSet<string>>();
+        var removedTiles = 0;
         foreach (var block in changed)
         {
+            var now = new Dictionary<string, string>();
+            foreach (var inside in block.Grid.Items)
+            {
+                now[inside.Id] = TileSig(inside);
+            }
+
+            var kept = keep[block] = new HashSet<string>();
             foreach (var box in block.GetComponentsInChildren<VStashBox>(true).Where(b => b != null && b.Home == block).ToList())
             {
-                Items.Remove(box.Id);
+                if (!box.Handle && box.Sig != null && now.TryGetValue(box.Id, out var sig) && sig == box.Sig && !kept.Contains(box.Id))
+                {
+                    kept.Add(box.Id);
+                    continue;
+                }
+
+                if (!kept.Contains(box.Id))
+                {
+                    Items.Remove(box.Id);
+                }
+
                 AllBoxes.Remove(box);
                 box.gameObject.SetActive(false);
                 UnityEngine.Object.Destroy(box.gameObject);
+                removedTiles++;
             }
         }
 
+        foreach (var part in parts)
+        {
+            BuildPart(part);
+        }
+
+        var drawnTiles = 0;
         foreach (var block in changed)
         {
             foreach (var inside in block.Grid.Items.ToList())
             {
+                if (keep[block].Contains(inside.Id))
+                {
+                    continue;
+                }
+
                 Draw(block, inside);
+                drawnTiles++;
             }
 
+            block.Decorate?.Invoke(block);
             block.Sig = ContentSig(block);
         }
 
@@ -483,7 +668,8 @@ public static partial class VStash
         }
 
         ApplyFilter();
-        Plugin.Log("TEST window refreshed: " + changed.Count + " grid(s) drawn again instead of the whole window.");
+        ToolBarsFollow(); // MERGE SORT PULL SPILL in the bars: shown while something is in the container
+        Plugin.Log("TEST window refreshed: in " + changed.Count + " grid(s) " + removedTiles + " tile(s) taken off and " + drawnTiles + " drawn, " + slotsOnly.Count + " slot(s) and " + lists.Count + " list(s) alone, the others stay" + (parts.Count > 0 ? "; the part(s) " + string.Join(", ", parts) + " drawn again" : "") + (_tab != 0 && TradeBlocksOnly() ? " (trade page)" : "") + ".");
         return true;
     }
     private static long _lastTabMs, _lastShellMs;
@@ -564,6 +750,61 @@ public static partial class VStash
         (KeyCode.Alpha8, EBoundItem.Item8, "8"), (KeyCode.Alpha9, EBoundItem.Item9, "9"), (KeyCode.Alpha0, EBoundItem.Item10, "0"),
     };
 
+#if SPT5
+    /// <summary>The item lies in the gear of the player (walked up by the addresses and compared by id: the root of the game was not the gear for a Grizzly in a worn backpack).</summary>
+    private static bool CarriedBy(InventoryController controller, Item item)
+    {
+        var gearId = controller.Inventory?.Equipment?.Id;
+        var current = item;
+        var path = "";
+        for (var steps = 0; current != null && steps < 20; steps++)
+        {
+            if (gearId != null && current.Id == gearId)
+            {
+                return true;
+            }
+
+            path += (path.Length > 0 ? " < " : "") + current.ShortName.Localized();
+            current = current.CurrentAddress?.Container?.ParentItem;
+        }
+
+        Plugin.Log("TEST quick slot: " + item.ShortName.Localized() + " is not in the gear of the player (" + path + ").");
+        return false;
+    }
+
+    /// <summary>Binds a carried item to a quick slot by writing the bound-items table: the game's own bind refuses items outside the rig/pockets (its check is native and not patchable). A binding of the item on another slot is removed first.</summary>
+    private static bool ForceBind(InventoryController controller, Item item, EBoundItem slot, out string error)
+    {
+        error = null;
+        try
+        {
+            var bound = controller.Inventory?.FastAccess?.BoundItems;
+            if (bound == null)
+            {
+                error = "BoundItems is null";
+                return false;
+            }
+
+            foreach (var other in BindKeys)
+            {
+                if (other.Slot != slot && bound.TryGetValue(other.Slot, out var there) && Il2.Same(there, item))
+                {
+                    bound.Remove(other.Slot);
+                }
+            }
+
+            bound[slot] = item;
+            return true;
+        }
+        catch (Exception e)
+        {
+            error = e.Message;
+            Plugin.LogError("Quick slot (direct): " + e);
+            return false;
+        }
+    }
+#endif
+
     /// <summary>Quick slots (author 2026-12-03): point at an item and press 4 to 9 or 0, the item is bound to that quick slot.</summary>
     private static void QuickBindTick()
     {
@@ -581,8 +822,26 @@ public static partial class VStash
 
             var controller = PlayerController() as InventoryController;
             string error = null;
-            if (controller == null || !ItemMove.ApplyNow(BindResult.Run(controller, item, bind.Slot, false), controller, "Quick slot " + bind.Name, out error))
+            var run = controller == null ? default : BindResult.Run(controller, item, bind.Slot, false);
+#if SPT5
+            // SPT 5.0: the game binds only items in the rig, the pockets or a weapon slot, its check is native (a patch does not reach it); a carried item is bound directly
+            if (controller != null && run.Failed && CarriedBy(controller, item))
             {
+                if (ForceBind(controller, item, bind.Slot, out error))
+                {
+                    Plugin.Log("TEST quick slot: " + item.ShortName.Localized() + " bound to " + bind.Name + " directly (not in the rig or the pockets) - ok.");
+                    NotificationGate.Message(item.ShortName.Localized() + " is on quick slot " + bind.Name + ".");
+                    StashScreen.Touch();
+                    return;
+                }
+
+                NotificationGate.Warn("This item cannot be bound to a quick slot (" + error + ").");
+                return;
+            }
+#endif
+            if (controller == null || !ItemMove.ApplyNow(run, controller, "Quick slot " + bind.Name, out error))
+            {
+                Plugin.Log("TEST quick slot: " + item.ShortName.Localized() + " in " + (item.CurrentAddress?.Container?.ParentItem?.ShortName.Localized() ?? "?") + " refused.");
                 NotificationGate.Warn("This item cannot be bound to a quick slot" + (string.IsNullOrEmpty(error) ? "." : " (" + error + ")."));
                 return;
             }
@@ -593,8 +852,59 @@ public static partial class VStash
         }
     }
 
+    private static float _useNext, _useEnergy = -1f, _useWater = -1f, _useHp = -1f;
+    private static int _useWounds = -1;
+
+    /// <summary>
+    /// Eating, drinking and healing change the uses of the item at the end of the game's animation, with no move the window would see (author 2026-12-13: "what was used shows only after closing and
+    /// opening Tab again"): while the window is open the state of the body (energy, water, hit points, effects) is looked at twice a second, and when it changed the places are compared again.
+    /// </summary>
+    private static void UseWatch()
+    {
+        if (_canvas == null || Time.unscaledTime < _useNext)
+        {
+            return;
+        }
+
+        _useNext = Time.unscaledTime + 0.5f;
+        try
+        {
+            var health = GamePlayerOwner.MyPlayer?.ActiveHealthController;
+            if (health == null)
+            {
+                return;
+            }
+
+            // a jump (eating, drinking, a medkit) or a wound less or more (a bandage, a splint); the slow drain and the regeneration of the hideout zone do not count
+            var energy = health.Energy.Current;
+            var water = health.Hydration.Current;
+            var hp = health.GetBodyPartHealth(EBodyPart.Common, false).Current;
+            var wounds = 0;
+            foreach (EBodyPart part in new[] { EBodyPart.Head, EBodyPart.Chest, EBodyPart.Stomach, EBodyPart.LeftArm, EBodyPart.RightArm, EBodyPart.LeftLeg, EBodyPart.RightLeg })
+            {
+                wounds += (health.FindActiveEffect<EFT.HealthSystem.IHeavyBleeding>(part) != null ? 1 : 0) + (health.FindActiveEffect<EFT.HealthSystem.ILightBleeding>(part) != null ? 1 : 0)
+                          + (health.FindActiveEffect<EFT.HealthSystem.IFracture>(part) != null ? 1 : 0);
+            }
+
+            if (_useHp >= 0f && (Math.Abs(energy - _useEnergy) > 0.5f || Math.Abs(water - _useWater) > 0.5f || hp - _useHp > 0.5f || wounds != _useWounds))
+            {
+                _itemsPending = true; // the comparison draws only the places whose items changed (the uses are in their text)
+            }
+
+            _useEnergy = energy;
+            _useWater = water;
+            _useHp = hp;
+            _useWounds = wounds;
+        }
+        catch (Exception)
+        {
+            // no health yet
+        }
+    }
+
     internal static void Tick()
     {
+        UseWatch();
         KeepProcessGate();
         BodyTick();
         Builder3D.Tick();
@@ -611,7 +921,12 @@ public static partial class VStash
             var refresh = System.Diagnostics.Stopwatch.StartNew();
             if (RefreshBlocks())
             {
-                Plugin.Log("TEST window refreshed in " + refresh.ElapsedMilliseconds + " ms.");
+                if (InspectIsOpen)
+                {
+                    RedrawInspect(); // the inspected item may have changed (a part put on or taken off): only the inspect window
+                }
+
+                Plugin.Log("TEST window refreshed in " + refresh.ElapsedMilliseconds + " ms" + (InspectIsOpen ? " (the inspect window drawn again alone)" : "") + ".");
             }
             else
             {
@@ -623,8 +938,10 @@ public static partial class VStash
         _itemsPending = false;
         TipTick();
         QuickBindTick();
-        // a click anywhere but on the menu closes it
-        if (_menu != null && (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1)) && !RectTransformUtility.RectangleContainsScreenPoint(_menu, Input.mousePosition, null))
+        HoverKeyTick();
+        // a click anywhere but on the menu closes it; the open key ring or map case stays for a Ctrl + click (it puts the clicked key or map in)
+        var ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
+        if (_menu != null && (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1)) && !RectTransformUtility.RectangleContainsScreenPoint(_menu, Input.mousePosition, null) && !(ctrl && Il2.Same(_menu, _casePopup)))
         {
             CloseMenu();
         }
@@ -666,7 +983,15 @@ public static partial class VStash
 
         if (_canvas == null && !_loading && Input.GetKeyDown(KeyCode.F9) && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)))
         {
+#if SPT5
+            // SPT 5.0 port: Ctrl+F9 opens the mod settings for now (the PRO window waits for the port of the screens it replaces)
+            if (!ModSettings.Visible)
+            {
+                ModSettings.Open();
+            }
+#else
             Open();
+#endif
         }
     }
 
@@ -677,7 +1002,7 @@ public static partial class VStash
     /// <summary>The tab where HIDEOUT or TRADER stands.</summary>
     internal static int ZoneTabIndex => Math.Max(0, Array.FindIndex(Tabs, t => t.Name == "HIDEOUT"));
 
-    internal static void OpenRaid(Action exitAction, CompoundItem loot, int startTab = 0)
+    internal static void OpenRaid(Il2CppSystem.Action exitAction, CompoundItem loot, int startTab = 0)
     {
         if (_canvas != null || _loading)
         {
@@ -699,6 +1024,7 @@ public static partial class VStash
             Listen(true);
             Build(true);
             LootMarkers.OpenedInWindow(loot);
+            SearchPace.Start(loot);
             Plugin.Log("TEST virtual stash: opened in a raid (" + (loot != null ? "looting " + loot.ShortName.Localized() : "the inventory alone") + ").");
         }
         catch (Exception e)
@@ -715,13 +1041,13 @@ public static partial class VStash
     }
 
     /// <summary>The inventory key in the hideout: the window with the stash, and what the game does when its inventory closes is done when this one closes.</summary>
-    internal static void OpenFromGame(Action exitAction)
+    internal static void OpenFromGame(Il2CppSystem.Action exitAction)
     {
         _pendingExit = exitAction;
         Open();
     }
 
-    private static Action _pendingExit;
+    private static Il2CppSystem.Action _pendingExit;
 
     /// <summary>
     /// The stash is within reach in the main menu, in the hideout (also where it lies inside a raid map: the player stands at its door) and in the zones of the traders; in a raid nowhere else.
@@ -735,27 +1061,9 @@ public static partial class VStash
             return true;
         }
 
-        // a raid starts in the hideout or at a trader: the stash is free from the start, until the player has gone away from where he started (the zones are asked only after that)
-        var world = Singleton<GameWorld>.Instance;
-        if (!ReferenceEquals(world, _startWorld))
-        {
-            _startWorld = world;
-            _startAt = player.Transform.position;
-            _startLeft = false;
-        }
-
-        if (!_startLeft && Vector3.Distance(player.Transform.position, _startAt) < 10f)
-        {
-            return true;
-        }
-
-        _startLeft = true;
-        return ZoneService.InAnyZone || ZoneService.PlayerInHideoutZone(player) || ZoneService.TraderZoneAt(player, out _);
+        // where the player is, as the zones told it when he went in or out (author 2026-12-13): no rule of the start place any more (a transit to a V-Ex point showed the stash there)
+        return Professional.Place.StashHere;
     }
-
-    private static GameWorld _startWorld;
-    private static Vector3 _startAt;
-    private static bool _startLeft;
 
     private static async void Open()
     {
@@ -832,6 +1140,8 @@ public static partial class VStash
             await RentStashScreen.SaveNow();
             RentStashScreen.Unload();
         }
+
+        await StandStore.Unload(); // the racks go back (if changed) and are let go
         
 
         var stash = _stash;
@@ -855,6 +1165,9 @@ public static partial class VStash
         {
             MessagesPanel.EndEmbed(); // closes the panel of the stash search or the look
         }
+#if SPT5
+        VTalk.Stop(); // a talk open on the trader tab ends with the window
+#endif
 
         StopGameSettings();
         HoldCanvas();
@@ -927,6 +1240,8 @@ public static partial class VStash
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
         BuildInner(first);
+        NoteUseStacks(_stash);
+        NoteUseStacks(StashScreen.CurrentProfile?.Inventory?.Equipment);
         if (watch.ElapsedMilliseconds >= 30)
         {
             Plugin.Log("TEST window drawn: tab " + Tabs[Math.Min(_tab, Tabs.Length - 1)].Name + " took " + watch.ElapsedMilliseconds + " ms (the shell " + _lastShellMs + " ms, the tab itself " + _lastTabMs + " ms, " + Items.Count + " item(s) drawn)" + (first ? " (first time)" : "") + ".");
@@ -1044,6 +1359,7 @@ public static partial class VStash
         Blocks.Clear();
         Items.Clear();
         AllBoxes.Clear();
+        ToolBars.Clear();
 
         RectTransform column;
         if (reuse)
@@ -1067,14 +1383,7 @@ public static partial class VStash
         else
         {
 
-        _canvas = new GameObject(CanvasName, typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
-        var canvas = _canvas.GetComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 60;
-        var scaler = _canvas.GetComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920f, 1080f);
-        scaler.matchWidthOrHeight = 1f;
+        _canvas = Ui.Canvas(CanvasName, 60);
 
         var veil = MessagesPanel.Node(_canvas.transform, "veil");
         MessagesPanel.Stretch(veil);
@@ -1108,8 +1417,15 @@ public static partial class VStash
         if (_tab == 0)
         {
             BuildBoxes();
-            BuildInspect();
         }
+
+        _inspectPanel = null;
+        if (_tab == 0 || _tab == ZoneTabIndex)
+        {
+            BuildInspect(); // also over the stands of the hideout tab (the builder of the gear rack)
+        }
+
+        _casePopup = null; // destroyed with the window
 
         foreach (var block in Blocks)
         {
@@ -1124,6 +1440,8 @@ public static partial class VStash
             var holder = _canvas.AddComponent<VStashScrollBack>();
             holder.Positions = positions;
         }
+
+        ReopenCase(); // the key ring or map case stays open across a drawing (a key put in or taken out)
     }
 
     private sealed class Tab
@@ -1177,6 +1495,7 @@ public static partial class VStash
         // looked up at the click, not when the bar is drawn: the bar is kept (a trader, the place and the point of the exit can be others by then)
         Action run = () => (ZoneService.ExitAtTrader() ?? ZoneService.HideoutEntries().FirstOrDefault(e => e.Label == "Exit and save").Action)?.Invoke();
         var armed = Time.unscaledTime - _exitArmedAt < 6f;
+        TextMeshProUGUI label = null;
         MessagesPanel.Button(head, armed ? "SURE? AGAIN" : "EXIT AND SAVE", async () =>
         {
             if (Time.unscaledTime - _exitArmedAt < 6f)
@@ -1189,8 +1508,22 @@ public static partial class VStash
 
             _exitArmedAt = Time.unscaledTime; // the first press: the window stays, the button asks again
             run();
-            Redraw();
+            var armedAt = _exitArmedAt;
+            if (label != null)
+            {
+                label.text = "SURE? AGAIN"; // only the words of the button change, nothing is drawn again
+                await System.Threading.Tasks.Task.Delay(6000);
+                if (label != null && _exitArmedAt == armedAt)
+                {
+                    label.text = "EXIT AND SAVE";
+                }
+            }
+            else
+            {
+                Redraw();
+            }
         }, true, 190f, false);
+        label = head.childCount > 0 ? head.GetChild(head.childCount - 1).GetComponentInChildren<TextMeshProUGUI>() : null;
     }
 
     private static void HideoutTab(RectTransform column)
@@ -1225,7 +1558,7 @@ public static partial class VStash
         JObject reply;
         try
         {
-            reply = JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/mail/all", "{}"));
+            reply = await ProServer.Ask("/pro/mail/all");
         }
         catch (Exception e)
         {
@@ -1347,42 +1680,20 @@ public static partial class VStash
                     var tile = MessagesPanel.Node(items, "tile");
                     MessagesPanel.Fixed(tile.gameObject, CellSize);
                     tile.gameObject.AddComponent<LayoutElement>().preferredHeight = CellSize;
-                    tile.gameObject.AddComponent<Image>().color = new Color32(60, 58, 50, 255);
-                    var picture = MessagesPanel.Node(tile, "picture");
-                    MessagesPanel.Stretch(picture);
-                    var image = picture.gameObject.AddComponent<Image>();
-                    image.preserveAspect = true;
-                    image.raycastTarget = false;
-                    image.enabled = false;
-                    var made = Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), tpl, null);
+                    var made = ItemTile.FromTpl(tpl);
+                    tile.gameObject.AddComponent<Image>().color = (made != null ? TierColor(made) : null) ?? ItemTile.Plain;
+                    ItemTile.PictureIn(tile, made, 0f);
                     if (made != null)
                     {
-                        var view = picture.gameObject.AddComponent<MessagesIcon>();
-                        view.Source = EFT.UI.DragAndDrop.ItemViewFactory.LoadItemIcon(made);
-                        view.Target = image;
-                        // the attachments of a message show the wishlist like everywhere else, and the name under the mouse
-                        var wished = IsWished(made);
-                        if (wished)
-                        {
-                            AddFrame(tile, new Color32(80, 150, 255, 255), 2f, "wishlist frame", false);
-                        }
-
-                        var hover = tile.gameObject.AddComponent<VStashOfferHover>();
-                        hover.Item = made;
-                        hover.Extra = wished ? "On your wishlist" : null;
+                        // the attachments of a message: the item tile of every window (marks, wishlist, the name under the mouse); the count of the message is written below
+                        ItemTile.Marks(tile, made, false);
+                        ItemTile.Hover(tile.gameObject, made);
                     }
 
                     var count = (int?)root?["upd"]?["StackObjectsCount"] ?? 1;
                     if (count > 1)
                     {
-                        var number = MessagesPanel.Node(tile, "count");
-                        MessagesPanel.Stretch(number);
-                        var label = number.gameObject.AddComponent<TextMeshProUGUI>();
-                        label.text = count.ToString();
-                        label.fontSize = 14f;
-                        label.color = MessagesPanel.Ink;
-                        label.alignment = TextAlignmentOptions.BottomRight;
-                        label.raycastTarget = false;
+                        var label = Ui.Overlay(tile, "count", count.ToString(), 14f, MessagesPanel.Ink, TextAlignmentOptions.BottomRight);
                     }
                 }
             }
@@ -1398,7 +1709,7 @@ public static partial class VStash
         try
         {
             var body = new JObject { ["Ids"] = new JArray(ids), ["Undo"] = undo };
-            var reply = JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync(route, body.ToString(Newtonsoft.Json.Formatting.None)));
+            var reply = await ProServer.Ask(route, body.ToString(Newtonsoft.Json.Formatting.None));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 NotificationGate.Warn("That did not work: " + ((string)reply["Error"] ?? "no answer"));
@@ -1422,7 +1733,7 @@ public static partial class VStash
             try
             {
                 var body = new JObject { ["RootIds"] = new JArray(rootIds) };
-                var reply = JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/mail/takestash", body.ToString(Newtonsoft.Json.Formatting.None)));
+                var reply = await ProServer.Ask("/pro/mail/takestash", body.ToString(Newtonsoft.Json.Formatting.None));
                 if (!((bool?)reply["Ok"] ?? false))
                 {
                     NotificationGate.Warn("Could not take them: " + ((string)reply["Error"] ?? "no answer"));
@@ -1557,7 +1868,7 @@ public static partial class VStash
     {
         if (!WorldMap.Available || Discovery.KnownMaps == null)
         {
-            MessagesPanel.Text(column, WorldMap.Available ? "The world map is not ready yet." : "The world map needs DynamicMaps.", 26f, new Color32(231, 229, 212, 110), false);
+            MessagesPanel.Text(column, WorldMap.Available ? "The world map is not ready yet." : "The world map has no map pictures (the maps folder of PRO is missing).", 26f, new Color32(231, 229, 212, 110), false);
             return;
         }
 
@@ -1622,29 +1933,11 @@ public static partial class VStash
         // the containers one below the other, none moves next to another (a list that scrolls when it is longer than the screen)
         var scrollContent = MessagesPanel.Scroll(body);
         var area = MessagesPanel.Node(scrollContent, "containers");
-        try
-        {
-            Carried(gear, area);
-        }
-        catch (Exception e)
-        {
-            Plugin.LogError("Virtual stash: the carried gear could not be shown: " + e);
-        }
-
-        // the containers are shown whole: what stands right of them (loot, stash) gets the rest (author 2026-12-05: the grids were cut off beside the loot)
-        var wanted = area.GetComponent<LayoutElement>();
-        var scroller = scrollContent.parent != null && scrollContent.parent.parent != null ? scrollContent.parent.parent.gameObject : null;
-        if (wanted != null && scroller != null && scroller.transform.parent == body)
-        {
-            var size = scroller.GetComponent<LayoutElement>() ?? scroller.AddComponent<LayoutElement>();
-            size.minWidth = wanted.minWidth + 16f;
-            if (_mode != Mode.Stash)
-            {
-                // beside a searched container the containers take what they need and no more: the loot column gets all the rest (author 2026-12-05: an airdrop, 10 cells wide, was cut off beside empty room)
-                size.preferredWidth = size.minWidth;
-                size.flexibleWidth = 0f;
-            }
-        }
+        _ownGear = gear;
+        _ownArea = area;
+        _ownBody = body;
+        _lootColumn = null;
+        BuildOwn();
 
         if (_mode != Mode.Stash)
         {
@@ -1652,18 +1945,12 @@ public static partial class VStash
             var right = MessagesPanel.Node(body, "loot column");
             MessagesPanel.Flexible(right.gameObject, 1f, 1f);
             MessagesPanel.Vertical(right, 8f, new RectOffset(0, 0, 0, 0));
-            MarkerButton(right);
-            if (_mode == Mode.Loot && _loot != null)
-            {
-                LootPanel(right);
-            }
-            else
-            {
-                MessagesPanel.Text(right, "Nothing is opened. Press the inventory key again to close.", 22f, new Color32(231, 229, 212, 110), false);
-            }
-
+            _lootColumn = right;
+            BuildLootColumn();
             return;
         }
+
+        _part = "stash";
 
         var width = _stash.Grid.GridWidth;
         var height = _stash.Grid.GridHeight;
@@ -1690,6 +1977,13 @@ public static partial class VStash
             try
             {
                 Draw(field, item);
+                if (ProMaps.MadeByPro(item.TemplateId) && item.CurrentAddress is GridItemAddress madeAt)
+                {
+                    // author 2026-12-12: the Terminal and Icebreaker plan maps are in the grid but their places look empty
+                    var size = item.CalculateCellSize();
+                    Plugin.Log("TEST plan map tile: " + item.ShortName.Localized() + " (" + item.TemplateId + ") at " + madeAt.LocationInGrid.x + "," + madeAt.LocationInGrid.y + ", cells " + size.X + "x" + size.Y
+                               + ", template " + item.Template.Width + "x" + item.Template.Height + ", tiles in the field " + field.transform.childCount + ".");
+                }
             }
             catch (Exception e)
             {
@@ -1697,7 +1991,152 @@ public static partial class VStash
             }
         }
 
+        _part = null;
         ApplyFilter();
+    }
+
+    // ---- the parts of the inventory tab: a changed slot builds only its part again (author 2026-12-11: looting a body drew the whole window after every move)
+
+    private static string _part;
+    private static RectTransform _ownGear, _ownArea, _ownBody, _lootColumn;
+
+    /// <summary>The own gear and its containers (the left part of the tab).</summary>
+    private static void BuildOwn()
+    {
+        _part = "own";
+        try
+        {
+            Carried(_ownGear, _ownArea);
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Virtual stash: the carried gear could not be shown: " + e);
+        }
+        finally
+        {
+            _part = null;
+        }
+
+        if (_ownBody == null)
+        {
+            // the inventory on the trade page: the gear keeps its height and width
+            var gearHolder = _ownGear.gameObject.GetComponent<LayoutElement>() ?? _ownGear.gameObject.AddComponent<LayoutElement>();
+            gearHolder.minHeight = gearHolder.preferredHeight = _gearHeight;
+            gearHolder.minWidth = gearHolder.preferredWidth = GearCells * CellSize + 40f;
+            return;
+        }
+
+        // the containers are shown whole: what stands right of them (loot, stash) gets the rest (author 2026-12-05: the grids were cut off beside the loot)
+        var wanted = _ownArea.GetComponent<LayoutElement>();
+        var scrollContent = _ownArea.parent;
+        var scroller = scrollContent != null && scrollContent.parent != null && scrollContent.parent.parent != null ? scrollContent.parent.parent.gameObject : null;
+        if (wanted != null && scroller != null && scroller.transform.parent == _ownBody)
+        {
+            var size = scroller.GetComponent<LayoutElement>() ?? scroller.AddComponent<LayoutElement>();
+            size.minWidth = wanted.minWidth + 16f;
+            if (_mode != Mode.Stash)
+            {
+                // beside a searched container the containers take what they need and no more: the loot column gets all the rest (author 2026-12-05: an airdrop, 10 cells wide, was cut off beside empty room)
+                size.preferredWidth = size.minWidth;
+                size.flexibleWidth = 0f;
+            }
+        }
+    }
+
+    /// <summary>The right part in a raid: what is searched (a body, a container), or a note.</summary>
+    private static void BuildLootColumn()
+    {
+        _part = "loot";
+        try
+        {
+            if (Delivery.Active && !(_mode == Mode.Loot && _loot != null))
+            {
+                DeliveryPanel(_lootColumn); // a delivery is open (author 2026-12-13): the parcel instead of the note
+                return;
+            }
+
+            MarkerButton(_lootColumn);
+            if (_mode == Mode.Loot && _loot != null)
+            {
+                LootPanel(_lootColumn);
+            }
+            else
+            {
+                if (VexPoints.Inside != null)
+                {
+                    VexPanel(_lootColumn); // standing in a V-Ex point (author 2026-12-13): its fast travel and delivery on the right
+                }
+
+                MessagesPanel.Text(_lootColumn, "Nothing is opened. Press the inventory key again to close.", 22f, new Color32(231, 229, 212, 110), false);
+            }
+        }
+        finally
+        {
+            _part = null;
+        }
+    }
+
+    /// <summary>The root nodes of a part (their children are built again).</summary>
+    private static RectTransform[] PartRoots(string part) => part == "own" ? new[] { _ownGear, _ownArea } : part == "loot" ? new[] { _lootColumn } : new RectTransform[0];
+
+    /// <summary>Where the lists of each part were scrolled to (given back after the part is built again: the loot of a body stays where it was scrolled to).</summary>
+    private static readonly Dictionary<string, List<float>> PartScroll = new Dictionary<string, List<float>>();
+
+    /// <summary>Takes down what a part shows (its places, item tiles, cases) without drawing it again yet.</summary>
+    private static void ClearPart(string part)
+    {
+        var roots = PartRoots(part);
+        PartScroll[part] = roots.Where(r => r != null).SelectMany(r => r.GetComponentsInChildren<ScrollRect>()).Select(x => x.verticalNormalizedPosition).ToList();
+        foreach (var block in Blocks.Where(b => b != null && b.Part == part).ToList())
+        {
+            foreach (var box in block.GetComponentsInChildren<VStashBox>(true).Where(b => b != null && b.Home == block))
+            {
+                Items.Remove(box.Id);
+                AllBoxes.Remove(box);
+            }
+        }
+
+        Blocks.RemoveAll(b => b == null || b.Part == part);
+        Cases.RemoveAll(c => c == null || roots.Any(r => r != null && c.transform.IsChildOf(r)));
+        foreach (var root in roots)
+        {
+            for (var i = root.childCount - 1; i >= 0; i--)
+            {
+                var gone = root.GetChild(i).gameObject;
+                gone.SetActive(false);
+                UnityEngine.Object.Destroy(gone);
+            }
+        }
+    }
+
+    /// <summary>Builds a part again after <see cref="ClearPart"/>.</summary>
+    private static void BuildPart(string part)
+    {
+        var before = Blocks.Count;
+        if (part == "own")
+        {
+            BuildOwn();
+        }
+        else if (part == "loot")
+        {
+            BuildLootColumn();
+        }
+
+        for (var i = before; i < Blocks.Count; i++)
+        {
+            if (Blocks[i] != null)
+            {
+                Blocks[i].Sig = ContentSig(Blocks[i]);
+            }
+        }
+
+        if (PartScroll.TryGetValue(part, out var positions) && positions.Count > 0)
+        {
+            foreach (var root in PartRoots(part).Where(r => r != null))
+            {
+                root.gameObject.AddComponent<VStashScrollBack>().Positions = positions;
+            }
+        }
     }
 
     /// <summary>The text box above the stash: what does not match is dimmed (the places stay).</summary>
@@ -1772,10 +2211,17 @@ public static partial class VStash
         }
 
         _busy = true;
+        var oldIds = new HashSet<string>();
+        var read = false;
         try
         {
             await SyncStash();
             var old = _stash;
+            foreach (var mine in old.GetAllItems())
+            {
+                oldIds.Add(mine.Id);
+            }
+
             await act();
             await StashScreen.CloseParts(old);
             var fresh = await StashScreen.OpenForParts();
@@ -1796,6 +2242,7 @@ public static partial class VStash
             }
 
             _stash = fresh;
+            read = true;
             await RefreshCases(true); // the action may have changed the key ring or the map case
         }
         catch (Exception e)
@@ -1807,8 +2254,131 @@ public static partial class VStash
             _busy = false;
             if (Alive)
             {
-                Build(false);
+                // the stash read again is bound to the tiles that are there: only the places that changed are drawn (author 2026-12-12: SORT and TIDY UP built the whole window again)
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                if (read && _tab == 0 && RebindStash(oldIds, _stash) && RefreshBlocks())
+                {
+                    CasesFollow();
+                    Plugin.Log("TEST stash action: the stash read again, only the changed places drawn in " + watch.ElapsedMilliseconds + " ms, the window is not built again - ok.");
+                }
+                else
+                {
+                    Build(false);
+                }
             }
+        }
+    }
+
+    /// <summary>The stash was read again from the server (new objects of the same items): the places and tiles drawn are bound to the new ones; false when a place has no counterpart (then the window is built again).</summary>
+    private static bool RebindStash(HashSet<string> oldIds, Stash fresh)
+    {
+        try
+        {
+            var now = new Dictionary<string, Item>();
+            foreach (var item in fresh.GetAllItems())
+            {
+                now[item.Id] = item;
+            }
+
+            var gone = new HashSet<string>();
+            foreach (var block in Blocks)
+            {
+                if (block == null)
+                {
+                    return false;
+                }
+
+                if (block.Grid != null)
+                {
+                    var owner = block.Grid.ParentItem?.Id;
+                    if (owner == null || !oldIds.Contains(owner))
+                    {
+                        continue; // the gear, a body, the rented stash: not read again
+                    }
+
+                    if (!now.ContainsKey(owner) && BoxPanels.ContainsKey(owner))
+                    {
+                        gone.Add(owner); // an opened container that is no more (unpacked, taken apart): only its window goes
+                        continue;
+                    }
+
+                    var id = block.Grid.ID;
+                    var grid = now.TryGetValue(owner, out var holder) && holder is CompoundItem box && box.Grids != null ? box.Grids.FirstOrDefault(g => g.ID == id) : null;
+                    if (grid == null)
+                    {
+                        return false;
+                    }
+
+                    block.Grid = grid;
+                }
+                else if (block.Slot != null)
+                {
+                    var owner = block.Slot.ParentItem?.Id;
+                    if (owner == null || !oldIds.Contains(owner))
+                    {
+                        continue;
+                    }
+
+                    var id = block.Slot.ID;
+                    var slot = now.TryGetValue(owner, out var holder) && holder is CompoundItem box && box.Slots != null ? box.Slots.FirstOrDefault(x => x.ID == id) : null;
+                    if (slot == null)
+                    {
+                        return false;
+                    }
+
+                    block.Slot = slot;
+                }
+            }
+
+            foreach (var id in gone)
+            {
+                CloseBox(id);
+            }
+
+            foreach (var id in Items.Keys.ToList())
+            {
+                if (oldIds.Contains(id) && now.TryGetValue(id, out var item))
+                {
+                    Items[id] = item;
+                }
+            }
+
+            return true;
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Virtual stash: binding the stash read again: " + e.Message);
+            return false;
+        }
+    }
+
+    /// <summary>The counts on the key ring and map case follow their lists; an open list is opened again with what is in it now.</summary>
+    private static void CasesFollow()
+    {
+        foreach (var holder in Cases)
+        {
+            if (holder == null)
+            {
+                continue;
+            }
+
+            var label = holder.transform.Find("count")?.GetComponent<TextMeshProUGUI>();
+            if (label != null)
+            {
+                label.text = Keyring.Snapshot().Count.ToString();
+            }
+        }
+
+        if (_caseKind != null && _casePopup != null)
+        {
+            if (Il2.Same(_menu, _casePopup))
+            {
+                _menu = null;
+            }
+
+            UnityEngine.Object.Destroy(_casePopup.gameObject);
+            _casePopup = null;
+            ReopenCase();
         }
     }
 
@@ -1834,6 +2404,7 @@ public static partial class VStash
         block.Slot = slot;
         block.Width = width;
         block.Height = height;
+        block.Part = _part;
         Blocks.Add(block);
         return block;
     }
@@ -1902,7 +2473,7 @@ public static partial class VStash
         // every worn piece fills the place of its slot: a long weapon is scaled into it (author 2026-12-04), a slim one (a shotgun of one row) no longer fills only the upper half (2026-12-05)
         fit = true;
 
-        Heading(flow, at, (fixedName ?? (item != null ? item.ShortName.Localized() : name)).ToUpperInvariant(), w * CellSize);
+        var label = Heading(flow, at, (fixedName ?? (item != null ? item.ShortName.Localized() : name)).ToUpperInvariant(), w * CellSize);
         var cell = MessagesPanel.Node(flow.Area, "slot " + name);
         cell.anchorMin = cell.anchorMax = cell.pivot = new Vector2(0f, 1f);
         cell.anchoredPosition = at + new Vector2(0f, -26f);
@@ -1911,6 +2482,11 @@ public static partial class VStash
         block.Slot = slot;
         block.Width = w;
         block.Height = h;
+        block.Part = _part;
+        block.Label = fixedName == null ? label : null;
+        block.SlotName = name;
+        block.Fit = fit;
+        block.HeldGrids = HasGrids(item);
         Blocks.Add(block);
         // an empty slot is a grey place, an occupied one has the faint ground of the items
         cell.gameObject.AddComponent<Image>().color = item == null ? Blocked(slot) ? new Color32(160, 62, 55, 120) : new Color32(110, 110, 108, 70) : new Color32(231, 229, 212, 14);
@@ -1927,6 +2503,27 @@ public static partial class VStash
     /// <summary>The grids of a container side by side, in rows of at most this many cells; gives back the width and height used.</summary>
     private static Vector2 GridsAt(Flow flow, Vector2 origin, CompoundItem box, float maxWidth)
     {
+        // the arrangement of the game's own layout of a backpack or a rig (author 2026-12-12)
+        var layout = GridLayouts.For(box);
+        if (layout != null)
+        {
+            var size = Vector2.zero;
+            for (var i = 0; i < box.Grids.Length; i++)
+            {
+                var grid = box.Grids[i];
+                var block = Place(flow, origin + new Vector2(layout[i].x * CellSize, -layout[i].y * CellSize), grid.GridWidth, grid.GridHeight, grid, null);
+                ((RectTransform)block.transform).anchoredPosition += new Vector2(0f, 26f);
+                foreach (var inside in grid.Items.ToList())
+                {
+                    Draw(block, inside);
+                }
+
+                size = Vector2.Max(size, new Vector2((layout[i].x + grid.GridWidth) * CellSize, (layout[i].y + grid.GridHeight) * CellSize));
+            }
+
+            return size;
+        }
+
         float x = 0f, y = 0f, rowHeight = 0f, usedWidth = 0f;
         foreach (var grid in box.Grids)
         {
@@ -1961,7 +2558,14 @@ public static partial class VStash
         const float maxGrids = 6f;
         // measure first (the place is reserved before anything is drawn)
         float x = 0f, rowY = 0f, rowH = 0f, usedW = 0f;
-        foreach (var grid in item.Grids)
+        var layout = GridLayouts.For(item);
+        for (var i = 0; layout != null && i < item.Grids.Length; i++)
+        {
+            usedW = Math.Max(usedW, (layout[i].x + item.Grids[i].GridWidth) * CellSize);
+            rowH = Math.Max(rowH, (layout[i].y + item.Grids[i].GridHeight) * CellSize);
+        }
+
+        foreach (var grid in layout != null ? Array.Empty<EFT.InventoryLogic.Grid>() : item.Grids.ToArray())
         {
             var w = grid.GridWidth * CellSize;
             if (x > 0f && x + w > maxGrids * CellSize)
@@ -1997,14 +2601,7 @@ public static partial class VStash
         back.anchorMin = back.anchorMax = back.pivot = new Vector2(0f, 1f);
         back.anchoredPosition = gridsAt;
         back.sizeDelta = new Vector2(usedW, gridsHeight);
-        var backImage = back.gameObject.AddComponent<Image>();
-        backImage.color = new Color(1f, 1f, 1f, 0.35f);
-        backImage.preserveAspect = true;
-        backImage.raycastTarget = false;
-        backImage.enabled = false;
-        var backView = back.gameObject.AddComponent<MessagesIcon>();
-        backView.Source = EFT.UI.DragAndDrop.ItemViewFactory.LoadItemIcon(item);
-        backView.Target = backImage;
+        ItemTile.Picture(back, item).color = new Color(1f, 1f, 1f, 0.35f);
         GridsAt(f, gridsAt, item, maxGrids * CellSize);
     }
 
@@ -2035,13 +2632,29 @@ public static partial class VStash
             }
         }
 
-        var title = MessagesPanel.Text(column, _loot.ShortName.Localized().ToUpperInvariant(), 24f, MessagesPanel.Gold, true);
+        TMPro.TextMeshProUGUI title;
+        if (ToolBox(_loot) && !(_loot is InventoryEquipment))
+        {
+            // the searched container: its name and MERGE SORT PULL SPILL in one bar (author 2026-12-13)
+            var bar = MessagesPanel.Node(column, "loot bar");
+            MessagesPanel.Horizontal(bar, 8f);
+            title = MessagesPanel.Text(bar, _loot.ShortName.Localized().ToUpperInvariant(), 24f, MessagesPanel.Gold, true);
+            MessagesPanel.Flexible(title.gameObject, 1f, 0f);
+            ToolButtons(bar, (CompoundItem)_loot);
+        }
+        else
+        {
+            title = MessagesPanel.Text(column, _loot.ShortName.Localized().ToUpperInvariant(), 24f, MessagesPanel.Gold, true);
+        }
+
         title.enableWordWrapping = false;
         var content = MessagesPanel.Scroll(column);
         var area = MessagesPanel.Node(content, "loot");
         var flow = new Flow { Area = area, X = 8f, MaxHeight = float.MaxValue };
         var root = _loot;
-        if (root.Slots != null)
+        // a searched backpack or rig shows only what is in it (author 2026-12-12: "on search I only want to see the content"; its plates and parts are for the inspect window)
+        var onlyContent = !(root is Weapon) && root.Grids != null && root.Grids.Length > 0;
+        if (root.Slots != null && !onlyContent)
         {
             foreach (var slot in root.Slots)
             {
@@ -2065,9 +2678,10 @@ public static partial class VStash
             }
         }
 
-        if (!(root is Weapon) && root.Grids != null && root.Grids.Length > 0 && (root.Slots == null || root.Slots.Length == 0))
+        // the grids of what is searched: a box, a case, a cupboard, and also a rig with plate slots lying on the ground (author 2026-12-12: the TT MKIII showed its plates, not what is in it)
+        if (onlyContent)
         {
-            ContainerUnit(flow, root, null, false); // a box, a case, a cupboard: only grids
+            ContainerUnit(flow, root, null, false);
         }
 
         var holder = area.gameObject.GetComponent<LayoutElement>() ?? area.gameObject.AddComponent<LayoutElement>();
@@ -2080,7 +2694,7 @@ public static partial class VStash
 
     private static void Carried(RectTransform gearArea, RectTransform containerArea, InventoryEquipment source = null)
     {
-        var own = source == null; // the own gear, or the equipment of a body (the same look, without the secure container and the cases)
+        var own = source == null; // the own gear, or the equipment of a body (the same look, without the cases and the money; a secure container only if it has one)
         var equipment = source ?? StashScreen.CurrentProfile?.Inventory?.Equipment;
         if (equipment == null)
         {
@@ -2150,9 +2764,13 @@ public static partial class VStash
 
         try
         {
+            if (own || S(EquipmentSlot.SecuredContainer)?.ContainedItem != null)
+            {
+                Container(EquipmentSlot.SecuredContainer, "Secure container", gear, secureAt); // a body shows its secure container too, should it have one (everything can be looted, author 2026-12-11)
+            }
+
             if (own)
             {
-                Container(EquipmentSlot.SecuredContainer, "Secure container", gear, secureAt);
                 var secure = S(EquipmentSlot.SecuredContainer)?.ContainedItem as CompoundItem;
                 var secureRows = secure?.Grids != null && secure.Grids.Length > 0 ? secure.Grids.Max(g => g.GridHeight) : 2;
                 MoneyPanel(gear, secureAt + new Vector2(0f, -(26f + Math.Max(2, secureRows) * CellSize + 8f)), 5 * CellSize);
@@ -2170,7 +2788,11 @@ public static partial class VStash
                 GridsAt(flow, at + new Vector2(0f, -26f), pockets, 100000f);
             }
 
-            SpecialRow(flow, pockets, own);
+            if (own)
+            {
+                SpecialRow(flow, pockets, own); // a body shows no special slots (author 2026-12-12)
+            }
+
             Container(EquipmentSlot.Backpack, "Backpack");
             var holder = containerArea.gameObject.GetComponent<LayoutElement>() ?? containerArea.gameObject.AddComponent<LayoutElement>();
             holder.minHeight = holder.preferredHeight = flow.Y + 20f;
@@ -2250,6 +2872,7 @@ public static partial class VStash
         _moneyText.richText = true;
         _moneyText.raycastTarget = false;
         _moneyAt = 0f;
+        MoneyStashLoad();
         MoneyRefresh();
     }
 
@@ -2257,7 +2880,7 @@ public static partial class VStash
     {
         try
         {
-            var reply = Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/stash/list", "{}"));
+            var reply = await ProServer.Ask("/pro/stash/list");
             var sums = new long[3];
             foreach (var e in reply["Items"] as Newtonsoft.Json.Linq.JArray ?? new Newtonsoft.Json.Linq.JArray())
             {
@@ -2319,8 +2942,7 @@ public static partial class VStash
         if (_moneyText != null && Time.unscaledTime >= _moneyAt)
         {
             _moneyAt = Time.unscaledTime + 3f;
-            MoneyStashLoad();
-            MoneyRefresh();
+            MoneyRefresh(); // only what is carried (local, cheap); the stash part of the money is asked for when the window opens and after a change of the stash, not every 3 seconds
         }
 
         if (_bodyText != null && Time.unscaledTime >= _bodyAt)
@@ -2450,14 +3072,14 @@ public static partial class VStash
             var health = player?.ActiveHealthController;
             if (!(item is Meds meds) || health == null)
             {
-                Redraw();
+                SpringBack();
                 return;
             }
 
             if (!player.HealthController.CanApplyItem(meds, part))
             {
                 NotificationGate.Warn(meds.ShortName.Localized() + " cannot be used on this part.");
-                Redraw();
+                SpringBack();
                 return;
             }
 
@@ -2473,7 +3095,7 @@ public static partial class VStash
         catch (Exception e)
         {
             Plugin.LogError("Virtual stash: treating a body part: " + e.Message);
-            Redraw();
+            SpringBack();
         }
     }
 
@@ -2488,11 +3110,6 @@ public static partial class VStash
             {
                 await Keyring.Refresh();
             }
-
-            if (force || !MapCase.Loaded)
-            {
-                await MapCase.Refresh();
-            }
         }
         catch (Exception e)
         {
@@ -2506,7 +3123,7 @@ public static partial class VStash
     private static void SpecialRow(Flow flow, Item pockets, bool cases = true)
     {
         var slots = (pockets as CompoundItem)?.Slots ?? new Slot[0];
-        var count = slots.Length + (cases ? 2 : 0);
+        var count = slots.Length + (cases ? 1 : 0);
         var at = flow.Next(count * CellSize, 26f + CellSize);
         Heading(flow, at, "SPECIAL SLOTS", count * CellSize);
         for (var i = 0; i < slots.Length; i++)
@@ -2519,6 +3136,7 @@ public static partial class VStash
             var block = cell.gameObject.AddComponent<VStashBlock>();
             block.Slot = slots[i];
             block.Width = block.Height = 1;
+            block.Part = _part;
             Blocks.Add(block);
             if (slots[i].ContainedItem != null)
             {
@@ -2532,7 +3150,6 @@ public static partial class VStash
         }
 
         CaseTile(flow, at + new Vector2(slots.Length * CellSize, -26f), "key", KeyToolTpl, Keyring.Snapshot().Count);
-        CaseTile(flow, at + new Vector2((slots.Length + 1) * CellSize, -26f), "map", DocumentsCaseTpl, MapCase.Snapshot().Count);
     }
 
     private static void CaseTile(Flow flow, Vector2 at, string kind, string lookTpl, int count)
@@ -2545,31 +3162,18 @@ public static partial class VStash
         var holder = tile.gameObject.AddComponent<VStashCase>();
         holder.Kind = kind;
         Cases.Add(holder);
-        var picture = MessagesPanel.Node(tile, "picture");
-        MessagesPanel.Stretch(picture);
-        var image = picture.gameObject.AddComponent<Image>();
-        image.preserveAspect = true;
-        image.raycastTarget = false;
-        image.enabled = false;
-        var made = Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), lookTpl, null);
-        if (made != null)
-        {
-            var view = picture.gameObject.AddComponent<MessagesIcon>();
-            view.Source = EFT.UI.DragAndDrop.ItemViewFactory.LoadItemIcon(made);
-            view.Target = image;
-        }
+        ItemTile.PictureIn(tile, ItemTile.FromTpl(lookTpl), 0f);
 
-        var number = MessagesPanel.Node(tile, "count");
-        MessagesPanel.Stretch(number);
-        var text = number.gameObject.AddComponent<TextMeshProUGUI>();
-        text.text = count.ToString();
-        text.fontSize = 14f;
-        text.color = MessagesPanel.Gold;
-        text.alignment = TextAlignmentOptions.BottomRight;
-        text.raycastTarget = false;
+        var text = Ui.Overlay(tile, "count", count.ToString(), 14f, MessagesPanel.Gold, TextAlignmentOptions.BottomRight);
     }
 
     /// <summary>A click on the key ring or the map case: a small list of what is in it next to the tile; a click on one takes it out into the stash.</summary>
+    // the key ring or the map case that is open: it stays open like a container window (author 2026-12-11), a Ctrl + click elsewhere puts a key or a map into it
+    private static string _caseKind;
+    private static Vector2 _caseScreen;
+    private static RectTransform _casePopup;
+
+    /// <summary>A click on the key ring or the map case: what is in it next to the tile, one tile per kind (the count top right, the most worn key shown and taken out first); a click on one takes it out into the stash.</summary>
     internal static void OpenCase(VStashCase holder, Vector2 screen)
     {
         CloseMenu();
@@ -2578,31 +3182,45 @@ public static partial class VStash
             return;
         }
 
-        var tpls = holder.Kind == "key" ? Keyring.Snapshot().Select(s => s.Tpl).ToList() : MapCase.Snapshot();
+        // one entry per kind, in the order of the ring (by map): how many, and the uses of the most worn one (author 2026-12-11)
+        var kinds = new List<(string Tpl, int Count, int Used)>();
+        if (holder.Kind == "key")
+        {
+            foreach (var group in Keyring.Snapshot().GroupBy(s => s.Tpl))
+            {
+                kinds.Add((group.Key, group.Count(), group.Max(s => s.Used)));
+            }
+        }
+
+        var total = kinds.Sum(k => k.Count);
         // about a square (100 keys are 10 x 10, not 5 x 20 that runs off the screen)
-        var cols = Math.Max(5, (int)Math.Ceiling(Math.Sqrt(tpls.Count)));
-        var rows = Math.Max(1, (tpls.Count + cols - 1) / cols);
+        var cols = Math.Max(5, (int)Math.Ceiling(Math.Sqrt(kinds.Count)));
+        var rows = Math.Max(1, (kinds.Count + cols - 1) / cols);
         var popup = MessagesPanel.Node(_canvas.transform, "case list");
         _menu = popup;
+        _casePopup = popup;
+        _caseKind = holder.Kind;
+        _caseScreen = screen;
         OnTop(popup);
         popup.anchorMin = popup.anchorMax = Vector2.zero;
         popup.pivot = new Vector2(0f, 1f);
         var root = (RectTransform)_canvas.transform;
         RectTransformUtility.ScreenPointToLocalPointInRectangle(root, screen, null, out var local);
-        var popupSize = new Vector2(cols * CellSize + 20f, 44f + rows * CellSize + 10f);
+        var popupSize = new Vector2(Math.Max(cols * CellSize, 560f) + 20f, 44f + rows * CellSize + 10f);
         popup.sizeDelta = popupSize;
         var wanted = local + root.rect.size * 0.5f;
         // the whole list stays on the screen (the corner is the top left one, counted from the bottom left of the window)
         popup.anchoredPosition = new Vector2(Mathf.Clamp(wanted.x, 10f, Mathf.Max(10f, root.rect.width - popupSize.x - 10f)), Mathf.Clamp(wanted.y, Mathf.Min(root.rect.height - 10f, popupSize.y + 10f), root.rect.height - 10f));
         popup.gameObject.AddComponent<Image>().color = new Color32(14, 14, 13, 250);
-        var title = MessagesPanel.Text(popup, (holder.Kind == "key" ? "KEY RING" : "MAP CASE") + "  (" + tpls.Count + ")  -  click to take out", 16f, MessagesPanel.Gold, true);
+        var title = MessagesPanel.Text(popup, (holder.Kind == "key" ? "KEY RING" : "MAP CASE") + "  (" + total + ")  -  click: take out, Ctrl + click elsewhere: put in", 16f, MessagesPanel.Gold, true);
         title.enableWordWrapping = false;
         var titleRect = title.rectTransform;
         titleRect.anchorMin = titleRect.anchorMax = titleRect.pivot = new Vector2(0f, 1f);
         titleRect.anchoredPosition = new Vector2(10f, -8f);
-        titleRect.sizeDelta = new Vector2(cols * CellSize, 28f);
-        for (var i = 0; i < tpls.Count; i++)
+        titleRect.sizeDelta = new Vector2(popupSize.x - 20f, 28f);
+        for (var i = 0; i < kinds.Count; i++)
         {
+            var (tpl, count, used) = kinds[i];
             var tile = MessagesPanel.Node(popup, "tile");
             tile.anchorMin = tile.anchorMax = tile.pivot = new Vector2(0f, 1f);
             tile.anchoredPosition = new Vector2(10f + i % cols * CellSize, -(44f + i / cols * CellSize));
@@ -2610,71 +3228,81 @@ public static partial class VStash
             tile.gameObject.AddComponent<Image>().color = new Color32(60, 58, 50, 255);
             var click = tile.gameObject.AddComponent<VStashCaseTile>();
             click.Kind = holder.Kind;
-            click.Tpl = tpls[i];
-            var picture = MessagesPanel.Node(tile, "picture");
-            MessagesPanel.Stretch(picture);
-            var image = picture.gameObject.AddComponent<Image>();
-            image.preserveAspect = true;
-            image.raycastTarget = false;
-            image.enabled = false;
-            var made = Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), tpls[i], null);
-            if (made != null)
+            click.Tpl = tpl;
+            var made = ItemTile.FromTpl(tpl);
+            ItemTile.PictureIn(tile, made, 0f);
+            if (made == null)
             {
-                var view = picture.gameObject.AddComponent<MessagesIcon>();
-                view.Source = EFT.UI.DragAndDrop.ItemViewFactory.LoadItemIcon(made);
-                view.Target = image;
-                // the name under the mouse, the label at the top left (a map: its name, a key: its map) and the uses left of a key at the bottom right
-                var hover = tile.gameObject.AddComponent<VStashOfferHover>();
-                hover.Item = made;
-                var tileTag = TagOf(made);
-                if (tileTag != null)
-                {
-                    var tagNode = MessagesPanel.Node(tile, "tag");
-                    MessagesPanel.Stretch(tagNode);
-                    var tagText = tagNode.gameObject.AddComponent<TextMeshProUGUI>();
-                    tagText.text = tileTag;
-                    tagText.fontSize = 11f;
-                    tagText.color = MessagesPanel.Gold;
-                    tagText.alignment = TextAlignmentOptions.TopLeft;
-                    tagText.margin = new Vector4(3f, 2f, 0f, 0f);
-                    tagText.enableWordWrapping = false;
-                    tagText.overflowMode = TextOverflowModes.Ellipsis;
-                    tagText.raycastTarget = false;
-                }
+                continue;
+            }
 
-                if (holder.Kind == "key" && Keyring.KeyOf(made) != null && !string.IsNullOrEmpty(made.ShortName.Localized()))
-                {
-                    // the short name of the key as the game writes it on the icon, bottom left
-                    var nameNode = MessagesPanel.Node(tile, "short name");
-                    MessagesPanel.Stretch(nameNode);
-                    var nameText = nameNode.gameObject.AddComponent<TextMeshProUGUI>();
-                    nameText.text = made.ShortName.Localized();
-                    nameText.fontSize = 11f;
-                    nameText.color = MessagesPanel.Ink;
-                    nameText.alignment = TextAlignmentOptions.BottomLeft;
-                    nameText.margin = new Vector4(3f, 0f, 0f, 3f);
-                    nameText.enableWordWrapping = false;
-                    nameText.overflowMode = TextOverflowModes.Ellipsis;
-                    nameText.raycastTarget = false;
-                }
+            // the name under the mouse, the label at the top left (a map: its name, a key: its map), the count top right, the uses left of the most worn key at the bottom right
+            // (the uses kept in the ring, not of the made key: no ItemTile.Marks here)
+            ItemTile.Hover(tile.gameObject, made, count > 1 ? count + " in the " + (holder.Kind == "key" ? "key ring, the most worn is taken out first" : "map case") : null);
+            ItemTile.WishFrame(tile, made);
+            var tileTag = TagOf(made);
+            if (tileTag != null)
+            {
+                var tagText = Ui.Overlay(tile, "tag", tileTag, 11f, MessagesPanel.Gold, TextAlignmentOptions.TopLeft, new Vector4(3f, 2f, count > 1 ? 22f : 0f, 0f), false);
+                tagText.overflowMode = TextOverflowModes.Ellipsis;
+            }
 
-                var component = Keyring.KeyOf(made);
-                if (holder.Kind == "key" && component != null && component.Template.MaximumNumberOfUsage > 0)
-                {
-                    var used = Keyring.Snapshot().ElementAtOrDefault(i).Used;
-                    var left = Math.Max(0, component.Template.MaximumNumberOfUsage - used);
-                    var usesNode = MessagesPanel.Node(tile, "uses");
-                    MessagesPanel.Stretch(usesNode);
-                    var usesText = usesNode.gameObject.AddComponent<TextMeshProUGUI>();
-                    usesText.text = left + "/" + component.Template.MaximumNumberOfUsage;
-                    usesText.fontSize = 12f;
-                    usesText.color = MessagesPanel.Ink;
-                    usesText.alignment = TextAlignmentOptions.BottomRight;
-                    usesText.margin = new Vector4(0f, 0f, 3f, 4f);
-                    usesText.raycastTarget = false;
-                }
+            if (count > 1)
+            {
+                Ui.Overlay(tile, "count", "x" + count, 12f, MessagesPanel.Ink, TextAlignmentOptions.TopRight, new Vector4(0f, 2f, 3f, 0f), false);
+            }
+
+            var component = Keyring.KeyOf(made);
+            if (holder.Kind == "key" && component != null && !string.IsNullOrEmpty(made.ShortName.Localized()))
+            {
+                // the short name of the key as the game writes it on the icon, bottom left
+                var nameText = Ui.Overlay(tile, "short name", made.ShortName.Localized(), 11f, MessagesPanel.Ink, TextAlignmentOptions.BottomLeft, new Vector4(3f, 0f, 0f, 3f), false);
+                nameText.overflowMode = TextOverflowModes.Ellipsis;
+            }
+
+            if (holder.Kind == "key" && component != null && component.Template.MaximumNumberOfUsage > 0)
+            {
+                var left = Math.Max(0, component.Template.MaximumNumberOfUsage - used);
+                Ui.Overlay(tile, "uses", left + "/" + component.Template.MaximumNumberOfUsage, 12f, MessagesPanel.Ink, TextAlignmentOptions.BottomRight, new Vector4(0f, 0f, 3f, 4f));
             }
         }
+    }
+
+    /// <summary>After the window was drawn again (a key put in or taken out): the key ring or map case that was open is opened again where it was.</summary>
+    private static void ReopenCase()
+    {
+        if (_caseKind == null || _tab != 0 || _canvas == null)
+        {
+            return;
+        }
+
+        var holder = Cases.FirstOrDefault(c => c != null && c.Kind == _caseKind);
+        if (holder == null)
+        {
+            _caseKind = null;
+            return;
+        }
+
+        OpenCase(holder, _caseScreen);
+    }
+
+    /// <summary>Ctrl + click on a key or a map while the key ring or the map case is open: it goes in there (as into an open container).</summary>
+    private static bool QuickIntoCase(Item item)
+    {
+        if (_caseKind == null || _casePopup == null || !BelongsTo(item, _caseKind))
+        {
+            return false;
+        }
+
+        var holder = Cases.FirstOrDefault(c => c != null && c.Kind == _caseKind);
+        if (holder == null)
+        {
+            return false;
+        }
+
+        Plugin.Log("TEST case: quick move " + item.ShortName.Localized() + " into the open " + (_caseKind == "key" ? "key ring" : "map case") + " - ok.");
+        PutIntoCase(item, holder);
+        return true;
     }
 
     internal static VStashCase CaseAt(Vector2 pointer)
@@ -2690,7 +3318,7 @@ public static partial class VStash
         return null;
     }
 
-    private static bool BelongsTo(Item item, string kind) => kind == "key" ? Keyring.KeyOf(item) != null : MapCase.IsMapItem(item);
+    private static bool BelongsTo(Item item, string kind) => kind == "key" && Keyring.KeyOf(item) != null;
 
     internal static void ShowCaseFrame(Item item, VStashCase holder)
     {
@@ -2713,7 +3341,7 @@ public static partial class VStash
         if (!BelongsTo(item, holder.Kind))
         {
             NotificationGate.Warn(holder.Kind == "key" ? "Only keys go into the key ring." : "Only maps go into the map case.");
-            Redraw();
+            SpringBack();
             return;
         }
 
@@ -2723,13 +3351,13 @@ public static partial class VStash
         if (!inStash && player == null)
         {
             NotificationGate.Warn("A carried item can only be put in while you have a character in the world.");
-            Redraw();
+            SpringBack();
             return;
         }
 
         Func<Task<bool>> put = async () => holder.Kind == "key"
             ? await Keyring.PutIn(player, inStash ? null : item, inStash ? item.Id : null, tpl, Keyring.KeyOf(item)?.NumberOfUsages ?? 0)
-            : await MapCase.PutIn(player, inStash ? null : item, inStash ? item.Id : null, tpl);
+            : false;
         if (_stash != null)
         {
             ServerAction(put);
@@ -2745,7 +3373,7 @@ public static partial class VStash
         if (_busy)
         {
             NotificationGate.Warn("One moment, saving.");
-            Redraw();
+            SpringBack();
             return;
         }
 
@@ -2762,13 +3390,55 @@ public static partial class VStash
         finally
         {
             _busy = false;
-            Redraw();
+            RedrawItems();
+            CasesFollow();
         }
     }
 
     internal static void TakeFromCase(string kind, string tpl)
     {
-        ServerAction(() => kind == "key" ? Keyring.TakeOutKind(tpl) : MapCase.TakeOut(tpl));
+        if (_stash != null)
+        {
+            ServerAction(() => Keyring.TakeOutKind(tpl));
+            return;
+        }
+
+        TakeFromCaseCarried(kind, tpl);
+    }
+
+    /// <summary>Taking out without a stash (a raid, the zone of a trader; author 2026-12-11: it must always work): the key or map goes into the carried gear.</summary>
+    private static async void TakeFromCaseCarried(string kind, string tpl)
+    {
+        var player = GamePlayerOwner.MyPlayer;
+        if (player == null)
+        {
+            NotificationGate.Warn("Nothing can be taken out here.");
+            return;
+        }
+
+        if (_busy)
+        {
+            NotificationGate.Warn("One moment, saving.");
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var ok = await Keyring.TakeOutCarried(player, tpl);
+            Plugin.Log("TEST case: " + (kind == "key" ? "key " : "map ") + tpl + " taken out into the carried gear: " + (ok ? "ok" : "not done") + ".");
+            await RefreshCases(true);
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Virtual stash: taking out of the case into the gear: " + e.Message);
+        }
+        finally
+        {
+            _busy = false;
+            RedrawItems();
+            CasesFollow();
+        }
     }
 
     private static void Draw(VStashBlock block, Item item)
@@ -2872,11 +3542,13 @@ public static partial class VStash
         box.sizeDelta = new Vector2(w * CellSize - 2f, h * CellSize - 2f);
         var locked = item.PinLockState == EItemPinLockState.Locked || Unlootable(item);
         box.gameObject.AddComponent<Image>().color = locked ? new Color32(80, 50, 46, 255) : item.PinLockState == EItemPinLockState.Pinned ? new Color32(70, 66, 40, 255) : TierColor(item) ?? new Color32(60, 58, 50, 255);
-        if (movable)
+        // every tile is the one tile class (hover, click, menu); a tile that is no item of yours (a picture of the WISH list) only cannot be dragged (author 2026-12-12: "Rucksäcke konnte ich nicht klicken, kein Hover")
         {
             var mover = box.gameObject.AddComponent<VStashBox>();
+            mover.Fixed = !movable;
             mover.Id = item.Id;
             mover.Home = block;
+            mover.Sig = block.Grid != null ? TileSig(item) : null;
             mover.BaseW = baseW;
             mover.BaseH = baseH;
             mover.X = x;
@@ -2885,32 +3557,82 @@ public static partial class VStash
             mover.Locked = locked;
             mover.Search = ((item.Name.Localized() ?? "") + " " + (item.ShortName.Localized() ?? "") + " " + item.TemplateId).ToLowerInvariant();
             AllBoxes.Add(mover);
+            if (Pending(mover.Id))
+            {
+                (mover.gameObject.GetComponent<CanvasGroup>() ?? mover.gameObject.AddComponent<CanvasGroup>()).alpha = 0.35f; // in the parcel or on the trading table (author 2026-12-13)
+            }
         }
 
         var picture = MessagesPanel.Node(box, "picture");
         FitPicture(box, forceW == 0 && rotated && cells.X != cells.Y); // a square item looks the same turned
-        var image = picture.gameObject.AddComponent<Image>();
-        image.preserveAspect = true;
-        image.raycastTarget = false;
-        image.enabled = false;
-        var view = picture.gameObject.AddComponent<MessagesIcon>();
-        view.Source = EFT.UI.DragAndDrop.ItemViewFactory.LoadItemIcon(item, 1, StaleIcons.Remove(item.Id)); // made anew after the hands worked on it
-        view.Target = image;
+        ItemTile.Picture(picture, item, StaleIcons.Remove(item.Id)); // made anew after the hands worked on it
+        TileMarks(box, item, true);
+        if (movable && item is AmmoBox emptyBox && emptyBox.Count == 0)
+        {
+            Emptied[item.Id] = item;
+        }
+    }
+
+    /// <summary>The prices came: the ground of the tiles takes the colour of its value tier in place (no redraw of the window, author 2026-12-12).</summary>
+    private static int TierColorsFollow()
+    {
+        if (_canvas == null)
+        {
+            return 0;
+        }
+
+        var count = 0;
+        foreach (var box in _canvas.GetComponentsInChildren<VStashBox>(true))
+        {
+            if (box.Handle || box.Id == null || !Items.TryGetValue(box.Id, out var item) || item == null || item.PinLockState != EItemPinLockState.Free || !(TierColor(item) is Color tier))
+            {
+                continue;
+            }
+
+            var image = box.GetComponent<Image>();
+            if (image != null)
+            {
+                image.color = tier;
+                count++;
+            }
+        }
+
+        foreach (var hover in _canvas.GetComponentsInChildren<VStashOfferHover>(true))
+        {
+            var image = hover.Item != null && hover.name == "item tile" ? hover.GetComponent<Image>() : null; // the tiles of ItemTile.Make, not the dark picture frames of the lists
+            if (image != null && TierColor(hover.Item) is Color tier)
+            {
+                image.color = tier;
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    /// <summary>The colour of the value tier of an item (null: no price known), for <see cref="ItemTile"/>.</summary>
+    internal static Color? TierColorOf(Item item) => TierColor(item);
+
+    /// <summary>The blue frame of the wishlist on a tile, for <see cref="ItemTile"/>.</summary>
+    internal static void WishFrame(RectTransform box, Item item)
+    {
+        if (item != null && IsWished(item))
+        {
+            AddFrame(box, new Color32(80, 150, 255, 255), 2f, "wishlist frame", false);
+        }
+    }
+
+    /// <summary>The marks on an item tile, the same in every window (see <see cref="ItemTile.Marks"/>); <paramref name="showCount"/> false: the place writes its own number.</summary>
+    internal static void TileMarks(RectTransform box, Item item, bool showCount)
+    {
         if (item.PinLockState != EItemPinLockState.Free)
         {
             PinLockBadge(box, item.PinLockState == EItemPinLockState.Locked);
         }
 
-        if (item.StackObjectsCount > 1)
+        if (showCount && item.StackObjectsCount > 1)
         {
-            var count = MessagesPanel.Node(box, "count");
-            MessagesPanel.Stretch(count);
-            var text = count.gameObject.AddComponent<TextMeshProUGUI>();
-            text.text = item.StackObjectsCount.ToString();
-            text.fontSize = 14f;
-            text.color = MessagesPanel.Ink;
-            text.alignment = TextAlignmentOptions.BottomRight;
-            text.raycastTarget = false;
+            var text = Ui.Overlay(box, "count", item.StackObjectsCount.ToString(), 14f, MessagesPanel.Ink, TextAlignmentOptions.BottomRight);
         }
 
         // armor: its class bottom left, the condition as bar and percent, the single parts in the popup (author 2026-12-05)
@@ -2927,6 +3649,16 @@ public static partial class VStash
         }
 
         var fill = armor != null && !rig ? null : FillOf(item); // a rig keeps how full it is
+        if (UsesOf(item, out var usesNow, out _, out var usesMax) && usesMax > 0f && usesNow() > usesMax + 0.001f)
+        {
+            Ui.Overlay(box, "use stack", "x" + Mathf.CeilToInt(usesNow() / usesMax - 0.001f), 12f, MessagesPanel.Ink, TextAlignmentOptions.TopRight, new Vector4(0f, 2f, 3f, 0f), false); // a merged stack of uses
+        }
+
+        if (fill != null && fill.Value.Text == "1/1")
+        {
+            fill = null; // one of one (a single use, a key of one use): nothing to tell (author 2026-12-11)
+        }
+
         if (fill != null)
         {
             // fill level / uses left: a small bar at the bottom and "now/max" at the bottom left
@@ -2951,51 +3683,25 @@ public static partial class VStash
             words.raycastTarget = false;
         }
 
-        // a map shows its name top left, a key the map it belongs to in short form (CUS, SHO ...)
-        var tag = TagOf(item);
+        // a map shows its name top left, a key the map it belongs to in short form (CUS, SHO ...); a foldable item "FA" (author 2026-12-11, the hover says folded or not)
+        var tag = TagOf(item) ?? (ItemManipulator.CanFold(item, out _) ? "FA" : null);
         if (tag != null)
         {
-            var tagNode = MessagesPanel.Node(box, "tag");
-            MessagesPanel.Stretch(tagNode);
-            var tagText = tagNode.gameObject.AddComponent<TextMeshProUGUI>();
-            tagText.text = tag;
-            tagText.fontSize = 11f;
-            tagText.color = MessagesPanel.Gold;
-            tagText.alignment = TextAlignmentOptions.TopLeft;
-            tagText.margin = new Vector4(3f, 2f, 0f, 0f);
-            tagText.enableWordWrapping = false;
+            var tagText = Ui.Overlay(box, "tag", tag, 11f, MessagesPanel.Gold, TextAlignmentOptions.TopLeft, new Vector4(3f, 2f, 0f, 0f), false);
             tagText.overflowMode = TextOverflowModes.Ellipsis;
-            tagText.raycastTarget = false;
         }
 
         var dogParts = KeyDoors.TagParts(item);
         if (dogParts != null && !string.IsNullOrEmpty(dogParts.Value.Level))
         {
-            var levelNode = MessagesPanel.Node(box, "dog tag level");
-            MessagesPanel.Stretch(levelNode);
-            var levelText = levelNode.gameObject.AddComponent<TextMeshProUGUI>();
-            levelText.text = dogParts.Value.Level;
-            levelText.fontSize = 13f;
-            levelText.color = MessagesPanel.Ink;
-            levelText.alignment = TextAlignmentOptions.BottomLeft;
-            levelText.margin = new Vector4(3f, 0f, 0f, 3f);
-            levelText.raycastTarget = false;
+            var levelText = Ui.Overlay(box, "dog tag level", dogParts.Value.Level, 13f, MessagesPanel.Ink, TextAlignmentOptions.BottomLeft, new Vector4(3f, 0f, 0f, 3f));
         }
 
         // the caliber (ammunition, weapons, magazines) bottom left, the content of the magazine in a weapon bottom right (33/50)
         var caliber = CaliberOf(item);
         if (caliber != null)
         {
-            var calibre = MessagesPanel.Node(box, "caliber");
-            MessagesPanel.Stretch(calibre);
-            var label = calibre.gameObject.AddComponent<TextMeshProUGUI>();
-            label.text = caliber;
-            label.fontSize = 11f;
-            label.color = new Color32(231, 229, 212, 190);
-            label.alignment = TextAlignmentOptions.BottomLeft;
-            label.margin = new Vector4(3f, 0f, 0f, 3f);
-            label.enableWordWrapping = false;
-            label.raycastTarget = false;
+            var label = Ui.Overlay(box, "caliber", caliber, 11f, new Color32(231, 229, 212, 190), TextAlignmentOptions.BottomLeft, new Vector4(3f, 0f, 0f, 3f), false);
         }
 
         if (item is Weapon armedWeapon)
@@ -3022,6 +3728,17 @@ public static partial class VStash
             }
         }
 
+        WishQuestMarks(box, item);
+    }
+
+    /// <summary>The blue frame of the wishlist and the quest frame with its "!" of a tile; drawn anew in place when the wishlist or the quests change.</summary>
+    private static void WishQuestMarks(RectTransform box, Item item)
+    {
+        if (DontTouchMarked(item))
+        {
+            DontTouchFrame(box, item); // "don't touch": black dashes, turquoise between them when something in it is wanted
+        }
+
         if (IsWished(item) && !QuestWants(item)) // wished and asked by a quest: the quest colour wins (author 2026-12-05)
         {
             AddFrame(box, new Color32(80, 150, 255, 255), 2f, "wishlist frame", false); // wished: a blue frame, everywhere (stash, gear, containers)
@@ -3037,11 +3754,39 @@ public static partial class VStash
         {
             QuestMark(box);
         }
+    }
 
-        if (movable && item is AmmoBox emptyBox && emptyBox.Count == 0)
+    /// <summary>The wishlist or the quests changed for some kinds: only the wishlist and quest marks of their tiles are drawn again, in place (no redraw of the window).</summary>
+    private static int MarksFollow(Func<Item, bool> which)
+    {
+        if (_canvas == null)
         {
-            Emptied[item.Id] = item;
+            return 0;
         }
+
+        var count = 0;
+        foreach (var box in _canvas.GetComponentsInChildren<VStashBox>(true))
+        {
+            if (box.Handle || box.Id == null || !Items.TryGetValue(box.Id, out var item) || item == null || !(which(item) || DontTouchMarked(item))) // a marked container shows in its gaps whether something in it is wanted
+            {
+                continue;
+            }
+
+            var rect = box.GetComponent<RectTransform>();
+            foreach (var name in new[] { "wishlist frame", "quest frame", "quest mark", "dont touch frame" })
+            {
+                for (var old = rect.Find(name); old != null; old = rect.Find(name))
+                {
+                    old.SetParent(null, false);
+                    UnityEngine.Object.Destroy(old.gameObject);
+                }
+            }
+
+            WishQuestMarks(rect, item);
+            count++;
+        }
+
+        return count;
     }
 
     // ---- frames: blue for the wishlist, a green shimmer for what fits the item that is hovered or dragged
@@ -3112,7 +3857,7 @@ public static partial class VStash
         _pricesAsked = true;
         try
         {
-            var reply = JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/handbook/list", "{}"));
+            var reply = await ProServer.Ask("/pro/handbook/list");
             var table = new Dictionary<string, long>();
             var categoryOf = new Dictionary<string, string>();
             foreach (var entry in reply["Items"] as JArray ?? new JArray())
@@ -3130,8 +3875,8 @@ public static partial class VStash
             _itemCategory = categoryOf;
             _categoryParent = parents;
             _prices = table;
-            Plugin.Log("TEST virtual stash: " + table.Count + " handbook prices read for the colours of the value tiers - ok.");
-            Redraw();
+            var recoloured = TierColorsFollow();
+            Plugin.Log("TEST virtual stash: " + table.Count + " handbook prices read for the colours of the value tiers, " + recoloured + " tile(s) coloured in place - ok.");
         }
         catch (Exception e)
         {
@@ -3195,7 +3940,7 @@ public static partial class VStash
             }
 
             var parent = item.Template.ParentId.ToString();
-            var armor = item.GetItemComponent<ArmorComponent>();
+            var armor = item.Comp<ArmorComponent>();
             if (armor != null && parent == "644120aa86ffbe10ee032b6f")
             {
                 return TierColours[TierUpTo(armor.ArmorClass, 1, 2, 3, 4, 5)]; // armor plates: the class of the plate
@@ -3212,7 +3957,7 @@ public static partial class VStash
                 return TierColours[Tier(total, 20000, 40000, 60000, 80000, 100000)];
             }
 
-            if (item.GetItemComponent<KeyComponent>() != null)
+            if (item.Comp<KeyComponent>() != null)
             {
                 return TierColours[Tier(PriceOf(item), 10000, 20000, 30000, 50000, 75000)];
             }
@@ -3239,7 +3984,7 @@ public static partial class VStash
                 return null;
             }
 
-            if (MapCase.IsMapItem(item))
+            if (ProMaps.IsMapItem(item))
             {
                 return item.ShortName.Localized();
             }
@@ -3393,7 +4138,7 @@ public static partial class VStash
             foreach (var slot in part.Slots)
             {
                 var to = slot.CreateItemAddress();
-                if (!ReferenceEquals(slot.ContainedItem, item) && !ItemManipulator.Move(item, to, ControllerFor(item, to), true).Failed)
+                if (!Il2.Same(slot.ContainedItem, item) && !ItemManipulator.Move(item, to, ControllerFor(item, to), true).Failed)
                 {
                     return true;
                 }
@@ -3403,7 +4148,7 @@ public static partial class VStash
         return item is Magazine && MagazineSwapPossible(item, holder);
     }
 
-    private static (string Text, float Relative)? FillOf(Item item)
+    internal static (string Text, float Relative)? FillOf(Item item)
     {
         try
         {
@@ -3413,8 +4158,8 @@ public static partial class VStash
                 return max > 0 ? ($"{mag.Count}/{max}", (float)mag.Count / max) : ((string, float)?)null;
             }
 
-            // a container that lies in a grid (junk box, case, wallet ...): the cells used of all (author 2026-12-03); not what is worn, so the places of the gear do not change when something moves in a bag
-            if (item is CompoundItem container && !(item is Weapon) && container.Grids != null && container.Grids.Length > 0 && container.CurrentAddress is GridItemAddress)
+            // a container (junk box, case, wallet, and the worn backpack and rig too, author 2026-12-12): the cells used of all (author 2026-12-03)
+            if (item is CompoundItem container && !(item is Weapon) && container.Grids != null && container.Grids.Length > 0)
             {
                 var total = 0;
                 var used = 0;
@@ -3438,32 +4183,32 @@ public static partial class VStash
                 return most > 0 ? ($"{ammoBox.Count}/{most}", (float)ammoBox.Count / most) : ((string, float)?)null;
             }
 
-            var meds = item.GetItemComponent<MedKitComponent>();
+            var meds = item.Comp<MedKitComponent>();
             if (meds != null && meds.MaxHpResource > 0)
             {
                 return ($"{Math.Round(meds.HpResource)}/{meds.MaxHpResource}", meds.RelativeValue);
             }
 
-            var food = item.GetItemComponent<FoodDrinkComponent>();
+            var food = item.Comp<FoodDrinkComponent>();
             if (food != null && food.MaxResource > 0)
             {
                 return ($"{Math.Round(food.HpPercent)}/{Math.Round(food.MaxResource)}", food.RelativeValue);
             }
 
-            var key = item.GetItemComponent<KeyComponent>();
+            var key = item.Comp<KeyComponent>();
             if (key != null && key.Template.MaximumNumberOfUsage > 0)
             {
                 var left = key.Template.MaximumNumberOfUsage - key.NumberOfUsages;
                 return ($"{left}/{key.Template.MaximumNumberOfUsage}", key.RelativeValue);
             }
 
-            var resource = item.GetItemComponent<ResourceComponent>();
+            var resource = item.Comp<ResourceComponent>();
             if (resource != null && resource.MaxResource > 0)
             {
                 return ($"{Math.Round(resource.Value)}/{Math.Round(resource.MaxResource)}", resource.RelativeValue);
             }
 
-            var repair = item.GetItemComponent<RepairableComponent>();
+            var repair = item.Comp<RepairableComponent>();
             if (repair != null && repair.MaxDurability > 0 && repair.Durability < repair.MaxDurability - 0.05f)
             {
                 return ($"{Math.Round(repair.Durability)}/{Math.Round(repair.MaxDurability)}", repair.RelativeValue); // only when worn down: a new item shows nothing
@@ -3749,8 +4494,21 @@ public static partial class VStash
             return RentStashScreen.Controller;
         }
 
-        var inStash = StashHolds(item) && (to == null || to.Container?.ParentItem == null || StashHolds(to.Container.ParentItem) || ReferenceEquals(to.Container.ParentItem, _stash));
-        return inStash ? StashScreen.Controller : PlayerController();
+        // a weapon rack or the gear rack: its own controller while everything stays inside it
+        var stand = StandStore.Holder(item);
+        if (stand != null && (to == null || to.Container?.ParentItem == null || Il2.Same(StandStore.Holder(to.Container.ParentItem), stand)))
+        {
+            return stand.Controller;
+        }
+
+        var inStash = StashHolds(item) && (to == null || to.Container?.ParentItem == null || StashHolds(to.Container.ParentItem) || Il2.Same(to.Container.ParentItem, _stash));
+        if (inStash)
+        {
+            return StashScreen.Controller;
+        }
+
+        SearchPace.Prime(item); // SPT 5.0: the player's controller only touches items its search knows and has discovered
+        return PlayerController();
     }
 
     /// <summary>
@@ -3776,11 +4534,11 @@ public static partial class VStash
         if (unusableItem != null)
         {
             NotificationGate.Warn("A weapon that " + unusableItem.Replace("is ", "is ") + " cannot be put into a weapon slot.");
-            Redraw();
+            SpringBack();
             return false;
         }
 
-        if (_menuController == null || !ReferenceEquals(controller, _menuController))
+        if (_menuController == null || !Il2.Same(controller, _menuController))
         {
             if (OnHeldWeapon(item, to, controller) || OnHeldWeapon(occupant, from, controller))
             {
@@ -3809,7 +4567,7 @@ public static partial class VStash
             var body = new JObject { ["Item"] = item.Id, ["Item2"] = occupant.Id };
             Where(body, "", to);
             Where(body, "2", from);
-            var reply = JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/gear/move", body.ToString(Newtonsoft.Json.Formatting.None)));
+            var reply = await ProServer.Ask("/pro/gear/move", body.ToString(Newtonsoft.Json.Formatting.None));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Virtual stash: the server refused " + what + ": " + reply["Error"]);
@@ -3846,7 +4604,7 @@ public static partial class VStash
     private static async Task<bool> RunPin(Item item, EItemPinLockState next)
     {
         var controller = ControllerFor(item, null);
-        if (_menuController == null || !ReferenceEquals(controller, _menuController))
+        if (_menuController == null || !Il2.Same(controller, _menuController))
         {
             return await Run("pin/lock " + item.ShortName.Localized(), s => ItemManipulator.SetPinLockState(PlayerController() as InventoryController, item, next, s), controller);
         }
@@ -3860,7 +4618,7 @@ public static partial class VStash
         try
         {
             var body = new JObject { ["Item"] = item.Id, ["State"] = (int)next };
-            var reply = JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/gear/pin", body.ToString(Newtonsoft.Json.Formatting.None)));
+            var reply = await ProServer.Ask("/pro/gear/pin", body.ToString(Newtonsoft.Json.Formatting.None));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 NotificationGate.Warn("The server did not take it: " + reply["Error"]);
@@ -3891,10 +4649,10 @@ public static partial class VStash
     /// <summary>The game's own operation (it moves and splits as it needs), then the stash is sent and the window drawn again.</summary>
     private static async Task<bool> RunTask(string what, Func<Task<IResult>> operation, ItemController controller, string spinOn = null)
     {
-        if (_menuController != null && ReferenceEquals(controller, _menuController))
+        if (_menuController != null && Il2.Same(controller, _menuController))
         {
             NotificationGate.Warn("Ammunition in the worn gear can only be handled while you are in the world.");
-            Redraw();
+            SpringBack();
             return false;
         }
 
@@ -3961,7 +4719,10 @@ public static partial class VStash
     private static List<Ammo> AmmoAround() => StacksAround().OfType<Ammo>().ToList();
 
     /// <summary>All stackable things lying in the stash (boxes included) and in the carried containers; the stash only where it is reachable.</summary>
-    private static List<Item> StacksAround()
+    private static List<Item> StacksAround() => ItemsAround(Stacks);
+
+    /// <summary>The things lying loose in the stash (boxes included) and in the carried containers that answer the question; the stash only where it is reachable; nothing marked don't touch.</summary>
+    private static List<Item> ItemsAround(Func<Item, bool> wanted)
     {
         var found = new List<Item>();
         void Look(IEnumerable<Item> roots)
@@ -3970,7 +4731,7 @@ public static partial class VStash
             {
                 foreach (var part in root.GetAllItems())
                 {
-                    if (Stacks(part) && part.CurrentAddress is GridItemAddress)
+                    if (wanted(part) && part.CurrentAddress is GridItemAddress && !DontTouch(part))
                     {
                         found.Add(part);
                     }
@@ -4036,7 +4797,7 @@ public static partial class VStash
 
             var count = Math.Min(need, ammo.StackObjectsCount);
             var controller = ControllerFor(ammo, magazine.CurrentAddress);
-            if (!await RunTask("load " + ammo.ShortName.Localized() + " into " + magazine.ShortName.Localized(), () => controller.LoadMagazine(ammo, magazine, count, true), controller, magazine.Id))
+            if (!await RunTask("load " + ammo.ShortName.Localized() + " into " + magazine.ShortName.Localized(), () => Il2.Await(controller.LoadMagazine(ammo, magazine, count, true)), controller, magazine.Id))
             {
                 break;
             }
@@ -4065,7 +4826,7 @@ public static partial class VStash
             return false;
         }
 
-        var sources = StacksAround().Where(s => !ReferenceEquals(s, target) && s.TemplateId == target.TemplateId && s.StackObjectsCount > 0)
+        var sources = StacksAround().Where(s => !Il2.Same(s, target) && s.TemplateId == target.TemplateId && s.StackObjectsCount > 0)
             .OrderBy(s => StashHolds(s) ? 0 : 1).ThenBy(s => s.StackObjectsCount).ToList();
         if (sources.Count == 0)
         {
@@ -4077,7 +4838,7 @@ public static partial class VStash
         foreach (var source in sources)
         {
             var controller = ControllerFor(source, target.CurrentAddress);
-            if (_menuController != null && ReferenceEquals(controller, _menuController))
+            if (_menuController != null && Il2.Same(controller, _menuController))
             {
                 continue; // worn gear in the main menu is not handled here
             }
@@ -4099,6 +4860,44 @@ public static partial class VStash
         }
 
         return target.StackObjectsCount > before;
+    }
+
+    /// <summary>TOP UP of meds, food, drinks and fuel: the uses of the others of the same kind around go into it (the smallest rest first), up to its stack of uses; an empty med or food is gone, an empty fuel tank stays.</summary>
+    private static async Task<bool> TopUpUses(Item target)
+    {
+        if (!UsesOf(target, out var targetGet, out _, out var max))
+        {
+            return false;
+        }
+
+        var cap = max * Math.Max(1, Plugin.BarterStackMultiplier);
+        var before = targetGet();
+        var sources = ItemsAround(o => !Il2.Same(o, target) && SameKind(o, target) && UsesOf(o, out var g, out _) && g() > 0.001f)
+            .OrderBy(o => StashHolds(o) ? 0 : 1).ThenBy(o => { UsesOf(o, out var g, out _); return g(); }).ToList();
+        var used = 0;
+        foreach (var source in sources)
+        {
+            if (targetGet() >= cap - 0.001f)
+            {
+                break;
+            }
+
+            if (await MergeUses(source, target))
+            {
+                used++;
+            }
+        }
+
+        var gained = targetGet() - before;
+        if (gained <= 0.001f)
+        {
+            NotificationGate.Warn("Nothing could be added.");
+            return false;
+        }
+
+        Plugin.Log("TEST top up uses: " + target.ShortName.Localized() + " got " + Math.Round(gained, 1) + " use(s) from " + used + " other(s), now " + Math.Round(targetGet(), 1) + " of " + Math.Round(cap) + " - ok.");
+        NotificationGate.Message(target.ShortName.Localized() + ": +" + Math.Round(gained) + " (" + Math.Round(targetGet()) + " / " + Math.Round(cap) + ").");
+        return true;
     }
 
     /// <summary>Applies a merge that was built and gives the answer in the form of the game's results.</summary>
@@ -4134,15 +4933,15 @@ public static partial class VStash
         if (RentStashScreen.Holds(container))
         {
             var result = await ItemUiContext.Instance.UnpackItem(container); // the rented stash: the mod's own way (UnpackNoticePatch)
-            Redraw();
+            RedrawItems();
             return result != null && result.Succeed;
         }
 
         ServerAction(async () =>
         {
-            await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/keepcase/rate", "{\"Rate\":" + Plugin.KeepRatePercent + "}");
+            await SPTushonka.Common.Http.RequestHandler.PostJsonAsync("/pro/keepcase/rate", "{\"Rate\":" + Plugin.KeepRatePercent + "}");
             var body = new JObject { ["Item"] = container.Id, ["ToStash"] = true };
-            var reply = JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/unpack", body.ToString(Newtonsoft.Json.Formatting.None)));
+            var reply = await ProServer.Ask("/pro/unpack", body.ToString(Newtonsoft.Json.Formatting.None));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 NotificationGate.Warn("Unpack failed: " + ((string)reply["Error"] ?? "no answer"));
@@ -4166,7 +4965,7 @@ public static partial class VStash
         // the magazine of the window may be a second copy of the one the character carries (same id): the carried one is the real one
         var carriedGear = StashScreen.CurrentProfile?.Inventory?.Equipment;
         var real = carriedGear?.GetAllItems().OfType<Magazine>().FirstOrDefault(m => m.Id == magazine.Id);
-        if (real != null && !ReferenceEquals(real, magazine))
+        if (real != null && !Il2.Same(real, magazine))
         {
             Plugin.Log("Virtual stash: unload " + magazine.ShortName.Localized() + ": the window had a second copy of the magazine, the carried one is taken.");
             magazine = real;
@@ -4216,7 +5015,7 @@ public static partial class VStash
             }
 
             var found = bag.Grids.SelectMany(g => g.Items.OfType<Magazine>())
-                .Where(m => m.Count > 0 && !ReferenceEquals(m, old) && m.CurrentAddress is GridItemAddress)
+                .Where(m => m.Count > 0 && !Il2.Same(m, old) && m.CurrentAddress is GridItemAddress)
                 .OrderBy(m => Array.IndexOf(bag.Grids, ((GridItemAddress)m.CurrentAddress).Grid)).ThenBy(m => ((GridItemAddress)m.CurrentAddress).LocationInGrid.y).ThenBy(m => ((GridItemAddress)m.CurrentAddress).LocationInGrid.x);
             foreach (var next in found)
             {
@@ -4340,7 +5139,7 @@ public static partial class VStash
         var current = item.CurrentAddress?.Container?.ParentItem;
         for (var steps = 0; current != null && steps < 40; steps++)
         {
-            if (ReferenceEquals(current, container))
+            if (Il2.Same(current, container))
             {
                 return true;
             }
@@ -4357,7 +5156,7 @@ public static partial class VStash
         for (var round = 0; round < 12 && item.CurrentAddress != null && item.StackObjectsCount > 0; round++)
         {
             var target = Deep(grids).SelectMany(g => g.Items.ToList()).Where(x0 => Stacks(x0))
-                .FirstOrDefault(x => !ReferenceEquals(x, item) && x.TemplateId == item.TemplateId && x.StackObjectsCount < x.StackMaxSize);
+                .FirstOrDefault(x => !Il2.Same(x, item) && x.TemplateId == item.TemplateId && x.StackObjectsCount < x.StackMaxSize);
             if (target == null)
             {
                 return;
@@ -4459,7 +5258,7 @@ public static partial class VStash
                         // the rounds belong to the other copy of the item graph (stash or gear): the controllers that own the rounds or the target are tried too (author 2026-12-03: unloading failed now and then)
                         foreach (var other in new ItemController[] { StashScreen.Controller, PlayerController(), stack.Owner as ItemController })
                         {
-                            if (other == null || ReferenceEquals(other, controller))
+                            if (other == null || Il2.Same(other, controller))
                             {
                                 continue;
                             }
@@ -4478,7 +5277,7 @@ public static partial class VStash
                     if (trial.Failed)
                     {
                         why = trial.Error?.ToString();
-                        Plugin.Log("Virtual stash: unload " + stack.ShortName.Localized() + ": same slot object " + ReferenceEquals(stack.Parent?.Container?.ParentItem, magazine) + ", magazine of the slot is this one " + ReferenceEquals(stack.Parent?.Container?.ParentItem, magazine) + ", controller " + controller.GetType().Name + ".");
+                        Plugin.Log("Virtual stash: unload " + stack.ShortName.Localized() + ": same slot object " + Il2.Same(stack.Parent?.Container?.ParentItem, magazine) + ", magazine of the slot is this one " + Il2.Same(stack.Parent?.Container?.ParentItem, magazine) + ", controller " + controller.GetType().Name + ".");
                         locked |= (why ?? "").IndexOf("locked", StringComparison.OrdinalIgnoreCase) >= 0;
                         continue;
                     }
@@ -4524,7 +5323,7 @@ public static partial class VStash
                             moved = stacks.Count;
                             done = true;
                             await Task.Delay(300);
-                            Redraw();
+                            RedrawItems();
                             break;
                         }
                     }
@@ -4586,21 +5385,31 @@ public static partial class VStash
             return;
         }
 
+        if (await StandQuickMove(item))
+        {
+            return; // the racks: from a rack into the stash, a weapon onto the weapon rack, onto the chosen slot of the gear rack
+        }
+
         if (item.QuestItem && await TakeQuestItem(item))
         {
             return;
         }
 
+        if (QuickIntoCase(item))
+        {
+            return; // the open key ring or map case takes it (author 2026-12-11)
+        }
+
         // a container that is open in its own window takes what is Ctrl + clicked elsewhere (author 2026-12-03); the last one opened first
         var openBox = OpenBoxes.AsEnumerable().Reverse().Select(id => Items.TryGetValue(id, out var found) ? found as CompoundItem : null)
-            .FirstOrDefault(b => b != null && b.Grids != null && b.Grids.Length > 0 && !ReferenceEquals(b, item) && !LiesIn(item, b) && !LiesIn(b, item));
+            .FirstOrDefault(b => b != null && b.Grids != null && b.Grids.Length > 0 && !Il2.Same(b, item) && !LiesIn(item, b) && !LiesIn(b, item));
         if (openBox != null && await TryPutInto(item, openBox.Grids.ToList(), "into " + openBox.ShortName.Localized()))
         {
             Plugin.Log("TEST virtual stash: quick move " + item.ShortName.Localized() + " into the open " + openBox.ShortName.Localized() + " - ok.");
             return;
         }
 
-        var worn = ReferenceEquals(item.CurrentAddress?.Container?.ParentItem, equipment);
+        var worn = Il2.Same(item.CurrentAddress?.Container?.ParentItem, equipment);
         var grids = new List<Grid>();
         // looting (author 2026-12-02): ammunition of a caliber that a worn weapon fires and grenades go into the rig first, the rest as before; and a stack joins the stacks of its kind that are carried already
         var rigFirst = (item is Ammo || item is ThrowWeap) && (StashHolds(item) || InLoot(item)) && (item is ThrowWeap || FiredByWornWeapon((Ammo)item, equipment));
@@ -4609,7 +5418,7 @@ public static partial class VStash
         {
             foreach (var which in order)
             {
-                if (equipment.GetSlot(which)?.ContainedItem is CompoundItem box && box.Grids != null && !ReferenceEquals(box, item))
+                if (equipment.GetSlot(which)?.ContainedItem is CompoundItem box && box.Grids != null && !Il2.Same(box, item))
                 {
                     grids.AddRange(box.Grids);
                 }
@@ -4636,7 +5445,7 @@ public static partial class VStash
             for (var round = 0; round < 12 && item.CurrentAddress != null && item.StackObjectsCount > 0; round++)
             {
                 var target = Deep(grids).SelectMany(g => g.Items.ToList()).Where(x0 => Stacks(x0))
-                    .FirstOrDefault(t => !ReferenceEquals(t, item) && t.TemplateId == item.TemplateId && t.StackObjectsCount < t.StackMaxSize);
+                    .FirstOrDefault(t => !Il2.Same(t, item) && t.TemplateId == item.TemplateId && t.StackObjectsCount < t.StackMaxSize);
                 if (target == null)
                 {
                     if (round == 0)
@@ -4665,18 +5474,35 @@ public static partial class VStash
             }
         }
 
+        // food, drinks, meds and fuel that are looted join the carried ones of their kind (author 2026-12-13)
+        if (!Stacks(item) && (StashHolds(item) || InLoot(item)) && UsesIntoCarried(item, grids) > 0)
+        {
+            Plugin.Log("TEST loot merge: " + item.ShortName.Localized() + " went into the carried one(s) of its kind" + (item.CurrentAddress == null || !UsesOf(item, out var rest, out _) || rest() <= 0.001f ? ", nothing of it is left" : ", the rest is taken") + " - ok.");
+            await SyncStash();
+            RedrawItems();
+            if (item.CurrentAddress == null || !UsesOf(item, out var still, out _) || still() <= 0.001f)
+            {
+                return;
+            }
+        }
+
+        var noPlace = 0;
+        string refused = null;
         foreach (var grid in grids)
         {
-            var place = grid.FindFreeSpace(item);
-            if (place == null)
+            // SPT 5.0: FindLocationForItem gives the address right away (the same call the trader placing uses); FindFreeSpace found nothing on 5.0 grids
+            var to = grid.FindLocationForItem(item);
+            if (to == null)
             {
+                noPlace++;
                 continue;
             }
 
-            var to = grid.CreateItemAddress(place);
             var controller = ControllerFor(item, to);
-            if (ItemManipulator.Move(item, to, controller, true).Failed)
+            var trial = ItemManipulator.Move(item, to, controller, true);
+            if (trial.Failed)
             {
+                refused = refused ?? trial.Error?.ToString();
                 continue;
             }
 
@@ -4684,7 +5510,8 @@ public static partial class VStash
             return;
         }
 
-        NotificationGate.Warn("There is no room for it.");
+        Plugin.Log("Quick move " + item.ShortName.Localized() + ": " + grids.Count + " grid(s), no place in " + noPlace + (refused == null ? "" : ", first refusal: " + refused + " [" + SearchPace.State(item) + "]") + ".");
+        NotificationGate.Warn(refused != null && noPlace < grids.Count ? Why(refused) : "There is no room for it.");
     }
 
     /// <summary>Does one of the worn weapons fire this ammunition (the caliber)?</summary>
@@ -4718,7 +5545,7 @@ public static partial class VStash
         }
 
         var equipment = StashScreen.CurrentProfile?.Inventory?.Equipment;
-        if (_busy || !Alive || equipment == null || ReferenceEquals(item.CurrentAddress?.Container?.ParentItem, equipment))
+        if (_busy || !Alive || equipment == null || Il2.Same(item.CurrentAddress?.Container?.ParentItem, equipment))
         {
             return; // nothing to do for what is worn already
         }
@@ -4785,7 +5612,7 @@ public static partial class VStash
                 return null;
             }
 
-            var repairable = item.GetItemComponent<RepairableComponent>();
+            var repairable = item.Comp<RepairableComponent>();
             if (repairable != null && repairable.Durability <= 0.001f)
             {
                 return "is broken: repair it first";
@@ -4840,11 +5667,11 @@ public static partial class VStash
         if (unusable != null)
         {
             NotificationGate.Warn(item.ShortName.Localized() + " " + unusable + ": it cannot be put into a weapon slot.");
-            Redraw();
+            SpringBack();
             return false;
         }
 
-        if (_menuController == null || !ReferenceEquals(controller, _menuController))
+        if (_menuController == null || !Il2.Same(controller, _menuController))
         {
             if (OnHeldWeapon(item, to, controller))
             {
@@ -4874,7 +5701,7 @@ public static partial class VStash
             var body = new JObject { ["Item"] = item.Id };
             Where(body, "", to);
 
-            var reply = JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/gear/move", body.ToString(Newtonsoft.Json.Formatting.None)));
+            var reply = await ProServer.Ask("/pro/gear/move", body.ToString(Newtonsoft.Json.Formatting.None));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Virtual stash: the server refused " + what + ": " + reply["Error"]);
@@ -4914,7 +5741,7 @@ public static partial class VStash
     {
         try
         {
-            var component = item.GetItemComponent<UnlootableComponent>();
+            var component = item.Comp<UnlootableComponent>();
             var container = item.Parent?.Container;
             return component != null && container != null && _loot != null && IsInLoot(item) && component.IsUnlootableFrom(container);
         }
@@ -4924,7 +5751,7 @@ public static partial class VStash
         }
     }
 
-    private static bool IsInLoot(Item item) => _loot != null && _loot.GetAllItems().Any(i => ReferenceEquals(i, item));
+    private static bool IsInLoot(Item item) => _loot != null && _loot.GetAllItems().Any(i => Il2.Same(i, item));
 
     internal static string HoverId;
 
@@ -4934,6 +5761,15 @@ public static partial class VStash
         if (item == null || item.PinLockState == EItemPinLockState.Locked)
         {
             NotificationGate.Warn("The item is locked.");
+            return Task.FromResult(false);
+        }
+
+        // a quest item, or a thing a quest wants found or starts with (Moreman's personnel file), is not thrown away (author 2026-12-13: it was), also not inside a bag that is thrown
+        var questThing = item.GetAllItems().FirstOrDefault(IsQuestThing);
+        if (questThing != null)
+        {
+            NotificationGate.Warn(questThing.ShortName.Localized() + " is for a quest: it can not be thrown away.");
+            Plugin.Log("TEST quest item kept: " + questThing.ShortName.Localized() + " (" + questThing.TemplateId + ") not thrown away - ok.");
             return Task.FromResult(false);
         }
 
@@ -4953,13 +5789,16 @@ public static partial class VStash
         return Run("discard " + item.ShortName.Localized(), s => ItemManipulator.Discard(item, controller, s), controller);
     }
 
+    /// <summary>A quest item of the game, or an item a running quest wants found or one that starts a quest.</summary>
+    internal static bool IsQuestThing(Item item) => item != null && (item.QuestItem || QuestMarkers.Finds.Contains(item.TemplateId) || QuestMarkers.Keep.Contains(item.TemplateId) || QuestMarkers.Starters.Contains(item.TemplateId));
+
     private static async Task<bool> ThrowAway(Player player, Item item)
     {
         _busy = true;
         try
         {
             var from = item.CurrentAddress;
-            var gone = await ItemMove.Throw(player.InventoryController, item, () => !ReferenceEquals(item.CurrentAddress, from) || item.CurrentAddress == null);
+            var gone = await ItemMove.Throw(player.InventoryController, item, () => !Il2.Same(item.CurrentAddress, from) || item.CurrentAddress == null);
             Plugin.Log("TEST virtual stash: throw " + item.ShortName.Localized() + " on the ground - " + (gone ? "done." : "it stayed."));
             if (gone)
             {
@@ -4988,7 +5827,7 @@ public static partial class VStash
         get = null;
         set = null;
         max = 0f;
-        var meds = item.GetItemComponent<MedKitComponent>();
+        var meds = item.Comp<MedKitComponent>();
         if (meds != null && meds.MaxHpResource > 0)
         {
             var m = meds;
@@ -4998,7 +5837,7 @@ public static partial class VStash
             return true;
         }
 
-        var food = item.GetItemComponent<FoodDrinkComponent>();
+        var food = item.Comp<FoodDrinkComponent>();
         if (food != null && food.MaxResource > 0)
         {
             var f = food;
@@ -5008,7 +5847,7 @@ public static partial class VStash
             return true;
         }
 
-        var resource = item.GetItemComponent<ResourceComponent>(); // fuel (canisters), filters and the like
+        var resource = item.Comp<ResourceComponent>(); // fuel (canisters), filters and the like
         if (resource != null && resource.MaxResource > 0)
         {
             var r = resource;
@@ -5031,8 +5870,87 @@ public static partial class VStash
 
     /// <summary>
     /// Own merge of consumables (author 2026-12-02, the idea of the mod Merge Consumables, own code): dropping meds, food or a drink on one of the same kind moves the remaining uses of the dropped one into the other
-    /// up to its maximum; what is empty afterwards is destroyed. The window then sends the changed values (stash and worn gear) to the server as for any other change.
+    /// up to its maximum; what is empty afterwards is destroyed (an empty fuel tank stays: it is filled again, author 2026-12-13). The window then sends the changed values (stash and worn gear) to the server as for any other change.
     /// </summary>
+    /// <summary>The uses of one go into the other of its kind now, up to the stack of uses; an empty med, food or filter is gone, an empty fuel tank stays. Returns the uses moved (0: nothing).</summary>
+    private static float UsesInto(Item source, Item target)
+    {
+        if (!UsesOf(source, out var sourceGet, out var sourceSet, out _) || !UsesOf(target, out var targetGet, out var targetSet, out var max))
+        {
+            return 0f;
+        }
+
+        var cap = max > 0 ? max * Math.Max(1, Plugin.BarterStackMultiplier) : float.MaxValue;
+        var give = Math.Min(sourceGet(), cap - targetGet());
+        if (give <= 0.001f)
+        {
+            return 0f;
+        }
+
+        targetSet(targetGet() + give);
+        sourceSet(sourceGet() - give);
+        NoteUseStack(target);
+        NoteUseStack(source);
+        Plugin.Log("TEST virtual stash: merge " + source.ShortName.Localized() + " into " + target.ShortName.Localized() + ": " + Math.Round(give, 1) + " use(s) moved, " + Math.Round(sourceGet(), 1) + " left in the first - done.");
+        if (sourceGet() <= 0.001f && FuelTanks.Contains(source.TemplateId.ToString())) // only the fuel tanks: a used up filter is thrown away like meds and food (author 2026-12-13)
+        {
+            Plugin.Log("TEST merge: the empty " + source.ShortName.Localized() + " stays (a fuel tank is filled again, it is never thrown away) - ok.");
+        }
+        else if (sourceGet() <= 0.001f)
+        {
+            var profile = StashScreen.CurrentProfile;
+            var inStash = StashHolds(source);
+            var controller = inStash ? StashScreen.Controller : (_mergeController ??= new ItemController(profile.Inventory.Equipment, profile.Id, profile.Nickname)); // a plain controller destroys, the character's would throw it on the ground
+            var trial = ItemManipulator.Discard(source, controller, true);
+            if (trial.Failed && !inStash)
+            {
+                controller = ControllerFor(source, null); // looted from a body or a container: its own side takes it away
+                trial = ItemManipulator.Discard(source, controller, true);
+            }
+
+            if (trial.Succeeded)
+            {
+                ItemMove.ApplyNow(ItemManipulator.Discard(source, controller, false), controller, "Virtual stash merge: the empty one", out _);
+            }
+            else
+            {
+                Plugin.Log("Virtual stash merge: the empty " + source.ShortName.Localized() + " could not be taken away: " + trial.Error);
+            }
+        }
+
+        return give;
+    }
+
+    /// <summary>
+    /// Looting food, a drink, a med or fuel (author 2026-12-13: "when I loot something it should try to merge at once"): its uses go into the carried ones of its kind that are not full, the fullest
+    /// first. Returns the number of carried ones it went into; the looted one is gone when all of it went in.
+    /// </summary>
+    internal static int UsesIntoCarried(Item item, List<Grid> grids)
+    {
+        if (item == null || Stacks(item) || !UsesOf(item, out var left, out _) || DontTouch(item))
+        {
+            return 0;
+        }
+
+        var into = 0;
+        var mates = Deep(grids).SelectMany(g => g.Items.ToList()).Where(o => !Il2.Same(o, item) && SameKind(o, item) && !DontTouch(o) && UsesOf(o, out _, out _))
+            .OrderByDescending(o => UsesOf(o, out var g, out _) ? g() : 0f).ToList();
+        foreach (var mate in mates)
+        {
+            if (item.CurrentAddress == null || left() <= 0.001f)
+            {
+                break;
+            }
+
+            if (UsesInto(item, mate) > 0.001f)
+            {
+                into++;
+            }
+        }
+
+        return into;
+    }
+
     private static async Task<bool> MergeUses(Item source, Item target)
     {
         if (_busy)
@@ -5042,12 +5960,21 @@ public static partial class VStash
 
         UsesOf(source, out var sourceGet, out var sourceSet, out _);
         UsesOf(target, out var targetGet, out var targetSet, out var max);
-        var room = max - targetGet();
-        var give = Math.Min(room, sourceGet());
+        // a stack of uses (author 2026-12-11): everything goes into the target, also above its maximum (120/40 = three); TAKE ONE OUT gives a full one back;
+        // at most as many full ones as the Barter Stack Multiplier (author 2026-12-12), the rest stays in the dropped one
+        var cap = max > 0 ? max * Math.Max(1, Plugin.BarterStackMultiplier) : float.MaxValue;
+        var give = Math.Min(sourceGet(), cap - targetGet());
+        if (sourceGet() <= 0.001f)
+        {
+            NotificationGate.Warn("Nothing is left to merge.");
+            SpringBack();
+            return false;
+        }
+
         if (give <= 0.001f)
         {
-            NotificationGate.Warn(room <= 0.001f ? target.ShortName.Localized() + " is full." : "Nothing is left to merge.");
-            Redraw();
+            NotificationGate.Warn("This stack is full (" + Math.Max(1, Plugin.BarterStackMultiplier) + " x " + Math.Round(max) + ").");
+            SpringBack();
             return false;
         }
 
@@ -5055,21 +5982,7 @@ public static partial class VStash
         try
         {
             await SpinNow(target.Id);
-            targetSet(targetGet() + give);
-            sourceSet(sourceGet() - give);
-            Plugin.Log("TEST virtual stash: merge " + source.ShortName.Localized() + " into " + target.ShortName.Localized() + ": " + Math.Round(give, 1) + " use(s) moved, " + Math.Round(sourceGet(), 1) + " left in the first - done.");
-            if (sourceGet() <= 0.001f)
-            {
-                var profile = StashScreen.CurrentProfile;
-                var inStash = StashHolds(source);
-                var controller = inStash ? StashScreen.Controller : (_mergeController ??= new ItemController(profile.Inventory.Equipment, profile.Id, profile.Nickname)); // a plain controller destroys, the character's would throw it on the ground
-                var trial = ItemManipulator.Discard(source, controller, true);
-                if (trial.Succeeded)
-                {
-                    ItemMove.ApplyNow(ItemManipulator.Discard(source, controller, false), controller, "Virtual stash merge: the empty one", out _);
-                }
-            }
-
+            UsesInto(source, target);
             await SyncStash();
             return true;
         }
@@ -5095,7 +6008,7 @@ public static partial class VStash
     private static bool OnHeldWeapon(Item item, ItemAddress to, ItemController controller)
     {
         var player = GamePlayerOwner.MyPlayer;
-        if (player == null || Plugin.NoModAnimation || _bApplying || !(item is Mod) || !ReferenceEquals(controller, player.InventoryController)
+        if (player == null || Plugin.NoModAnimation || _bApplying || !(item is Mod) || !Il2.Same(controller, player.InventoryController)
             || !(player.HandsController?.Item is Weapon held))
         {
             return false;
@@ -5108,7 +6021,7 @@ public static partial class VStash
     {
         for (var step = 0; item != null && step < 12; step++)
         {
-            if (ReferenceEquals(item, weapon))
+            if (Il2.Same(item, weapon))
             {
                 return true;
             }
@@ -5151,7 +6064,7 @@ public static partial class VStash
             {
                 StaleIcons.Add(held.Id);
             }
-            var run = controller.TryRunNetworkTransaction(trial);
+            var run = Il2.Await(controller.TryRunNetworkTransaction(trial));
             if (await Task.WhenAny(run, Task.Delay(20000)) != run)
             {
                 Plugin.LogError("Virtual stash: " + what + ": the hands did not finish in 20 s.");
@@ -5177,7 +6090,7 @@ public static partial class VStash
             _busy = false;
         }
 
-        Redraw();
+        RedrawItems();
         return done;
     }
 
@@ -5188,11 +6101,11 @@ public static partial class VStash
             return false;
         }
 
-        if (_menuController != null && ReferenceEquals(controller, _menuController))
+        if (_menuController != null && Il2.Same(controller, _menuController))
         {
             // in the main menu the worn gear is only a copy of the game: a move into or out of it would not reach the server's character (a rig put into the stash was lost that way, 2026-12-02)
             NotificationGate.Warn("Gear can only be moved while you are in the world.");
-            Redraw();
+            SpringBack();
             return false;
         }
 
@@ -5263,7 +6176,7 @@ public static partial class VStash
                 w = block.Width;
                 h = block.Height;
                 var taken = block.Slot.ContainedItem;
-                if (taken == null || ReferenceEquals(taken, item))
+                if (taken == null || Il2.Same(taken, item))
                 {
                     var slotAddress = block.Slot.CreateItemAddress();
                     return ItemManipulator.Move(item, slotAddress, ControllerFor(item, slotAddress), true).Succeeded;
@@ -5380,7 +6293,7 @@ public static partial class VStash
 
         foreach (var slot in weapon.GetAllItems().OfType<CompoundItem>().SelectMany(h => h.Slots))
         {
-            if (slot.ContainedItem is Magazine old && !ReferenceEquals(old, magazine))
+            if (slot.ContainedItem is Magazine old && !Il2.Same(old, magazine))
             {
                 var at = slot.CreateItemAddress();
                 if (ItemManipulator.Swap(magazine, at, old, magazine.CurrentAddress, ControllerFor(magazine, at), true).Succeeded)
@@ -5414,23 +6327,29 @@ public static partial class VStash
 
     internal static async Task<bool> Drop(Item item, VStashBlock block, int cx, int cy, bool rotated, bool split)
     {
+        if (block.OnDropHere != null)
+        {
+            await block.OnDropHere(item); // a list (the weapons of the stash): its own way
+            return true;
+        }
+
         var rotation = rotated ? ItemRotation.Vertical : ItemRotation.Horizontal;
         if (InHands(item) && !await ReleaseHands(item))
         {
             NotificationGate.Warn("It could not be taken out of your hands.");
-            Redraw();
+            SpringBack();
             return false;
         }
 
         if (Foldables.IsFolded(item) && block.Slot?.ParentItem is InventoryEquipment)
         {
             NotificationGate.Warn("Unfold " + item.ShortName.Localized() + " before it is worn.");
-            Redraw();
+            SpringBack();
             return false;
         }
 
         var occupant = block.Slot?.ContainedItem;
-        if (block.Slot != null && (occupant == null || ReferenceEquals(occupant, item)))
+        if (block.Slot != null && (occupant == null || Il2.Same(occupant, item)))
         {
             var to = block.Slot.CreateItemAddress();
             return await RunMove("move " + item.ShortName.Localized() + " to " + block.Slot.ID, item, to, ControllerFor(item, to));
@@ -5439,7 +6358,7 @@ public static partial class VStash
         // a slot that is taken counts as the item in it: a part dropped on a worn weapon is attached to it, otherwise the two swap
         var grid = block.Grid;
         var over = block.Slot != null ? occupant : cx >= 0 && cy >= 0 && cx < grid.GridWidth && cy < grid.GridHeight ? grid.GetItemAt(new LocationInGrid(cx, cy, ItemRotation.Horizontal)) : null;
-        if (over != null && !ReferenceEquals(over, item))
+        if (over != null && !Il2.Same(over, item))
         {
             // on another item: stack with it, or put it into it (a case, a bag)
             if (item is Ammo && Inner(over) is Magazine built)
@@ -5454,17 +6373,17 @@ public static partial class VStash
                 if (room <= 0)
                 {
                     NotificationGate.Warn("The magazine is full.");
-                    Redraw();
+                    SpringBack();
                     return false;
                 }
 
                 if (!await HandsFor(magazine))
                 {
-                    Redraw();
+                    SpringBack();
                     return false;
                 }
 
-                return await RunTask("load " + ammo.ShortName.Localized() + " into " + magazine.ShortName.Localized(), () => controller.LoadMagazine(ammo, magazine, room, true), controller, magazine.Id);
+                return await RunTask("load " + ammo.ShortName.Localized() + " into " + magazine.ShortName.Localized(), () => Il2.Await(controller.LoadMagazine(ammo, magazine, room, true)), controller, magazine.Id);
             }
 
             if (UsesOf(item, out _, out _) && UsesOf(over, out _, out _) && SameKind(item, over))
@@ -5508,7 +6427,7 @@ public static partial class VStash
             {
                 foreach (var slot in armed.GetAllItems().OfType<CompoundItem>().SelectMany(h => h.Slots).ToList())
                 {
-                    if (!(slot.ContainedItem is Magazine old) || ReferenceEquals(old, item))
+                    if (!(slot.ContainedItem is Magazine old) || Il2.Same(old, item))
                     {
                         continue;
                     }
@@ -5554,7 +6473,7 @@ public static partial class VStash
             }
 
             NotificationGate.Warn("It does not fit there.");
-            Redraw(); // the item springs back to where it came from
+            SpringBack(); // the item springs back to where it came from
             return false;
         }
 
@@ -5565,13 +6484,13 @@ public static partial class VStash
         if (!InsideGrid(grid, cx, cy, rotated ? dropSize.Y : dropSize.X, rotated ? dropSize.X : dropSize.Y))
         {
             NotificationGate.Warn("It does not fit there.");
-            Redraw(); // it hangs over the edge of the grid: back to where it came from
+            SpringBack(); // it hangs over the edge of the grid: back to where it came from
             return false;
         }
 
         var address = grid.CreateItemAddress(new LocationInGrid(cx, cy, rotation));
         var move = ControllerFor(item, address);
-        if (split && item.StackObjectsCount > 1)
+        if (split && (item.StackObjectsCount > 1 || FullOnes(item) > 1))
         {
             AskSplit(item, address);
             return true;
@@ -5587,7 +6506,7 @@ public static partial class VStash
     /// <summary>The item is in the carried gear: one from the stash, from another container or from a body is put into the first free place there (author 2026-12-03: eating, drinking and healing must work from other containers and bodies too).</summary>
     private static async Task<bool> Carry(Item item)
     {
-        if (!StashHolds(item) && !InLoot(item) && !RentStashScreen.Holds(item))
+        if (!StashHolds(item) && !InLoot(item) && !RentStashScreen.Holds(item) && !StandStore.Holds(item))
         {
             return true;
         }
@@ -5631,7 +6550,7 @@ public static partial class VStash
     /// <summary>First directly where the item lies (author 2026-12-05); when the game refuses that, it is put into the gear and used from there.</summary>
     private static async Task<bool> UseCarried(Item item, Action use)
     {
-        var away = StashHolds(item) || InLoot(item) || RentStashScreen.Holds(item);
+        var away = StashHolds(item) || InLoot(item) || RentStashScreen.Holds(item) || StandStore.Holds(item);
         var inStash = StashHolds(item);
         if (away && WantsHands(item))
         {
@@ -5688,7 +6607,7 @@ public static partial class VStash
         }
         else
         {
-            player.TryProceed(item, r => Plugin.Log("TEST hands use: " + name + " used with the hands (" + (r.Failed ? "failed: " + r.Error : "animation") + ")."), true);
+            player.TryProceed(item, (Action<Result<IHandsController>>)(r => Plugin.Log("TEST hands use: " + name + " used with the hands (" + (r.Failed ? "failed: " + r.Error : "animation") + ").")), true);
         }
 
         return true;
@@ -5711,8 +6630,59 @@ public static partial class VStash
 
         await Task.Delay(900);
         await PushGear();
-        Redraw();
+        RedrawItems();
         return true;
+    }
+
+    /// <summary>Eat or drink to max: the units that fill the energy or the water without waste (at least one), 0 when it gives neither; the label EAT / DRINK / TO MAX.</summary>
+    internal static int ToMaxUnits(FoodDrink food, out string toMaxLabel)
+    {
+        var toMax = 0;
+        toMaxLabel = null;
+        var maxResource = (int)food.FoodDrinkComponent.MaxResource;
+        var left = (int)Math.Round(food.FoodDrinkComponent.HpPercent);
+        if (maxResource <= 0 || left <= 0)
+        {
+            return 0;
+        }
+
+        try
+        {
+            var health = GamePlayerOwner.MyPlayer?.ActiveHealthController;
+            var effects = food.HealthEffectsComponent?.HealthEffects;
+            if (health != null && effects != null)
+            {
+                var limit = float.MaxValue;
+                var gives = 0;
+                foreach (var (type, current, maximum) in new[] { (EHealthFactorType.Energy, health.Energy.Current, health.Energy.Maximum), (EHealthFactorType.Hydration, health.Hydration.Current, health.Hydration.Maximum) })
+                {
+                    if (effects.TryGetValue(type, out var effect) && effect.Value > 0f && maximum > 0f)
+                    {
+                        gives++;
+                        var perUnit = effect.Value / maxResource;
+                        limit = Math.Min(limit, (maximum - current) / perUnit);
+                        toMaxLabel = type == EHealthFactorType.Energy ? "EAT" : "DRINK";
+                    }
+                }
+
+                if (gives > 1)
+                {
+                    toMaxLabel = "TO MAX";
+                }
+                else if (toMaxLabel != null)
+                {
+                    toMaxLabel += " TO MAX";
+                }
+
+                toMax = limit == float.MaxValue ? 0 : Math.Min(left, Math.Max(1, (int)Math.Floor(limit)));
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Virtual stash: eat or drink to max: " + e.Message);
+        }
+
+        return toMaxLabel == null ? 0 : toMax;
     }
 
     /// <summary>The amount of a bite or a drink in a small menu of our own (the game's slider dialog is not used).</summary>
@@ -5758,43 +6728,7 @@ public static partial class VStash
         options.Add(left);
 
         // eat / drink to max: as much as fits until the energy or the water is full (nothing is wasted), at least one bite
-        var toMax = 0;
-        string toMaxLabel = null;
-        try
-        {
-            var health = GamePlayerOwner.MyPlayer?.ActiveHealthController;
-            var effects = food.HealthEffectsComponent?.HealthEffects;
-            if (health != null && effects != null)
-            {
-                var limit = float.MaxValue;
-                var gives = 0;
-                foreach (var (type, current, maximum) in new[] { (EHealthFactorType.Energy, health.Energy.Current, health.Energy.Maximum), (EHealthFactorType.Hydration, health.Hydration.Current, health.Hydration.Maximum) })
-                {
-                    if (effects.TryGetValue(type, out var effect) && effect.Value > 0f && maximum > 0f)
-                    {
-                        gives++;
-                        var perUnit = effect.Value / maxResource;
-                        limit = Math.Min(limit, (maximum - current) / perUnit);
-                        toMaxLabel = type == EHealthFactorType.Energy ? "EAT" : "DRINK";
-                    }
-                }
-
-                if (gives > 1)
-                {
-                    toMaxLabel = "TO MAX";
-                }
-                else if (toMaxLabel != null)
-                {
-                    toMaxLabel += " TO MAX";
-                }
-
-                toMax = limit == float.MaxValue ? 0 : Math.Min(left, Math.Max(1, (int)Math.Floor(limit)));
-            }
-        }
-        catch (Exception e)
-        {
-            Plugin.LogError("Virtual stash: eat or drink to max: " + e.Message);
-        }
+        var toMax = ToMaxUnits(food, out var toMaxLabel);
 
         if (toMax > 0 && toMaxLabel != null)
         {
@@ -5827,11 +6761,14 @@ public static partial class VStash
                 });
             }, true, 230f, false);
         }
-            PlaceMenu(menu);
+            PlaceMenu(menu, food.Id);
     }
 
-    /// <summary>A menu stays on the screen: the layout is settled first, then the menu is moved up (or left) so that nothing of it is cut off at the edges.</summary>
-    private static void PlaceMenu(RectTransform menu)
+    /// <summary>
+    /// A menu stays on the screen: the layout is settled first, then the menu is moved up (or left) so that nothing of it is cut off at the edges. With the item it is for it sits at a seen side of
+    /// that item's tile (author 2026-12-12: "like the opened containers, the context menus and split too"), below it, else right, left or above.
+    /// </summary>
+    internal static void PlaceMenu(RectTransform menu, string itemId = null)
     {
         try
         {
@@ -5839,6 +6776,13 @@ public static partial class VStash
             LayoutRebuilder.ForceRebuildLayoutImmediate(menu);
             var width = menu.rect.width;
             var height = menu.rect.height;
+            if (itemId != null && TileRect(itemId, out var tileMin, out var tileMax))
+            {
+                // the menu's top left corner, counted from the bottom left of the window (its anchor)
+                var spot = SeenSide(tileMin, tileMax, width, height, root.rect.width, root.rect.height);
+                menu.anchoredPosition = spot;
+            }
+
             var at = menu.anchoredPosition;
             at.x = Mathf.Clamp(at.x, 4f, Math.Max(4f, root.rect.width - width - 4f));
             at.y = Mathf.Clamp(at.y, Math.Min(root.rect.height - 4f, height + 4f), root.rect.height - 4f);
@@ -5887,6 +6831,11 @@ public static partial class VStash
         {
             Add("TOP UP", () => TopUp(item));
         }
+        else if (UsesOf(item, out var usesGet, out _, out var usesMax) && usesMax > 0 && usesGet() < usesMax * Math.Max(1, Plugin.BarterStackMultiplier) - 0.001f
+                 && ItemsAround(o => !Il2.Same(o, item) && SameKind(o, item) && UsesOf(o, out var g, out _) && g() > 0.001f).Count > 0)
+        {
+            Add("TOP UP", () => TopUpUses(item)); // meds, food, drinks, fuel: the uses of the others of its kind go into it (author 2026-12-13)
+        }
 
         // an ammunition box is emptied like a magazine (author 2026-12-03)
         if (item is AmmoBox ammoBox && ammoBox.Count > 0)
@@ -5917,7 +6866,7 @@ public static partial class VStash
         // eat, drink, heal: the game's own interactions (needs a player, so in a raid or the hideout)
         if ((item is FoodDrink || item is Meds) && ItemUiContext.Instance != null && Singleton<GameWorld>.Instance?.MainPlayer != null)
         {
-            var interactions = ItemUiContext.Instance.GetItemContextInteractions(new DefaultItemContext(item, EItemViewType.Inventory), null);
+            var interactions = ItemUiContext.Instance.GetItemContextInteractions(new DefaultItemContext(item, EItemViewType.Inventory));
             // the game's own calls without its menus (the old amount dialog and the closing of everything are not wanted): meds go through the game's healing, food asks for the amount in our own menu
             if (item is FoodDrink foodItem)
             {
@@ -5958,8 +6907,9 @@ public static partial class VStash
         }
 
         TraderMenu((label, act) => Add(label, act), item); // SELL and OFFER FOR at a trader
+        DeliveryMenu((label, act) => Add(label, act), item); // DELIVER while a delivery is open
         Add("INSPECT", () => { InspectOwn(item); return Task.FromResult(true); });
-        Add(ReferenceEquals(ControllerFor(item, null), StashScreen.Controller) ? "DESTROY" : "DISCARD", () => Discard(item)); // the stash destroys, the carried gear throws on the ground
+        Add(Il2.Same(ControllerFor(item, null), StashScreen.Controller) ? "DESTROY" : "DISCARD", () => Discard(item)); // the stash destroys, the carried gear throws on the ground
 
         var wishlist = StashScreen.CurrentProfile?.WishlistManager;
         if (wishlist != null && WishAvailable(wishlist, item))
@@ -5971,6 +6921,8 @@ public static partial class VStash
         {
             Add("OPEN", () => { OpenBox(item); return Task.FromResult(true); });
         }
+
+        ToolMenu((label, act) => Add(label, act), item); // MERGE, SORT, PULL, SPILL of a container (author 2026-12-13)
 
         if (ItemManipulator.CanFold(item, out var foldable))
         {
@@ -5986,17 +6938,13 @@ public static partial class VStash
             }
             else
             {
-                Add(foldable.Folded ? "UNFOLD" : "FOLD", async () =>
-                {
-                    var done = await Run("fold " + item.ShortName.Localized(), s => ItemManipulator.Fold(foldable, !foldable.Folded, s), ControllerFor(item, null));
-                    // the new size can arrive a moment after the operation: the whole window is drawn anew then (author 2026-12-05: the tile kept the old size)
-                    await Task.Delay(350);
-                    var size = item.CalculateCellSize();
-                    Plugin.Log("TEST fold redraw: " + item.ShortName.Localized() + " is " + size.X + "x" + size.Y + (foldable.Folded ? " folded" : " unfolded") + ".");
-                    Redraw();
-                    return done;
-                });
+                Add((foldable.Folded ? "UNFOLD" : "FOLD") + "  (F)", () => ToggleFold(item, foldable));
             }
+        }
+
+        if (UsesOf(item, out var stackGet, out _, out var stackMax) && stackGet() > stackMax + 0.001f)
+        {
+            Add("TAKE ONE OUT (" + Math.Round(stackMax) + "/" + Math.Round(stackMax) + ")", () => TakeOneUse(item)); // a merged stack of uses: one full one comes out
         }
 
         if (Stacks(item) && item.StackObjectsCount > 1)
@@ -6014,7 +6962,7 @@ public static partial class VStash
                 Add("LOAD", () => LoadBest(inner)); // the built-in magazine of a pump or bolt gun
             }
 
-            foreach (var inside in armed.GetAllItems().OfType<Magazine>().Where(m => m.Count > 0 && !ReferenceEquals(m, Inner(armed))).ToList()) // a built-in one stays in the weapon
+            foreach (var inside in armed.GetAllItems().OfType<Magazine>().Where(m => m.Count > 0 && !Il2.Same(m, Inner(armed))).ToList()) // a built-in one stays in the weapon
             {
                 Add("TAKE OUT MAGAZINE (" + inside.Count + ")", () => TakeMagazine(armed, inside));
             }
@@ -6067,7 +7015,14 @@ public static partial class VStash
                 Add("PIN", () => RunPin(item, EItemPinLockState.Pinned));
             }
         }
-            PlaceMenu(menu);
+
+        // "don't touch" (author 2026-12-12): it stays where it lies, SORT, crafts, fuel and builds leave it alone (key T)
+        if (InOwnStash(item))
+        {
+            var marked = DontTouchMarked(item);
+            Add(marked ? "TOUCH AGAIN" : "DON'T TOUCH", () => SetDontTouch(item, !marked));
+        }
+            PlaceMenu(menu, item.Id);
     }
 
     // ---- opened containers (cases, boxes, bags): a small window of their own with their grids
@@ -6105,15 +7060,44 @@ public static partial class VStash
         OpenBoxes.Add(item.Id);
 
         Plugin.Log("Virtual stash: open " + item.ShortName.Localized() + " (" + box.Grids.Length + " grid(s)).");
-        Redraw();
+        if (!Alive || _redrawPending)
+        {
+            Redraw();
+            return;
+        }
+
+        try
+        {
+            BoxPanel(box, OpenBoxes.Count - 1); // only its window is built, the rest stays (author 2026-12-12)
+            Plugin.Log("TEST container window: " + item.ShortName.Localized() + " opened alone, the window is not drawn again - ok.");
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Virtual stash: the window of " + item.Id + " could not be built: " + e.Message);
+            Redraw();
+        }
     }
 
     internal static void CloseBox(string id)
     {
         OpenBoxes.Remove(id);
         BoxAt.Remove(id);
+        if (BoxPanels.TryGetValue(id, out var panel) && panel != null)
+        {
+            BoxPanels.Remove(id);
+            Blocks.RemoveAll(b => b == null || b.transform.IsChildOf(panel)); // only its window goes, the rest stays
+            AllBoxes.RemoveAll(b => b == null || b.transform.IsChildOf(panel));
+            panel.gameObject.SetActive(false);
+            UnityEngine.Object.Destroy(panel.gameObject);
+            return;
+        }
+
+        BoxPanels.Remove(id);
         Redraw();
     }
+
+    /// <summary>The windows of the opened containers, to take one away alone.</summary>
+    private static readonly Dictionary<string, RectTransform> BoxPanels = new Dictionary<string, RectTransform>();
 
     internal static void MovedBox(string id, Vector2 at) => BoxAt[id] = at;
 
@@ -6144,6 +7128,7 @@ public static partial class VStash
     {
         var id = box.Id;
         var panel = MessagesPanel.Node(_canvas.transform, "box " + box.ShortName.Localized());
+        BoxPanels[id] = panel;
         panel.anchorMin = panel.anchorMax = new Vector2(0f, 1f);
         panel.pivot = new Vector2(0f, 1f);
         panel.anchoredPosition = BoxAt.TryGetValue(id, out var at) ? at : new Vector2(300f + 40f * number, -160f - 40f * number);
@@ -6167,7 +7152,14 @@ public static partial class VStash
         drag.Id = id;
         var title = MessagesPanel.Text(header, box.ShortName.Localized().ToUpperInvariant(), 18f, MessagesPanel.Gold, true);
         title.enableWordWrapping = false;
+        title.overflowMode = TMPro.TextOverflowModes.Ellipsis;
         MessagesPanel.Flexible(title.gameObject, 1f, 0f);
+        var tools = ToolBox(box) && !DontTouch(box);
+        if (tools)
+        {
+            ToolButtons(header, box); // MERGE SORT PULL SPILL left of the X (author 2026-12-13)
+        }
+
         MessagesPanel.Button(header, "X", () => CloseBox(id), true, 50f, false);
 
         var area = MessagesPanel.Node(panel, "grids");
@@ -6177,7 +7169,7 @@ public static partial class VStash
         area.sizeDelta = new Vector2(100f, 100f);
         var flow = new Flow { Area = area, MaxHeight = float.MaxValue };
         var used = GridsAt(flow, new Vector2(12f, -12f), box, 12f * CellSize);
-        var width = Math.Max(used.x + 24f, 220f);
+        var width = Math.Max(used.x + 24f, tools ? 480f : 220f);
         var height = 40f + used.y + 24f;
         panel.sizeDelta = new Vector2(width, height);
         area.sizeDelta = new Vector2(width, height - 40f);
@@ -6193,51 +7185,88 @@ public static partial class VStash
     /// </summary>
     private static void NearItem(RectTransform panel, string id, float width, float height)
     {
-        var source = AllBoxes.FirstOrDefault(b => b != null && b.Id == id && !b.Handle) ?? AllBoxes.FirstOrDefault(b => b != null && b.Id == id);
         var root = (RectTransform)_canvas.transform;
-        if (source == null)
+        if (!TileRect(id, out var tileMin, out var tileMax))
         {
+            Plugin.Log("Virtual stash: the tile of the opened container " + id + " is not seen, its window stays where it was put.");
             return;
         }
 
+        // the panels count from the top left (y downwards negative)
+        var spot = SeenSide(tileMin, tileMax, width, height, root.rect.width, root.rect.height);
+        var chosen = new Vector2(spot.x, spot.y - root.rect.height);
+        panel.anchoredPosition = chosen;
+        BoxAt[id] = chosen;
+        Plugin.Log("TEST container window: placed at a seen side of its tile (tile " + Mathf.RoundToInt(tileMin.x) + "," + Mathf.RoundToInt(tileMin.y) + " .. " + Mathf.RoundToInt(tileMax.x) + "," + Mathf.RoundToInt(tileMax.y) + ", window top left " + Mathf.RoundToInt(spot.x) + "," + Mathf.RoundToInt(spot.y) + ") - ok.");
+    }
+
+    /// <summary>
+    /// Where the tile of an item is in the window: its corners counted from the bottom left of the window. The tile that is not a handle (and is seen) wins. In 5.0 the corners are read into an array of the
+    /// game (author 2026-12-12, "a container always opens at the bottom left": a managed array is copied for the call, the corners came back as 0).
+    /// </summary>
+    internal static bool TileRect(string id, out Vector2 min, out Vector2 max)
+    {
+        min = max = Vector2.zero;
+        var source = AllBoxes.FirstOrDefault(b => b != null && b.Id == id && !b.Handle && b.gameObject.activeInHierarchy) ?? AllBoxes.FirstOrDefault(b => b != null && b.Id == id && b.gameObject.activeInHierarchy);
+        if (source == null || _canvas == null)
+        {
+            return false;
+        }
+
+        var root = (RectTransform)_canvas.transform;
         Canvas.ForceUpdateCanvases();
         LayoutRebuilder.ForceRebuildLayoutImmediate(root);
+#if SPT5
+        var corners = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector3>(4);
+#else
         var corners = new Vector3[4];
+#endif
         ((RectTransform)source.transform).GetWorldCorners(corners);
         var bottomLeft = root.InverseTransformPoint(corners[0]);
         var topRight = root.InverseTransformPoint(corners[2]);
-        // to the coordinates of the panels: x from the left edge, y from the top edge (downwards negative)
-        float X(float local) => local - root.rect.xMin;
-        float Y(float local) => local - root.rect.yMax;
-        var screenW = root.rect.width;
-        var screenH = root.rect.height;
-        var gap = 6f;
+        min = new Vector2(bottomLeft.x - root.rect.xMin, bottomLeft.y - root.rect.yMin);
+        max = new Vector2(topRight.x - root.rect.xMin, topRight.y - root.rect.yMin);
+        // a tile scrolled out of its list: the part that is seen (the window then sits at the edge of the list)
+        var mask = source.GetComponentInParent<RectMask2D>();
+        if (mask != null)
+        {
+#if SPT5
+            var view = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector3>(4);
+#else
+            var view = new Vector3[4];
+#endif
+            ((RectTransform)mask.transform).GetWorldCorners(view);
+            var viewMin = root.InverseTransformPoint(view[0]);
+            var viewMax = root.InverseTransformPoint(view[2]);
+            var vMin = new Vector2(viewMin.x - root.rect.xMin, viewMin.y - root.rect.yMin);
+            var vMax = new Vector2(viewMax.x - root.rect.xMin, viewMax.y - root.rect.yMin);
+            min = Vector2.Min(Vector2.Max(min, vMin), vMax);
+            max = Vector2.Max(Vector2.Min(max, vMax), vMin);
+        }
+
+        return max.x > min.x || max.y > min.y;
+    }
+
+    /// <summary>The top left corner (counted from the bottom left of the window) of something of the given size at a seen side of a tile: below it, else right, left or above; kept on the screen.</summary>
+    private static Vector2 SeenSide(Vector2 tileMin, Vector2 tileMax, float width, float height, float screenW, float screenH)
+    {
+        const float gap = 4f;
         var options = new[]
         {
-            new Vector2(X(bottomLeft.x), Y(bottomLeft.y) - gap),                  // below the tile
-            new Vector2(X(topRight.x) + gap, Y(topRight.y)),                      // right of it
-            new Vector2(X(bottomLeft.x) - width - gap, Y(topRight.y)),            // left of it
-            new Vector2(X(bottomLeft.x), Y(topRight.y) + height + gap),           // above it
+            new Vector2(tileMin.x, tileMin.y - gap),                  // below the tile, from its bottom left corner
+            new Vector2(tileMax.x + gap, tileMax.y),                  // right of it, from its top right corner
+            new Vector2(tileMin.x - width - gap, tileMax.y),          // left of it, from its top left corner
+            new Vector2(tileMin.x, tileMax.y + height + gap),         // above it
         };
-        var chosen = options[0];
-        var found = false;
         foreach (var option in options)
         {
-            if (option.x >= 0f && option.x + width <= screenW && option.y <= 0f && option.y - height >= -screenH)
+            if (option.x >= 0f && option.x + width <= screenW && option.y - height >= 0f && option.y <= screenH)
             {
-                chosen = option;
-                found = true;
-                break;
+                return option;
             }
         }
 
-        if (!found)
-        {
-            chosen = new Vector2(Mathf.Clamp(chosen.x, 0f, Math.Max(0f, screenW - width)), Mathf.Clamp(chosen.y, -(screenH - height), 0f)); // anchored, but kept on the screen
-        }
-
-        panel.anchoredPosition = chosen;
-        BoxAt[id] = chosen;
+        return new Vector2(Mathf.Clamp(options[0].x, 0f, Math.Max(0f, screenW - width)), Mathf.Clamp(options[0].y, Math.Min(screenH, height), screenH)); // anchored, but kept on the screen
     }
 
     // ---- inspect: the window of the game with the data of the item (and its 3D view)
@@ -6355,16 +7384,17 @@ public static partial class VStash
                 await SetWish(item, false, EWishlistGroup.Other);
             }, true, 250f, false);
         }
-            PlaceMenu(menu);
+            PlaceMenu(menu, item.Id);
     }
 
     /// <summary>The server changes the profile (so the loot markers and the loot of the maps follow), the manager of the game here follows, as in the handbook window.</summary>
-    private static async Task<bool> SetWish(Item item, bool on, EWishlistGroup group)
+    private static async Task<bool> SetWish(Item item, bool on, EWishlistGroup group, bool quiet = false)
     {
         try
         {
             var tpl = item.TemplateId.ToString();
-            var reply = JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/wishlist/set", Newtonsoft.Json.JsonConvert.SerializeObject(new { Tpl = tpl, On = on, Group = (int)group })));
+            var name = (tpl + " ShortName").Localized(); // an item made from its template alone has no short name of its own (the toasts said " is on your wishlist")
+            var reply = await ProServer.Ask("/pro/wishlist/set", Newtonsoft.Json.JsonConvert.SerializeObject(new { Tpl = tpl, On = on, Group = (int)group }));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 NotificationGate.Warn("The wishlist could not be changed: " + (string)reply["Error"]);
@@ -6385,8 +7415,13 @@ public static partial class VStash
                 }
             }
 
-            NotificationGate.Message(on ? item.ShortName.Localized() + " is on your wishlist (" + group + ")." : item.ShortName.Localized() + " is off your wishlist.");
-            Plugin.Log("TEST virtual stash wishlist: " + item.ShortName.Localized() + (on ? " put on (" + group + ")" : " taken off") + " the wishlist - ok.");
+            WishFramesFollow(tpl, on);
+            if (!quiet)
+            {
+                NotificationGate.Message(on ? name + " is on your wishlist (" + group + ")." : name + " is off your wishlist."); // several at once: one toast of the caller
+            }
+
+            Plugin.Log("TEST virtual stash wishlist: " + name + (on ? " put on (" + group + ")" : " taken off") + " the wishlist - ok.");
             return true;
         }
         catch (Exception e)
@@ -6396,10 +7431,29 @@ public static partial class VStash
         }
     }
 
+    /// <summary>One kind went on or off the wishlist: the blue frame of its tiles follows in place, nothing else is drawn anew (author 2026-12-12).</summary>
+    private static void WishFramesFollow(string tpl, bool on)
+    {
+        Wished[tpl] = on;
+        if (_canvas == null)
+        {
+            return;
+        }
+
+        var count = MarksFollow(i => i.TemplateId.ToString() == tpl);
+        Plugin.Log("TEST wishlist frame: " + count + " tile(s) of " + (tpl + " ShortName").Localized() + (on ? " framed" : " unframed") + " in place - ok.");
+    }
+
     internal static void CloseMenu()
     {
         if (_menu != null)
         {
+            if (Il2.Same(_menu, _casePopup))
+            {
+                _caseKind = null; // the key ring or map case was closed on purpose: it is not opened again
+                _casePopup = null;
+            }
+
             UnityEngine.Object.Destroy(_menu.gameObject);
             _menu = null;
         }
@@ -6479,7 +7533,7 @@ public static partial class VStash
 
             var to = grid.CreateItemAddress(place);
             var c = ControllerFor(mod, to);
-            if (_menuController != null && ReferenceEquals(c, _menuController))
+            if (_menuController != null && Il2.Same(c, _menuController))
             {
                 NotificationGate.Warn("Gear can only be taken apart while you are in the world.");
                 break;
@@ -6510,9 +7564,36 @@ public static partial class VStash
 /// <summary>A grid or slot of the window: where an item can be put.</summary>
 public class VStashBlock : MonoBehaviour
 {
+    public VStashBlock(System.IntPtr pointer) : base(pointer)
+    {
+    }
+
     public Grid Grid;
     public Slot Slot;
     public int Width, Height;
+
+    /// <summary>The part of the inventory tab the place belongs to ("own" gear, "loot" column, "stash"; null elsewhere): a changed slot builds only its part again.</summary>
+    public string Part;
+
+    /// <summary>A slot: its heading (the name of what is in it) and whether what was drawn in it is a container whose grids stand elsewhere in the part.</summary>
+    public TMPro.TextMeshProUGUI Label;
+    public bool HeldGrids;
+    public string SlotName;
+    public bool Fit;
+
+    /// <summary>A list of items packed into a grid (the weapons of the stash for the racks, what fits a slot of the gear rack): drawn again alone when the list changes.</summary>
+    public System.Func<System.Collections.Generic.List<Item>> List;
+    /// <summary>A slot that never shows the grids of what is in it (the gear rack): a changed one is always drawn again alone.</summary>
+    public bool NoGrids;
+    /// <summary>Drawn over the place after its items (frames, the planned item of an empty slot); again with every drawing of the place.</summary>
+    public System.Action<VStashBlock> Decorate;
+    /// <summary>Clicks on the items of the place instead of the usual ones (left: the flag says Shift; right).</summary>
+    public System.Action<Item, bool> OnLeft;
+    public System.Action<Item> OnRight;
+    /// <summary>What an item let go over the place does (a list: into the stash).</summary>
+    public System.Func<Item, System.Threading.Tasks.Task> OnDropHere;
+    /// <summary>A list of items that are not owned (pictures to choose from): its tiles cannot be dragged.</summary>
+    public bool Fixed;
 
     /// <summary>What was drawn in this place (see VStash.ContentSig): the window draws only the places whose content changed.</summary>
     public string Sig;
@@ -6532,12 +7613,20 @@ public class VStashBlock : MonoBehaviour
 /// <summary>The dark veil behind the window: a click on it closes the item menu.</summary>
 public class VStashVeil : MonoBehaviour, IPointerClickHandler
 {
+    public VStashVeil(System.IntPtr pointer) : base(pointer)
+    {
+    }
+
     public void OnPointerClick(PointerEventData data) => VStash.CloseMenu();
 }
 
 /// <summary>Gives the lists their scroll positions back after the window was drawn again.</summary>
 public class VStashScrollBack : MonoBehaviour
 {
+    public VStashScrollBack(System.IntPtr pointer) : base(pointer)
+    {
+    }
+
     public List<float> Positions;
 
     private IEnumerator Start()
@@ -6556,6 +7645,10 @@ public class VStashScrollBack : MonoBehaviour
 /// <summary>One item of the window: drag to move, stack or put into a case (R turns, Shift splits one off); right click opens the menu.</summary>
 public class VStashBox : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDragHandler, IPointerClickHandler, IPointerDownHandler, IPointerUpHandler, IPointerEnterHandler, IPointerExitHandler
 {
+    public VStashBox(System.IntPtr pointer) : base(pointer)
+    {
+    }
+
     public void OnPointerEnter(PointerEventData data)
     {
         VStash.HoverId = Handle ? null : Id;
@@ -6580,18 +7673,52 @@ public class VStashBox : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDra
 
     public string Id;
     public VStashBlock Home;
+
+    /// <summary>What the tile showed when it was drawn (TileSig): a refresh keeps the tile while it is the same (author 2026-12-12: "it still draws the grid anew").</summary>
+    public string Sig;
     public int BaseW, BaseH, X, Y;
     public bool Rotated, Locked, Handle;
+    /// <summary>A picture, not an item of yours (the WISH list): hover and the clicks of its place, no dragging, no menu.</summary>
+    public bool Fixed;
     public string Search = "";
 
     private Vector2 _grab, _startPos;
     private bool _dragging, _startRotated;
+    /// <summary>The cell of the item that was grabbed (from its top left): it lands on the cell under the mouse, as in the game (author 2026-12-11: the corner of the picture decided, never the cell pointed at).</summary>
+    private int _gx, _gy;
 
     private int W => Rotated ? BaseH : BaseW;
     private int H => Rotated ? BaseW : BaseH;
 
     public void OnPointerClick(PointerEventData data)
     {
+        var ctrlOrAlt = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl) || Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
+        if (!data.dragging && !Handle && Home != null && VStash.Items.TryGetValue(Id, out var hooked)
+            && ((data.button == PointerEventData.InputButton.Right && Home.OnRight != null) || (data.button == PointerEventData.InputButton.Left && !ctrlOrAlt && Home.OnLeft != null)))
+        {
+            // a place with clicks of its own (the slots of the gear rack: left chooses, Shift + left builds, right into the stash)
+            if (data.button == PointerEventData.InputButton.Right)
+            {
+                Home.OnRight(hooked);
+            }
+            else
+            {
+                Home.OnLeft(hooked, Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
+            }
+
+            return;
+        }
+
+        if (Fixed)
+        {
+            if (data.button == PointerEventData.InputButton.Left && !data.dragging && VStash.Items.TryGetValue(Id, out var looked))
+            {
+                VStash.InspectOwn(looked); // a picture: only looked at
+            }
+
+            return;
+        }
+
         if (data.button == PointerEventData.InputButton.Right && !data.dragging && VStash.Items.TryGetValue(Id, out var item))
         {
             VStash.OpenMenu(item, data.position);
@@ -6603,7 +7730,10 @@ public class VStashBox : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDra
         }
         else if (data.button == PointerEventData.InputButton.Left && !data.dragging && !Handle && VStash.Items.TryGetValue(Id, out var keyed) && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)))
         {
-            VStash.QuickMove(keyed); // Ctrl + click: to the other side
+            if (!VStash.IntoParcel(keyed, "Ctrl + click"))
+            {
+                VStash.QuickMove(keyed); // Ctrl + click: to the other side (into the parcel while a delivery is open)
+            }
         }
         else if (data.button == PointerEventData.InputButton.Left && !data.dragging && !Handle && VStash.Items.TryGetValue(Id, out var worn) && (Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt)))
         {
@@ -6636,7 +7766,7 @@ public class VStashBox : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDra
     // pointing at the item with the left button held, R turns it (also without moving it); letting go puts it down turned
     private void Update()
     {
-        if (Handle || (!_down && !_dragging) || Locked || BaseW == BaseH || !Input.GetKeyDown(KeyCode.R))
+        if (Handle || Fixed || (!_down && !_dragging) || Locked || BaseW == BaseH || !Input.GetKeyDown(KeyCode.R))
         {
             return;
         }
@@ -6644,6 +7774,15 @@ public class VStashBox : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDra
         Rotated = !Rotated;
         ((RectTransform)transform).sizeDelta = new Vector2(W * VStash.CellSize - 2f, H * VStash.CellSize - 2f);
         VStash.FitPicture((RectTransform)transform, Rotated && BaseW != BaseH);
+        if (_dragging)
+        {
+            // turned in the hand: the grabbed cell turns with it and stays under the mouse
+            (_gx, _gy) = (Mathf.Clamp(_gy, 0, W - 1), Mathf.Clamp(_gx, 0, H - 1));
+            var rect = (RectTransform)transform;
+            _grab = new Vector2((_gx + 0.5f) * VStash.CellSize, -(_gy + 0.5f) * VStash.CellSize);
+            RectTransformUtility.ScreenPointToLocalPointInRectangle((RectTransform)rect.parent, Input.mousePosition, null, out var local);
+            rect.anchoredPosition = local - _grab;
+        }
     }
 
     public async void OnPointerUp(PointerEventData data)
@@ -6654,7 +7793,7 @@ public class VStashBox : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDra
         }
 
         _down = false;
-        if (_dragging || Rotated == _startRotated || !VStash.Items.TryGetValue(Id, out var item))
+        if (Fixed || _dragging || Rotated == _startRotated || !VStash.Items.TryGetValue(Id, out var item))
         {
             return;
         }
@@ -6669,6 +7808,11 @@ public class VStashBox : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDra
         }
 
         VStash.CloseMenu();
+        if (Fixed)
+        {
+            return;
+        }
+
         if (Locked || VStash.Busy)
         {
             NotificationGate.Warn(Locked ? "This item is locked in its place (or cannot be looted)." : "One moment, saving.");
@@ -6683,6 +7827,8 @@ public class VStashBox : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDra
         var rect = (RectTransform)transform;
         RectTransformUtility.ScreenPointToLocalPointInRectangle((RectTransform)rect.parent, data.position, null, out var local);
         _grab = local - rect.anchoredPosition;
+        _gx = Mathf.Clamp(Mathf.FloorToInt(_grab.x / VStash.CellSize), 0, W - 1);
+        _gy = Mathf.Clamp(Mathf.FloorToInt(-_grab.y / VStash.CellSize), 0, H - 1);
         _startPos = rect.anchoredPosition;
         rect.SetAsLastSibling();
         var group = gameObject.GetComponent<CanvasGroup>() ?? gameObject.AddComponent<CanvasGroup>();
@@ -6722,16 +7868,16 @@ public class VStashBox : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDra
 
         var rect = (RectTransform)transform;
         var turned = Rotated;
-        // the cell of the top left corner of the item: the position of the picture, not of the mouse
-        var corner = RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(new Vector3(rect.rect.xMin, rect.rect.yMax, 0f)));
         var split = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
         if (!VStash.Items.TryGetValue(Id, out var item))
         {
-            VStash.Redraw();
+            SnapBack();
             return;
         }
 
         VStash.HideFrame();
+        VStash.LastDrop = this; // a refused drop sends only this tile back
+        VStash.LastDropAt = Time.unscaledTime;
         if (item is Meds && VStash.BodyPartAt(data.position) is { } bodyPart)
         {
             VStash.HealPart(item, bodyPart);
@@ -6745,7 +7891,14 @@ public class VStashBox : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDra
             return;
         }
 
-        if (Locate(item, data.position, corner, out var block, out var cx, out var cy, out var overItem))
+        if (VStash.ParcelAt(data.position))
+        {
+            SnapBack(); // the tile stays in the inventory (dimmed): only the parcel shows it
+            VStash.IntoParcel(item, "drag and drop");
+            return;
+        }
+
+        if (Locate(item, data.position, out var block, out var cx, out var cy, out var overItem))
         {
             if (item is Ammo && overItem is Magazine)
             {
@@ -6754,19 +7907,46 @@ public class VStashBox : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDra
 
             if (block == Home && cx == X && cy == Y && turned == _startRotated)
             {
-                VStash.Redraw(); // not moved
+                SnapBack(); // not moved: back to its place, nothing is drawn again
                 return;
             }
 
             await VStash.Drop(item, block, cx, cy, turned, split);
+            if (VStash.LastDrop == this)
+            {
+                VStash.LastDrop = null; // done: a later refusal elsewhere does not move this tile
+            }
+
             return;
         }
 
-        VStash.Redraw();
+        SnapBack(); // let go over nothing: back to its place
     }
 
-    /// <summary>The block and cell the item would be put on: over an item the cell under the mouse decides (stack, put into, attach); on free ground the corner of the item.</summary>
-    private bool Locate(Item item, Vector2 pointer, Vector2 corner, out VStashBlock found, out int cx, out int cy, out Item over)
+    /// <summary>The tile goes back to where it lay (turned back too); the window is not drawn again (author 2026-12-12).</summary>
+    internal void SnapBack()
+    {
+        try
+        {
+            VStash.HideFrame();
+            var rect = (RectTransform)transform;
+            if (Rotated != _startRotated)
+            {
+                Rotated = _startRotated;
+                rect.sizeDelta = new Vector2(W * VStash.CellSize - 2f, H * VStash.CellSize - 2f);
+                VStash.FitPicture(rect, Rotated && BaseW != BaseH);
+            }
+
+            rect.anchoredPosition = _startPos;
+        }
+        catch (Exception)
+        {
+            VStash.RedrawSoon();
+        }
+    }
+
+    /// <summary>The block and cell the item would be put on: over an item the cell under the mouse decides (stack, put into, attach); on free ground the grabbed cell of the item lands on the cell under the mouse.</summary>
+    private bool Locate(Item item, Vector2 pointer, out VStashBlock found, out int cx, out int cy, out Item over)
     {
         over = null;
         for (var index = VStash.Blocks.Count - 1; index >= 0; index--)
@@ -6777,8 +7957,9 @@ public class VStashBox : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDra
                 continue;
             }
 
-            block.Cell(corner + new Vector2(VStash.CellSize * 0.5f, -VStash.CellSize * 0.5f), out cx, out cy);
-            if (block.Grid != null && mx >= 0 && my >= 0 && mx < block.Grid.GridWidth && my < block.Grid.GridHeight && block.Grid.GetItemAt(new LocationInGrid(mx, my, ItemRotation.Horizontal)) is { } hit && !ReferenceEquals(hit, item))
+            cx = mx - _gx;
+            cy = my - _gy;
+            if (block.Grid != null && mx >= 0 && my >= 0 && mx < block.Grid.GridWidth && my < block.Grid.GridHeight && block.Grid.GetItemAt(new LocationInGrid(mx, my, ItemRotation.Horizontal)) is { } hit && !Il2.Same(hit, item))
             {
                 over = hit;
                 cx = mx;
@@ -6813,8 +7994,7 @@ public class VStashBox : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDra
             return;
         }
 
-        var corner = RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(new Vector3(rect.rect.xMin, rect.rect.yMax, 0f)));
-        if (!Locate(item, data.position, corner, out var block, out var cx, out var cy, out var over))
+        if (!Locate(item, data.position, out var block, out var cx, out var cy, out var over))
         {
             VStash.HideFrame();
             _previewKey = "";
@@ -6836,6 +8016,10 @@ public class VStashBox : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDra
 /// <summary>The key ring or the map case in the window: what is dragged onto it is put in.</summary>
 public class VStashCase : MonoBehaviour, IPointerClickHandler
 {
+    public VStashCase(System.IntPtr pointer) : base(pointer)
+    {
+    }
+
     public string Kind;
 
     public void OnPointerClick(PointerEventData data)
@@ -6850,6 +8034,10 @@ public class VStashCase : MonoBehaviour, IPointerClickHandler
 /// <summary>A key or a map in the key ring or the map case: a click takes it out into the stash.</summary>
 public class VStashCaseTile : MonoBehaviour, IPointerClickHandler
 {
+    public VStashCaseTile(System.IntPtr pointer) : base(pointer)
+    {
+    }
+
     public string Kind, Tpl;
 
     public void OnPointerClick(PointerEventData data)
@@ -6864,6 +8052,10 @@ public class VStashCaseTile : MonoBehaviour, IPointerClickHandler
 /// <summary>The header of the window of an opened container: drag it to move the window.</summary>
 public class VStashPanelDrag : MonoBehaviour, IDragHandler, IEndDragHandler
 {
+    public VStashPanelDrag(System.IntPtr pointer) : base(pointer)
+    {
+    }
+
     public RectTransform Panel;
     public string Id;
 
@@ -6881,12 +8073,20 @@ public class VStashPanelDrag : MonoBehaviour, IDragHandler, IEndDragHandler
 /// <summary>Turns the ring of the spinner.</summary>
 public class VStashSpin : MonoBehaviour
 {
+    public VStashSpin(System.IntPtr pointer) : base(pointer)
+    {
+    }
+
     private void Update() => transform.Rotate(0f, 0f, -360f * Time.unscaledDeltaTime);
 }
 
 /// <summary>The pulse of a green frame: its edges and its faint fill swell and fade.</summary>
 public class VStashShimmer : MonoBehaviour
 {
+    public VStashShimmer(System.IntPtr pointer) : base(pointer)
+    {
+    }
+
     public List<Image> Edges;
     public Image Glow;
 

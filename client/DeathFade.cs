@@ -14,7 +14,7 @@ namespace Professional;
 /// </summary>
 internal static class DeathFade
 {
-    private enum Phase { None, FadeIn, Down, Moving, Wake, Transit, FadeOut }
+    private enum Phase { None, FadeIn, Down, Moving, Wake, Transit, FadeOut, Choice }
 
     private const float FadeInSeconds = 1f;
     private const float DownSeconds = 2f;
@@ -29,10 +29,47 @@ internal static class DeathFade
 
     internal static bool Active => _phase != Phase.None;
 
+    private static TaskCompletionSource<bool> _choice;
+    private static string _choiceA, _choiceB;
+
+    /// <summary>
+    /// The screen goes black and asks (author 2026-12-13: a defibrillator you carry or the hideout); true for the first answer. The death goes on with <see cref="Start"/> (the second)
+    /// or <see cref="WakeHere"/> (the first).
+    /// </summary>
+    internal static Task<bool> Ask(string text, string first, string second)
+    {
+        _choice = new TaskCompletionSource<bool>();
+        _choiceA = first;
+        _choiceB = second;
+        _text = text;
+        _alpha = Mathf.Max(_alpha, 0.01f);
+        _phase = Phase.Choice;
+        MessagesPanel.LockInput(true);
+        return _choice.Task;
+    }
+
+    /// <summary>After the choice: no move, the player wakes where he is now (moved by the caller), the text is shown and the screen clears.</summary>
+    internal static void WakeHere(string text)
+    {
+        _text = text;
+        _alpha = 1f;
+        _phase = Phase.Wake;
+        _until = Time.unscaledTime + WakeSeconds;
+    }
+
+    private static void Choose(bool first)
+    {
+        var choice = _choice;
+        _choice = null;
+        _phase = Phase.Moving; // nothing runs until the caller goes on
+        Plugin.Log("TEST death choice: " + (first ? _choiceA : _choiceB) + " - ok.");
+        choice?.TrySetResult(first);
+    }
+
     /// <param name="move">The move to the hideout; returns the map of a transit that was started, or null when the player was moved on this map (or not at all).</param>
     internal static void Start(Func<Task<string>> move)
     {
-        if (Active)
+        if (Active && _phase != Phase.Moving)
         {
             return;
         }
@@ -83,6 +120,20 @@ internal static class DeathFade
                 break;
             case Phase.Transit:
                 WaitForArrival();
+                break;
+            case Phase.Choice:
+                _alpha = Mathf.Min(1f, _alpha + dt / FadeInSeconds);
+                Cursor.visible = true;
+                Cursor.lockState = CursorLockMode.None;
+                if (Input.GetKeyDown(KeyCode.Alpha1) || Input.GetKeyDown(KeyCode.Keypad1))
+                {
+                    Choose(true);
+                }
+                else if (Input.GetKeyDown(KeyCode.Alpha2) || Input.GetKeyDown(KeyCode.Keypad2))
+                {
+                    Choose(false);
+                }
+
                 break;
             case Phase.FadeOut:
                 _alpha = Mathf.Max(0f, _alpha - dt / FadeOutSeconds);
@@ -182,7 +233,24 @@ internal static class DeathFade
         {
             var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = Mathf.Max(24, Screen.height / 22), fontStyle = FontStyle.Bold };
             GUI.color = new Color(1f, 1f, 1f, _alpha);
-            GUI.Label(new Rect(0f, 0f, Screen.width, Screen.height), _text, style);
+            GUI.Label(new Rect(0f, 0f, Screen.width, _phase == Phase.Choice ? Screen.height * 0.8f : Screen.height), _text, style);
+        }
+
+        if (_phase == Phase.Choice && _choice != null)
+        {
+            var size = new Vector2(Mathf.Max(380f, Screen.width / 4.5f), Mathf.Max(56f, Screen.height / 16f));
+            var y = Screen.height * 0.55f;
+            var button = new GUIStyle(GUI.skin.button) { fontSize = Mathf.Max(18, Screen.height / 45), fontStyle = FontStyle.Bold };
+            GUI.color = new Color(1f, 1f, 1f, _alpha);
+            if (GUI.Button(new Rect(Screen.width / 2f - size.x - 20f, y, size.x, size.y), "1   " + _choiceA, button))
+            {
+                Choose(true);
+            }
+
+            if (GUI.Button(new Rect(Screen.width / 2f + 20f, y, size.x, size.y), "2   " + _choiceB, button))
+            {
+                Choose(false);
+            }
         }
 
         GUI.color = previous;

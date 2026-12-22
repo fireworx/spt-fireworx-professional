@@ -11,12 +11,41 @@ namespace Professional.Server;
 public static class ProWaveTrim
 {
     private const int Seconds = 4 * 3600;
-    private static bool _told;
+    private static bool _told, _toldPmc;
 
     public static LocationBase Trim(LocationBase location)
     {
         var waves = location?.BossLocationSpawn;
-        if (waves == null || waves.Count < 200)
+        if (waves == null)
+        {
+            return location!;
+        }
+
+        // SPT 5.0 (author 2026-12-07): the waves of PMCs come with IgnoreMaxBots = true, so the bot cap never held them back (7 bots at once at the start, with a cap of 5): they are measured against it now
+        // (bosses and their guards stay as they are)
+        var changed = 0;
+        var measured = waves.Select(w =>
+        {
+            if ((w.BossName == "pmcBEAR" || w.BossName == "pmcUSEC") && w.IgnoreMaxBots == true)
+            {
+                changed++;
+                return w with { IgnoreMaxBots = false };
+            }
+
+            return w;
+        }).ToList();
+        if (changed > 0)
+        {
+            waves = measured;
+            location = location! with { BossLocationSpawn = measured };
+            if (!_toldPmc)
+            {
+                _toldPmc = true;
+                ProLog.Info("TEST waves: " + changed + " PMC wave(s) of " + location.Id + " are held to the bot cap (IgnoreMaxBots off) - ok.");
+            }
+        }
+
+        if (waves.Count < 200)
         {
             return location!;
         }

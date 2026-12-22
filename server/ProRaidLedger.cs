@@ -30,11 +30,9 @@ public sealed class LedgerRequest : IRequestData
     public List<LedgerUsed> Used { get; set; } = [];
 }
 
-public sealed class LedgerResponse
+public sealed class LedgerResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public int Restored { get; set; }
-    public string? Error { get; set; }
 }
 
 /// <summary>

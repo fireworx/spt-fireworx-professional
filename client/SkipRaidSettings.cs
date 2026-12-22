@@ -1,15 +1,83 @@
+﻿#if SPT5 // SPT 5.0 port: the pre-raid settings screen is passed with its own Next button (see notes/PORT-SPT5.md)
+using System;
+using System.Collections;
+using System.Reflection;
+using EFT.UI.Matchmaker;
+using HarmonyLib;
+using SPTushonka.Reflection.Patching;
+using UnityEngine;
+
+namespace Professional;
+
+/// <summary>
+/// Skips the pre-raid settings screen (between the map selection and the raid) for PMC and Scav raids. SPT 5.0 sets the server's defaults in a prefix of the same Show
+/// (SetPreRaidSettingsScreenDefaultsPatch), so the screen is shown as the game wants it and is passed on the next frame with its own Next button: the game's Close copies the settings
+/// as it always does. (2026-12-10: the first port hung on RaidSettingsWindow.Show, the "Change settings" popup, and only blocked that button.)
+/// </summary>
+internal sealed class SkipRaidSettingsScreenPatch : ModulePatch
+{
+    protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(MatchmakerOfflineRaidScreen), nameof(MatchmakerOfflineRaidScreen.Show), new[] { typeof(MatchmakerOfflineRaidScreen.OfflineRaidScreenController) });
+
+    [PatchPostfix]
+    private static void Postfix(MatchmakerOfflineRaidScreen __instance, MatchmakerOfflineRaidScreen.OfflineRaidScreenController controller)
+    {
+        try
+        {
+            MapBake.Apply(controller?.OfflineRaidSettings);
+            MapBake.Apply(controller?.RaidSettings);
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Map bake: the raid settings: " + e.Message);
+        }
+
+        if (!Plugin.SkipRaidSettings || __instance == null)
+        {
+            return;
+        }
+
+        try
+        {
+            RaidClock.Apply(controller?.OfflineRaidSettings);
+            RaidClock.Apply(controller?.RaidSettings);
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Skip raid settings: the raid clock: " + e.Message);
+        }
+
+        Plugin.Instance?.StartCoroutine(PassOn(__instance));
+    }
+
+    private static IEnumerator PassOn(MatchmakerOfflineRaidScreen screen)
+    {
+        yield return null; // the screen finishes its Show first
+        try
+        {
+            if (screen != null && screen.gameObject.activeInHierarchy)
+            {
+                screen.OnNextButtonClicked();
+                Plugin.Log("TEST skip raid settings: the pre-raid settings screen was passed with the server defaults - ok.");
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Skip raid settings: " + e);
+        }
+    }
+}
+#else // SPT 4.0
 // Adapted from RaidSettingsSkipper (https://github.com/awnova/FikaRaidSettingsSkipper), MIT License, Copyright (c) 2026 awnova.
 // See THIRD-PARTY-NOTICES.md.
 using System;
 using System.Reflection;
 using EFT;
 using HarmonyLib;
-using SPT.Common.Http;
-using SPT.Common.Utils;
-using SPT.Custom.Models;
-using SPT.Custom.Patches;
-using SPT.Reflection.Patching;
-using SPT.SinglePlayer.Patches.ScavMode;
+using SPTushonka.Common.Http;
+using SPTushonka.Common.Utils;
+using SPTushonka.Custom.Models;
+using SPTushonka.Custom.Patches;
+using SPTushonka.Reflection.Patching;
 
 namespace Professional;
 
@@ -50,7 +118,7 @@ internal static class RaidSettingsScreen
 
         try
         {
-            CopyPmcQuestsAndWishlistToPlayerScavPatch.PatchPostfix();
+            // SPT 5.0: the scav mode patches of the old SinglePlayer module are gone (CopyPmcQuestsAndWishlistToPlayerScavPatch)
         }
         catch (Exception e)
         {
@@ -135,3 +203,4 @@ internal sealed class SkipScavRaidSettingsScreenPatch : ModulePatch
         return false;
     }
 }
+#endif

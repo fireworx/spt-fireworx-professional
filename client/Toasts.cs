@@ -21,10 +21,64 @@ internal static class Toasts
         public GameObject Root;
         public CanvasGroup Group;
         public TextMeshProUGUI Label;
+        public Image Bar;
         public string Text;
         public int Count = 1;
         public float Born;
         public float Life;
+        public string Key; // a fixed one (author 2026-12-13): stays as long as Keep says so
+        public Func<bool> Keep;
+    }
+
+    /// <summary>
+    /// A fixed notification (author 2026-12-13: "fixed notifications that stay as long as one points at it, or the quest zone, or I stand at the trader or am in the hideout"): it stays while
+    /// <paramref name="keep"/> is true and goes away by itself when it is not any more; the same key again changes its text. Main thread only.
+    /// </summary>
+    internal static void Sticky(string key, string text, Func<bool> keep)
+    {
+        try
+        {
+            var entry = Entries.FirstOrDefault(e => e.Key == key && e.Root != null);
+            if (entry != null)
+            {
+                entry.Keep = keep;
+                if (entry.Text != text)
+                {
+                    entry.Text = text;
+                    entry.Label.text = text;
+                }
+
+                return;
+            }
+
+            Plugin.Log("Toast (fixed): " + text.Replace("\n", " | "));
+            var made = Show(text, false, float.MaxValue, false);
+            if (made != null)
+            {
+                made.Key = key;
+                made.Keep = keep;
+                made.Bar.color = new Color32(70, 190, 180, 255);
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Toasts (fixed): " + e.Message);
+        }
+    }
+
+    /// <summary>The fixed notification of this key goes away now.</summary>
+    internal static void Unstick(string key)
+    {
+        var entry = Entries.FirstOrDefault(e => e.Key == key);
+        if (entry != null)
+        {
+            if (entry.Root != null)
+            {
+                UnityEngine.Object.Destroy(entry.Root);
+            }
+
+            Entries.Remove(entry);
+        }
     }
 
     private const int MostAtOnce = 7;
@@ -68,8 +122,21 @@ internal static class Toasts
                 continue;
             }
 
+            var gone = false;
+            if (entry.Keep != null)
+            {
+                try
+                {
+                    gone = !entry.Keep();
+                }
+                catch (Exception)
+                {
+                    gone = true;
+                }
+            }
+
             var age = now - entry.Born;
-            if (age >= entry.Life)
+            if (gone || age >= entry.Life)
             {
                 UnityEngine.Object.Destroy(entry.Root);
                 Entries.RemoveAt(i);
@@ -98,15 +165,8 @@ internal static class Toasts
             return;
         }
 
-        _canvas = new GameObject("PRO toasts", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+        _canvas = Ui.Canvas("PRO toasts", 400); // above every window of ours
         UnityEngine.Object.DontDestroyOnLoad(_canvas);
-        var canvas = _canvas.GetComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 400; // above every window of ours
-        var scaler = _canvas.GetComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920f, 1080f);
-        scaler.matchWidthOrHeight = 1f;
 
         _list = MessagesPanel.Node(_canvas.transform, "list");
         _list.anchorMin = _list.anchorMax = _list.pivot = new Vector2(1f, 0f);
@@ -123,29 +183,30 @@ internal static class Toasts
         fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
     }
 
-    private static void Show(string text, bool warn, float seconds)
+    private static Entry Show(string text, bool warn, float seconds, bool merge = true)
     {
         EnsureCanvas();
         var now = Time.unscaledTime;
         var last = Entries.Count > 0 ? Entries[Entries.Count - 1] : null;
-        if (last != null && last.Root != null && last.Text == text)
+        if (merge && last != null && last.Root != null && last.Key == null && last.Text == text)
         {
             // the same thing again: counted, and shown for its time anew
             last.Count++;
             last.Born = now;
             last.Group.alpha = 1f;
             last.Label.text = text + "   (x" + last.Count + ")";
-            return;
+            return last;
         }
 
-        while (Entries.Count >= MostAtOnce)
+        while (Entries.Count(e => e.Key == null) >= MostAtOnce)
         {
-            if (Entries[0].Root != null)
+            var oldest = Entries.First(e => e.Key == null); // a fixed one is never pushed out
+            if (oldest.Root != null)
             {
-                UnityEngine.Object.Destroy(Entries[0].Root);
+                UnityEngine.Object.Destroy(oldest.Root);
             }
 
-            Entries.RemoveAt(0);
+            Entries.Remove(oldest);
         }
 
         var root = MessagesPanel.Node(_list, "toast");
@@ -175,16 +236,22 @@ internal static class Toasts
         labelElement.preferredWidth = 540f;
 
         root.gameObject.AddComponent<ToastClick>();
-        Entries.Add(new Entry
+        var entry = new Entry
         {
-            Root = root.gameObject, Group = group, Label = label, Text = text, Born = now,
+            Root = root.gameObject, Group = group, Label = label, Bar = bar.GetComponent<Image>(), Text = text, Born = now,
             Life = seconds > 0f ? seconds : Mathf.Clamp(2.8f + text.Length * 0.03f, 3f, 5f),
-        });
+        };
+        Entries.Add(entry);
+        return entry;
     }
 }
 
 /// <summary>A click on a notification takes it away at once (only where the mouse is free).</summary>
 internal sealed class ToastClick : MonoBehaviour, IPointerClickHandler
 {
+    public ToastClick(System.IntPtr pointer) : base(pointer)
+    {
+    }
+
     public void OnPointerClick(PointerEventData data) => Toasts.Dismiss(gameObject);
 }

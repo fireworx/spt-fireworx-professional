@@ -28,15 +28,13 @@ public sealed class ScavRunning
     public int Left { get; set; }
 }
 
-public sealed class ScavListResponse
+public sealed class ScavListResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public int Level { get; set; }
     public List<ScavRecipeInfo> Recipes { get; set; } = [];
     public ScavRunning? Running { get; set; }
     /// <summary>After collecting: "stash".</summary>
     public string? Where { get; set; }
-    public string? Error { get; set; }
 }
 
 /// <summary>
@@ -95,8 +93,7 @@ public static class ProScav
             var pmc = profiles.GetPmcProfile(sessionId);
             if (pmc == null)
             {
-                response.Error = "No profile";
-                return response;
+                return response.NoProfile();
             }
 
             ProCraft.RefreshHideout(sessionId, pmc, services);
@@ -237,8 +234,7 @@ public static class ProScav
             var pmc = profiles.GetPmcProfile(sessionId);
             if (pmc?.Inventory?.Items == null)
             {
-                response.Error = "No profile";
-                return response;
+                return response.NoProfile();
             }
 
             ProCraft.RefreshHideout(sessionId, pmc, services);

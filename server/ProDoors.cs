@@ -20,16 +20,17 @@ public sealed class DoorsRequest : IRequestData
     public List<KnownDoor>? Add { get; set; }
 }
 
-public sealed class DoorsResponse
+public sealed class DoorsResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public List<KnownDoor> Doors { get; set; } = [];
-    public string? Error { get; set; }
 }
 
 public static class ProDoors
 {
     private static string FileOf(string profile) => System.IO.Path.Combine(ProLog.Folder, "knowndoors", profile + ".json");
+
+    /// <summary>The doors the profile has seen.</summary>
+    internal static List<KnownDoor> Known(string profile) => Read(profile);
 
     private static List<KnownDoor> Read(string profile)
     {
@@ -86,8 +87,7 @@ public static class ProDoors
         }
         catch (Exception e)
         {
-            ProLog.Error("doors", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("doors", e);
         }
 
         return response;

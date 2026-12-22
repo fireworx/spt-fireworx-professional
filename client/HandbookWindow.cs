@@ -8,7 +8,7 @@ using EFT;
 using EFT.InventoryLogic;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using UnityEngine;
 
 namespace Professional;
@@ -184,6 +184,19 @@ internal static class HandbookWindow
                 row.Act2 = () => StockWindow.Change(e.Id, 1);
             }
 
+            if (Plugin.DebugMenuEnabled)
+            {
+                // debug: GIVE mails the item as a message (ammo 100, money 100 000), next to the other buttons (author 2026-12-11)
+                row.Buttons = new List<(string, Func<Task<bool>>)>();
+                if (row.Act != null)
+                {
+                    row.Buttons.Add((row.Verb, row.Act));
+                    row.Buttons.Add((row.Verb2, row.Act2));
+                }
+
+                row.Buttons.Add(("GIVE", () => Give(e)));
+            }
+
             return row;
         }
 
@@ -202,11 +215,34 @@ internal static class HandbookWindow
     }
 
     /// <summary>Puts the item on or off the wishlist: the server changes the profile, the manager of the game here follows (as the automatic wishlist does).</summary>
+    private static async Task<bool> Give(Entry entry)
+    {
+        try
+        {
+            var reply = await ProServer.Ask("/pro/give", JsonConvert.SerializeObject(new { Tpl = entry.Id }));
+            if (!((bool?)reply["Ok"] ?? false))
+            {
+                Plugin.LogError("Handbook give of " + entry.Id + " failed: " + reply["Error"]);
+                NotificationGate.Warn("Could not give " + entry.Name + ": " + reply["Error"]);
+                return false;
+            }
+
+            Plugin.Log("TEST handbook give: " + entry.Name + " (" + entry.Id + ") asked - ok.");
+            return true;
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Handbook give of " + entry.Id + " failed: " + e);
+            NotificationGate.Warn("Could not give " + entry.Name + ", see log.");
+            return false;
+        }
+    }
+
     private static async Task<bool> Toggle(Entry entry, bool on)
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/wishlist/set", JsonConvert.SerializeObject(new { Tpl = entry.Id, On = on, Group = (int)EWishlistGroup.Other })));
+            var reply = await ProServer.Ask("/pro/wishlist/set", JsonConvert.SerializeObject(new { Tpl = entry.Id, On = on, Group = (int)EWishlistGroup.Other }));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 NotificationGate.Warn("The wishlist could not be changed: " + (string)reply["Error"]);
@@ -284,7 +320,7 @@ internal static class HandbookWindow
             Item item = null;
             try
             {
-                item = factory?.CreateItem(MongoID.Generate(), id, null);
+                item = ItemTile.FromTpl(id);
             }
             catch (Exception)
             {

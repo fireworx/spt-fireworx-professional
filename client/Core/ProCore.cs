@@ -19,6 +19,10 @@ namespace Professional.Core;
 /// </summary>
 public class ProCore : MonoBehaviour
 {
+    public ProCore(System.IntPtr pointer) : base(pointer)
+    {
+    }
+
     private static ManualLogSource _logger = BepInEx.Logging.Logger.CreateLogSource("PRO");
     public static ProState State { get; private set; } = new();
 
@@ -34,21 +38,23 @@ public class ProCore : MonoBehaviour
     private void Awake()
     {
                 State = new ProState();
-        new CustomExfilPlacementPatch().Enable();
-        new BoardKillPatch().Enable();
-        new TransitNeedsPatch().Enable();
-        new CustomExfilCleanupPatch().Enable();
-        new CustomTransitRetryPatch().Enable();
-        new ExfiltrationPointOnTriggerEnterPatch().Enable();
-        new ExfiltrationPointOnTriggerExitPatch().Enable();
-        new SpawnSystemSelectSpawnPointPatch().Enable();
-        new ActiveHealthControllerPatch().Enable();
-        new KeepFirStatusPatch().Enable();
+        Professional.Plugin.EnablePatch(new CustomExfilPlacementPatch(), "CustomExfilPlacementPatch");
+        Professional.Plugin.EnablePatch(new BoardKillPatch(), "BoardKillPatch");
+        Professional.Plugin.EnablePatch(new TransitNeedsPatch(), "TransitNeedsPatch");
+#if !SPT5
+        Professional.Plugin.EnablePatch(new CustomExfilCleanupPatch(), "CustomExfilCleanupPatch");
+#endif
+        Professional.Plugin.EnablePatch(new CustomTransitRetryPatch(), "CustomTransitRetryPatch");
+        Professional.Plugin.EnablePatch(new ExfiltrationPointOnTriggerEnterPatch(), "ExfiltrationPointOnTriggerEnterPatch");
+        Professional.Plugin.EnablePatch(new ExfiltrationPointOnTriggerExitPatch(), "ExfiltrationPointOnTriggerExitPatch");
+        Professional.Plugin.EnablePatch(new SpawnSystemSelectSpawnPointPatch(), "SpawnSystemSelectSpawnPointPatch");
+        Professional.Plugin.EnablePatch(new ActiveHealthControllerPatch(), "ActiveHealthControllerPatch");
+        Professional.Plugin.EnablePatch(new KeepFirStatusPatch(), "KeepFirStatusPatch");
 
         TryEnableAbpsCompatibilityPatches();
 
-        new MenuShowPatch().Enable();
-        new TryGetLocationByIdPatch().Enable();
+        Professional.Plugin.EnablePatch(new MenuShowPatch(), "MenuShowPatch");
+        Professional.Plugin.EnablePatch(new TryGetLocationByIdPatch(), "TryGetLocationByIdPatch");
 
         if (IsHeadless())
         {
@@ -56,10 +62,12 @@ public class ProCore : MonoBehaviour
             return;
         }
 
-        new MatchMakerSideSelectionScreenPatch().Enable();
-        new BlockTraderMailClaimAllPatch().Enable();
-        new BlockTraderMailClaimGetPatch().Enable();
-        new SkipInsuranceFlowPatch().Enable();
+        Professional.Plugin.EnablePatch(new MatchMakerSideSelectionScreenPatch(), "MatchMakerSideSelectionScreenPatch");
+        Professional.Plugin.EnablePatch(new BlockTraderMailClaimAllPatch(), "BlockTraderMailClaimAllPatch");
+        Professional.Plugin.EnablePatch(new BlockTraderMailClaimGetPatch(), "BlockTraderMailClaimGetPatch");
+#if !SPT5
+        Professional.Plugin.EnablePatch(new SkipInsuranceFlowPatch(), "SkipInsuranceFlowPatch");
+#endif
         UIMessageService.Create(transform);
         Log("loaded");
     }
@@ -92,8 +100,8 @@ public class ProCore : MonoBehaviour
 
         try
         {
-            new ABPSPmcDistancePatch().Enable();
-            new ABPSScavDistancePatch().Enable();
+            Professional.Plugin.EnablePatch(new ABPSPmcDistancePatch(), "ABPSPmcDistancePatch");
+            Professional.Plugin.EnablePatch(new ABPSScavDistancePatch(), "ABPSScavDistancePatch");
         }
         catch (Exception ex)
         {

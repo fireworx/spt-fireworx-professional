@@ -10,6 +10,10 @@ namespace Professional;
 /// </summary>
 internal sealed class LiveText : MonoBehaviour
 {
+    public LiveText(System.IntPtr pointer) : base(pointer)
+    {
+    }
+
     private Func<string> _make;
     private TMP_Text _text;
     private float _next;

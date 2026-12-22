@@ -5,7 +5,7 @@ using System.Linq;
 using System.Text;
 using BepInEx.Bootstrap;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using UnityEngine;
 
 namespace Professional;
@@ -33,7 +33,7 @@ internal static class BugReport
             string serverName = "server.log", serverText = "";
             try
             {
-                var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/log/export", "{}"));
+                var reply = await ProServer.Ask("/pro/log/export");
                 serverName = (string)reply["Name"] ?? serverName;
                 serverText = (string)reply["Text"] ?? "";
             }

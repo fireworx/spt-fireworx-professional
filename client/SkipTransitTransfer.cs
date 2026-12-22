@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 using EFT;
 using HarmonyLib;
 using JsonType;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace Professional;
@@ -18,7 +18,7 @@ namespace Professional;
 /// </summary>
 internal sealed class SkipTransitTransferScreenPatch : ModulePatch
 {
-    private static FieldInfo _parameters, _id, _location;
+    private static Acc _parameters, _id, _location;
     private const float SamePlace = 6f;
 
     protected override MethodBase GetTargetMethod()
@@ -56,7 +56,7 @@ internal sealed class SkipTransitTransferScreenPatch : ModulePatch
 
     private static object ParametersOf(EFT.Interactive.TransitPoint point)
     {
-        _parameters = _parameters ?? typeof(EFT.Interactive.TransitPoint).GetField("parameters", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        _parameters = _parameters ?? Acc.Of(typeof(EFT.Interactive.TransitPoint), "parameters");
         return _parameters?.GetValue(point);
     }
 
@@ -64,12 +64,12 @@ internal sealed class SkipTransitTransferScreenPatch : ModulePatch
     private static List<(int Id, string Dest)> Choices(int pointId)
     {
         var result = new List<(int, string)>();
-        var points = SceneCache.Transits();
+        var points = SceneObjects.Transits();
         EFT.Interactive.TransitPoint start = null;
         foreach (var p in points)
         {
             var parameters = ParametersOf(p);
-            _id = _id ?? parameters?.GetType().GetField("id", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            _id = _id ?? Acc.Of(parameters?.GetType(), "id");
             if (_id?.GetValue(parameters) is int id && id == pointId)
             {
                 start = p;
@@ -90,7 +90,7 @@ internal sealed class SkipTransitTransferScreenPatch : ModulePatch
             }
 
             var parameters = ParametersOf(p);
-            _location = _location ?? parameters?.GetType().GetField("location", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            _location = _location ?? Acc.Of(parameters?.GetType(), "location");
             if (_id?.GetValue(parameters) is int id && _location?.GetValue(parameters) is string location)
             {
                 var dest = FastTravel.Key(location);

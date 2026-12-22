@@ -45,7 +45,7 @@ internal static class ModHelp
         {
             "What your quests and the hideout still need: the items, how many you carry and how many lie in the stash.",
             "A line with '(any of N kinds)' accepts several variants together, for example USEC and BEAR dog tags.",
-            "Quests show what you handed in already. An item that lies in the key ring or the map case has a TAKE OUT button.",
+            "Quests show what you handed in already. An item that lies in the key ring has a TAKE OUT button.",
         },
         ["HIDEOUT NEEDS"] = new[]
         {
@@ -72,9 +72,9 @@ internal static class ModHelp
             "The filter looks through names and prices; several terms are separated by commas.",
             "With the setting 'Handbook Shows Only Known' (immersion) you see only the items you have examined and the maps you have been on.",
         },
-        ["CASES"] = new[]
+        ["RAID MAP"] = new[]
         {
-            "The map case keeps plan maps with your profile (one of each); the map mod finds them there. Filled and emptied from the hideout menu: maps come from the stash or from what you carry.",
+            "The raid map is drawn as you go: outside what you see from above (walls and hills hide the rest), inside a building the plan of the floor you are on (walls where your sight ends). It is kept between raids (setting Live Map; off = the baked map).",
         },
         ["KEY RING"] = new[]
         {
@@ -159,7 +159,7 @@ internal static class ModHelp
         },
         ["DEBUG TRAVEL"] = new[]
         {
-            "Opens with Ctrl+F3 (setting Debug Travel on, admin only). The maps as groups: the hideout, the trader points and the ways of the map.",
+            "Opens with F3 (setting Debug Travel on, admin only). The maps as groups: the hideout, the trader points and the ways of the map.",
             "GO travels at once without a key or card: on the map you stand on it teleports you, on another map it is a transit. The groups at the end set the time of day and list what is known.",
         },
         ["HIDEOUT LOOK"] = new[]
@@ -169,7 +169,7 @@ internal static class ModHelp
         ["MOD SETTINGS"] = new[]
         {
             "All settings of the mod in sections. The ones in Immersion decide how much the game helps you (for example the weapon sway, inertia, instant aiming, instant leaning, weight slowdown, movement inertia and fall damage sliders, Bot Hunger And Thirst, No Bush Slowdown), the Safety Switches turn single fixes off. Raid Time Speed sets how fast the raid clock and the hideout run against real time.",
-            "With the setting Rolling Loot (on by default) the loot of a map is kept for good: loose items renew every 36 raid hours, searched containers are emptied and filled anew every 36 raid hours (not those you put something into; settings Loose Loot and Container Refill Hours), and searched bodies and seen loose things left lying go after 12 raid hours unless a Loot marker is within 10 m, car fuel every 36 raid hours, also during the raid. PERSISTENT LOOT shows what is kept and can wipe it (two presses). Keeping can be switched off for single maps on the transit network (debug).",
+            "Rolling Loot always runs and the loot of a map is kept for good (also the bodies and the bots alive at the end of a raid): loose items renew every 36 raid hours, searched containers are emptied and filled anew every 36 raid hours (not those you put something into; settings Loose Loot and Container Refill Hours), car fuel every 36 raid hours, also during the raid, near you or far. Every body (your own kills too, searched or not) and seen loose things left lying go after Clean Up Hours (1 to 36, default 24) unless a Loot marker is within 10 m. PERSISTENT LOOT shows what is kept and can wipe it (two presses). Keeping can be switched off for single maps on the transit network (debug).",
             "PROFILES saves all settings under a name of your own on the server. SAVE, LOAD, UPDATE (two presses) and DELETE (two presses). PRESET profiles come with the mod.",
             "EMERGENCY leaves the raid and saves (two presses), for when the Exit and save entry of the menus is missing.",
             "DEBUG (admin): STASH BACKUPS lists the copies of your stash made at every start of the server; RESTORE (two presses) brings one back at the next start.",
@@ -180,6 +180,7 @@ internal static class ModHelp
             "The PRO window replaces the inventory, stash, loot and trader screens of the game: the inventory key (Tab) or Ctrl+F9 outside a raid opens it. Tabs: INVENTORY, BUILDER, MAP, HIDEOUT (TRADER at a trader), QUESTS, TOOLS, MESSAGES, SEARCH, LOOK, SETTINGS.",
             "Ctrl+click moves an item and stacks it with its kind first; an item dragged onto a container is stacked with what is inside, one put on a free cell by hand is not stacked. R turns an item while you drag it, Shift + drag asks how many to split off, a right click opens the menu of an item.",
             "In the controls of the game a right click on a key clears it (unbinds it).",
+            "Stuck in a raid (an animation hangs, you cannot use or open anything): Ctrl+Shift+F4 frees the input, puts the weapon away and takes it up again.",
         },
     };
 
@@ -198,14 +199,7 @@ internal static class ModHelp
         }
 
         Close();
-        _canvas = new GameObject("ProModHelp", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
-        var canvas = _canvas.GetComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 95;
-        var scaler = _canvas.GetComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920f, 1080f);
-        scaler.matchWidthOrHeight = 1f;
+        _canvas = Ui.Canvas("ProModHelp", 95);
 
         var veil = MessagesPanel.Node(_canvas.transform, "veil");
         MessagesPanel.Stretch(veil);

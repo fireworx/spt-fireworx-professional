@@ -6,7 +6,7 @@ using EFT;
 using EFT.InventoryLogic;
 using EFT.UI;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using UnityEngine;
 
 namespace Professional;
@@ -18,6 +18,81 @@ namespace Professional;
 public static class QuestOverview
 {
     private const string Anywhere = "any";
+    /// <summary>The group of the main story chapters, apart from the side quests of the traders (author 2026-12-12).</summary>
+    private const string StoryGroup = "story";
+
+    /// <summary>The groups of quests on maps the player has not been on and of persons he has not met (author 2026-12-12: everything is listed, what is not known says so).</summary>
+    private const string UnknownMap = "unknown map", UnknownPerson = "unknown person";
+
+    /// <summary>What a quest does to others ("Finishing it fails Big Customer (Prapor)"), one line (author 2026-12-12); empty when nothing.</summary>
+    internal static string Consequences(JToken quest)
+    {
+        var list = (quest?["Consequences"] as JArray)?.Select(c => (string)c).Where(c => !string.IsNullOrEmpty(c)).ToList();
+        var text = list == null || list.Count == 0 ? "" : "(!) " + string.Join(" - ", list);
+        var id = (string)quest?["Id"];
+        if (!string.IsNullOrEmpty(id))
+        {
+            ConsequencesById[id] = text; // the hand-in window warns with it
+        }
+
+        return text;
+    }
+
+    /// <summary>The objectives "finish step X" of the story chapters with what the step asks (author 2026-12-12: the quest window showed their ids); read with the overview.</summary>
+    internal static readonly Dictionary<string, string> StoryObjectives = new Dictionary<string, string>();
+
+    internal static void NoteStoryObjectives(JToken reply)
+    {
+        if (reply?["StoryObjectives"] is JObject objectives)
+        {
+            foreach (var pair in objectives)
+            {
+                StoryObjectives[pair.Key] = (string)pair.Value;
+            }
+        }
+
+        if (reply?["StoryObjectiveMaps"] is JObject maps)
+        {
+            foreach (var pair in maps)
+            {
+                StoryObjectiveMaps[pair.Key] = (pair.Value as JArray ?? new JArray()).Select(m => (string)m).ToList();
+            }
+        }
+    }
+
+    private static readonly Dictionary<string, List<string>> StoryObjectiveMaps = new Dictionary<string, List<string>>();
+
+    /// <summary>
+    /// The text of a story objective with its maps: only maps the player knows are named, the others are "map not known" (author 2026-12-12: the lists only show what the player has found out).
+    /// Null when the objective is not one of the story.
+    /// </summary>
+    internal static string StoryObjective(string conditionId)
+    {
+        if (!StoryObjectives.TryGetValue(conditionId ?? "", out var text))
+        {
+            return null;
+        }
+
+        if (!StoryObjectiveMaps.TryGetValue(conditionId, out var maps) || maps.Count == 0)
+        {
+            return text;
+        }
+
+        var names = maps.Select(m => !Plugin.HideUnknownQuests || KnownMap(m) ? MapName(m) : "map not known").Distinct().ToList();
+        return text + " (" + string.Join(", ", names) + ")";
+    }
+
+    /// <summary>The player has been on the map (a map the quest lists do not know, Terminal or Icebreaker, counts as known by its name only when he has seen it).</summary>
+    private static bool KnownMap(string id)
+    {
+        var key = MapKeyOf(id);
+        return key != null ? Discovery.KnowsMap(key) : Discovery.NamedMaps.Contains(FastTravel.Key(MapNameKey(id)), StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static string MapNameKey(string id) => id == "65cc8f81a9aac3e77d0cfd3e" ? "terminal" : id == "69af492a4819ea4ba10a69c5" ? "icebreaker" : id == "6733700029c367a3d40b02af" ? "labyrinth" : id;
+
+    /// <summary>The consequences of each quest as last read from the server (empty when none).</summary>
+    internal static readonly Dictionary<string, string> ConsequencesById = new Dictionary<string, string>();
 
     // location ids as quests name them; the game's own name is used first, this is the fallback
     private static readonly (string Id, string Name)[] Maps =
@@ -92,7 +167,7 @@ public static class QuestOverview
             return;
         }
 
-        MessagesPanel.Open("QUESTS BY TRADER", "TRADERS", "", groups, LoadByTrader, false);
+        MessagesPanel.Open("QUESTS BY PERSON", "PERSONS", "", groups, LoadByTrader, false);
     }
 
     public static Task<List<MessagesPanel.Group>> Load() => Load(false);
@@ -164,7 +239,7 @@ public static class QuestOverview
             var parts = new List<double>();
             foreach (var condition in quest.NecessaryConditions)
             {
-                var done = quest.CompletedConditions.Contains(condition.id) || quest.IsConditionDone(condition);
+                var done = quest.CompletedConditions.Contains(condition) || quest.IsConditionDone(condition);
                 var total = Convert.ToDouble(condition.value);
                 var current = !done && total > 0 && quest.ProgressCheckers.TryGetValue(condition, out var checker) ? Convert.ToDouble(checker.CurrentValue) : 0d;
                 parts.Add(done ? 1d : total > 0 ? Math.Min(1d, current / total) : 0d);
@@ -189,7 +264,7 @@ public static class QuestOverview
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/quests/overview", "{}"));
+            var reply = await ProServer.Ask("/pro/quests/overview");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Quest overview failed: " + reply["Error"]);
@@ -198,26 +273,42 @@ public static class QuestOverview
             }
 
             await Discovery.Load();
+            NoteStoryObjectives(reply);
             var byMap = new Dictionary<string, List<JToken>>();
             foreach (var quest in reply["Quests"] as JArray ?? new JArray())
             {
-                // only what the player has found out: quests of traders he has met, on maps he has been to
-                if (!KnownQuests.Listed(quest))
+                // everything is listed (author 2026-12-12). With Hide Unknown Quests on, what the player has not found out yet is not named: a new quest is "New quest - visit <person>",
+                // a person not met "person not known", a map not visited "map not known"; off, everything is named
+                if (!KnownQuests.Open(quest))
                 {
                     continue;
                 }
 
+                var mask = Plugin.HideUnknownQuests;
+                var traderKnown = !mask || KnownQuests.Story(quest) || KnownQuests.Always(quest) || Discovery.KnowsTrader((string)quest["TraderId"]);
+                quest["TraderKnown"] = traderKnown;
                 var maps = (quest["Maps"] as JArray)?.Select(m => (string)m).ToList() ?? new List<string>();
-                if (maps.Count == 0)
+                var all = maps.Select(Canonical).Where(m => m != null).Distinct().ToList();
+                if (all.Count == 0)
                 {
-                    maps.Add(Anywhere);
+                    all.Add(Anywhere);
                 }
 
-                var places = maps.Select(Canonical).Where(m => m != null && (m == Anywhere || KnownQuests.Always(quest) || Discovery.KnowsMap(DiscoveryKey(m)))).Distinct().ToList();
-                if (byTrader && places.Count > 0)
+                var places = all.Where(m => m == Anywhere || !mask || KnownQuests.Always(quest) || Discovery.KnowsMap(DiscoveryKey(m))).ToList();
+                var unknownMaps = all.Count - places.Count;
+                quest["PlaceNames"] = string.Join(", ", places.Where(p => p != Anywhere).Select(MapName).Concat(unknownMaps > 0 ? new[] { "map not known" } : new string[0]));
+                if (unknownMaps > 0)
                 {
-                    quest["PlaceNames"] = string.Join(", ", places.Select(MapName));
-                    places = new List<string> { (string)quest["TraderId"] }; // one line per quest, under its trader
+                    places.Add(UnknownMap);
+                }
+
+                if (KnownQuests.Story(quest))
+                {
+                    places = new List<string> { StoryGroup }; // a chapter of the main story stands in its own group, not among the side quests
+                }
+                else if (byTrader)
+                {
+                    places = new List<string> { traderKnown ? (string)quest["TraderId"] : UnknownPerson }; // one line per quest, under its person
                 }
 
                 foreach (var raw in places)
@@ -240,12 +331,22 @@ public static class QuestOverview
                     return int.MaxValue;
                 }
 
+                if (id == StoryGroup)
+                {
+                    return -1;
+                }
+
+                if (id == UnknownMap || id == UnknownPerson)
+                {
+                    return int.MaxValue - 1;
+                }
+
                 var index = Array.FindIndex(Maps, m => m.Id == id);
                 return index >= 0 ? index : 1000;
             }
 
             var groups = new List<MessagesPanel.Group>();
-            foreach (var id in byMap.Keys.OrderBy(k => byTrader ? 0 : Order(k)).ThenBy(k => byTrader ? TraderName(k) : MapName(k)))
+            foreach (var id in byMap.Keys.OrderBy(k => k == StoryGroup ? -1 : k == UnknownPerson || k == UnknownMap ? 1 : byTrader ? 0 : Order(k)).ThenBy(k => byTrader ? TraderName(k) : MapName(k)))
             {
                 var quests = byMap[id]
                     .OrderBy(q => (string)q["Status"] == "Available" ? 0 : 1)
@@ -256,10 +357,14 @@ public static class QuestOverview
                 foreach (var quest in quests)
                 {
                     var isAvailable = (string)quest["Status"] == "Available";
-                    available += isAvailable ? 1 : 0;
+                    available += isAvailable && string.IsNullOrEmpty((string)quest["Waits"]) ? 1 : 0; // only what can be taken now counts
                     var level = (int?)quest["MinLevel"] ?? 0;
                     var questId = (string)quest["Id"];
                     var tracked = (bool?)quest["Tracked"] ?? true;
+                    var known = (bool?)quest["TraderKnown"] ?? true;
+                    var waits = isAvailable ? (string)quest["Waits"] ?? "" : ""; // offered, but its start conditions are not met yet (author 2026-12-12)
+                    var hidden = isAvailable && Plugin.HideUnknownQuests && !KnownQuests.Story(quest); // its name is seen at the person
+                    var consequences = Consequences(quest);
                     var (percent, ready) = Progress(questId);
                     ready |= (bool?)quest["Ready"] ?? false;
                     group.Rows.Add(new MessagesPanel.Row
@@ -268,16 +373,18 @@ public static class QuestOverview
                         Act = isAvailable ? (Func<Task<bool>>)null : () => QuestTrack.Toggle(questId, !tracked),
                         Verb = tracked ? "UNTRACK" : "TRACK",
                         NoBulk = true,
-                        DetailKey = group.Key + "|" + questId,
-                        Detail = parent => VStash.BuildQuestDetail(parent, questId), // READ: the text, the objectives and the rewards, without accepting or handing in (author 2026-12-03)
-                        Label = QuestName(quest) + (isAvailable || percent < 0 ? "" : "   " + percent + " %") + (tracked ? "" : "   (not tracked)"),
-                        Portrait = TraderPortrait((string)quest["TraderId"]),
-                        Note = (byTrader ? (string)quest["PlaceNames"] : TraderName((string)quest["TraderId"])) + (level > 1 ? "   level " + level : "") + "   "
-                               + (isAvailable ? "can be accepted" : "in progress"),
+                        DetailKey = hidden ? null : group.Key + "|" + questId,
+                        Detail = hidden ? null : parent => VStash.BuildQuestDetail(parent, questId), // READ: the text, the objectives and the rewards, without accepting or handing in (author 2026-12-03)
+                        Label = (hidden ? "New quest" : QuestName(quest)) + (isAvailable || percent < 0 ? "" : "   " + percent + " %") + (tracked ? "" : "   (not tracked)"),
+                        Portrait = known ? TraderPortrait((string)quest["TraderId"]) : null,
+                        Note = (id == StoryGroup ? "story chapter" + (string.IsNullOrEmpty((string)quest["PlaceNames"]) ? "" : "   " + (string)quest["PlaceNames"])
+                                   : byTrader ? (string)quest["PlaceNames"] + (known ? "" : "   person not known") : known ? TraderName((string)quest["TraderId"]) : "person not known")
+                               + (level > 1 ? "   level " + level : "") + "   "
+                               + (waits.Length > 0 ? "needs " + waits : hidden ? "visit " + (known ? TraderName((string)quest["TraderId"]) : "person") : isAvailable ? "can be accepted" : "in progress") + (hidden || consequences.Length == 0 ? "" : "   " + consequences),
                     });
                 }
 
-                group.Name = (byTrader ? TraderName(id) : MapName(id)) + "  (" + available + " / " + group.Rows.Count + ")";
+                group.Name = (id == StoryGroup ? "Main story" : id == UnknownPerson ? "Person not known" : id == UnknownMap ? "Map not known" : byTrader ? TraderName(id) : MapName(id)) + "  (" + available + " / " + group.Rows.Count + ")";
                 if (available > 0)
                 {
                     group.Tint = (Color)new Color32(150, 200, 120, 255);

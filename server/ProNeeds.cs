@@ -37,18 +37,24 @@ public sealed class QuestZoneEntry
     /// <summary>"visit" (go there), "place" (place or leave an item), "kill" (kill or stay in the zone).</summary>
     public string Kind { get; set; } = "";
     public string Quest { get; set; } = "";
+    /// <summary>The objectives that want the zone as "quest id|condition id": the client takes the marker off when all of them are done in the raid (author 2026-12-11).</summary>
+    public List<string> Owners { get; set; } = [];
 }
 
-public sealed class QuestZonesResponse
+public sealed class QuestZonesResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public List<QuestZoneEntry> Zones { get; set; } = [];
-    public string? Error { get; set; }
+    /// <summary>Items that start a quest when found (a story chapter, author 2026-12-12), as long as that quest has not started: the raid map shows where one lies.</summary>
+    public List<string> Starters { get; set; } = [];
+    /// <summary>Items a running quest wants found (a step of the main story: "find the fax"), not found yet (author 2026-12-12): the raid map shows where one lies.</summary>
+    public List<string> Finds { get; set; } = [];
+
+    /// <summary>The quest things of the running quests, also the ones found already (author 2026-12-13: Moreman's personnel file was thrown away): they can not be thrown away.</summary>
+    public List<string> Keep { get; set; } = [];
 }
 
-public sealed class NeedsResponse
+public sealed class NeedsResponse : ProResponse
 {
-    public bool Ok { get; set; }
     /// <summary>Per station: the materials of the next level that are still missing (after what was handed in).</summary>
     public List<HideoutAreaInfo> Stations { get; set; } = [];
     /// <summary>Tools of the recipes that can be crafted now (Count = how many are needed, Stash = how many lie in the stash).</summary>
@@ -67,7 +73,6 @@ public sealed class NeedsResponse
     public List<NeedSource> CraftList { get; set; } = [];
     /// <summary>The quests in progress one by one, with the items they still want handed in.</summary>
     public List<NeedSource> QuestList { get; set; } = [];
-    public string? Error { get; set; }
 }
 
 /// <summary>
@@ -162,14 +167,34 @@ public static class ProNeeds
         }
         catch (Exception e)
         {
-            ProLog.Error("needs", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("needs", e);
         }
 
         return response;
     }
 
     /// <summary>The templates that the quests in progress still ask for (hand in, find, place): for the loot boost of the wishlist.</summary>
+    private static SPTarkov.Server.Core.Helpers.Items.ItemHelper? _itemHelper;
+
+    /// <summary>The item a FindItem objective names is a quest item (it lies at a fixed place of a map).</summary>
+    private static bool IsQuestItem(string? tpl)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(tpl))
+            {
+                return false;
+            }
+
+            _itemHelper ??= ProKeepCase.Items ?? Core.Services.ReflectionUtil.GetService<SPTarkov.Server.Core.Helpers.Items.ItemHelper>(); // the registry never had the ItemHelper (author 2026-12-13: no FindItem quest item was ever wanted, the shipment report on Customs had no marker); ProKeepCase gets it at the start
+            return _itemHelper?.GetItem(new MongoId(tpl)).Value?.Properties?.QuestItem == true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     internal static HashSet<string> QuestItemTemplates(MongoId sessionId, SPTarkov.Server.Core.Models.Eft.Common.PmcData pmc, SPTarkov.Server.Core.Helpers.Quest.QuestHelper quests)
     {
         try
@@ -185,25 +210,50 @@ public static class ProNeeds
     }
 
     /// <summary>The zones that the quests in progress still ask for: visit a place, place or leave an item, be in a zone (to kill there).</summary>
-    public static QuestZonesResponse QuestZones(MongoId sessionId, ProfileHelper profiles, SPTarkov.Server.Core.Helpers.Quest.QuestHelper quests)
+    public static QuestZonesResponse QuestZones(MongoId sessionId, ProfileHelper profiles, SPTarkov.Server.Core.Helpers.Quest.QuestHelper quests,
+        SPTarkov.Server.Core.Helpers.Traders.TraderHelper? routerTraders = null)
     {
+        ProQuests.Traders = routerTraders ?? ProQuests.Traders;
         var response = new QuestZonesResponse();
         try
         {
             var pmc = profiles.GetPmcProfile(sessionId);
             if (pmc == null)
             {
-                response.Error = "No profile";
-                return response;
+                return response.NoProfile();
             }
 
             var progress = (ProHideout.Prop(pmc, "Quests") as IEnumerable)?.Cast<object>().ToList() ?? [];
-            var seen = new HashSet<string>();
+            var seen = new Dictionary<string, QuestZoneEntry>();
+            var owner = "";
+            // how far each counted objective has got (for the label of a hidden quest: "3/10 kills")
+            var counters = new Dictionary<string, int>();
+            foreach (var counter in (ProHideout.Prop(pmc, "TaskConditionCounters") as IDictionary)?.Values.Cast<object>() ?? [])
+            {
+                var counterId = ProHideout.Prop(counter, "Id")?.ToString();
+                if (!string.IsNullOrEmpty(counterId))
+                {
+                    counters[counterId] = ProHideout.AsInt(ProHideout.Prop(counter, "Value"));
+                }
+            }
+
+            var traderHelper = (ProQuests.Traders ?? Core.Services.ReflectionUtil.GetService<SPTarkov.Server.Core.Helpers.Traders.TraderHelper>());
             void Add(string? zone, string kind, string quest)
             {
-                if (!string.IsNullOrEmpty(zone) && seen.Add(zone + "|" + kind))
+                if (string.IsNullOrEmpty(zone))
                 {
-                    response.Zones.Add(new QuestZoneEntry { Zone = zone, Kind = kind, Quest = quest });
+                    return;
+                }
+
+                if (!seen.TryGetValue(zone + "|" + kind, out var entry))
+                {
+                    seen[zone + "|" + kind] = entry = new QuestZoneEntry { Zone = zone, Kind = kind, Quest = quest };
+                    response.Zones.Add(entry);
+                }
+
+                if (!entry.Owners.Contains(owner))
+                {
+                    entry.Owners.Add(owner);
                 }
             }
 
@@ -221,13 +271,40 @@ public static class ProNeeds
 
                 var mine = progress.FirstOrDefault(q => (ProHideout.Prop(q, "QId") ?? ProHideout.Prop(q, "Qid"))?.ToString() == quest.Id.ToString());
                 var done = (ProHideout.Prop(mine, "CompletedConditions") as IEnumerable)?.Cast<object>().Select(x => x.ToString()).ToHashSet() ?? [];
-                var name = ProQuests.NameOf(quests, quest) + suffix;
+                // a hidden quest of the game (no name in the language file) keeps its marker, named "Hidden quest" (author 2026-12-11: it showed as "<id> name (kill)")
+                var hidden = ProQuests.Hidden(quests, quest);
+                var name = (hidden ? "Hidden quest" : ProQuests.NameOf(quests, quest)) + suffix;
                 foreach (var condition in quest.Conditions?.AvailableForFinish ?? [])
                 {
+                    var keepTpl = condition.Target?.IsList == true ? condition.Target.List?.FirstOrDefault() : condition.Target?.Item;
+                    if (!string.IsNullOrEmpty(keepTpl) && !response.Keep.Contains(keepTpl)
+                        && (condition.ConditionType == "CompletableItem" || ((condition.ConditionType == "FindItem" || condition.ConditionType == "HandoverItem" || condition.ConditionType == "LeaveItemAtLocation") && IsQuestItem(keepTpl))))
+                    {
+                        response.Keep.Add(keepTpl);
+                    }
+
                     if (done.Contains(condition.Id.ToString()))
                     {
                         continue;
                     }
+
+                    // a step whose earlier steps are not done yet does not count (author 2026-12-13: the Interchange visit of a hidden quest showed before the Woods visit and the report)
+                    if ((condition.VisibilityConditions ?? []).Any(v => v.ConditionType == "CompleteCondition" && !string.IsNullOrEmpty(v.Target) && !done.Contains(v.Target)))
+                    {
+                        continue;
+                    }
+
+                    owner = quest.Id + "|" + condition.Id;
+                    // a quest item to find and pick up (FindItem of an item marked as quest item, author 2026-12-13: the shipment lists of Shipment Tracking were not on the map); a normal item to find in raid is not marked
+                    var findTpl = condition.Target?.IsList == true ? condition.Target.List?.FirstOrDefault() : condition.Target?.Item;
+                    if (condition.ConditionType == "CompletableItem" || (condition.ConditionType == "FindItem" && IsQuestItem(findTpl)))
+                    {
+                        if (!string.IsNullOrEmpty(findTpl) && !response.Finds.Contains(findTpl))
+                        {
+                            response.Finds.Add(findTpl);
+                        }
+                    }
+
 
                     switch (condition.ConditionType)
                     {
@@ -240,18 +317,40 @@ public static class ProNeeds
                             break;
                         case "PlaceBeacon":
                         case "LeaveItemAtLocation":
-                            Add(condition.ZoneId, "place", name);
+                            // 5.0 names the zones in a list (zoneIds, author 2026-12-12: Chemical Experiments had no marker), 4.x in one field
+                            foreach (var zone in (condition.ZoneIds ?? []).Append(condition.ZoneId).Where(z => !string.IsNullOrEmpty(z)).Distinct())
+                            {
+                                Add(zone, "place", name);
+                            }
+
                             break;
                         case "CounterCreator":
                             var inner = condition.Counter?.Conditions ?? [];
                             var kills = inner.Any(c => c.ConditionType == "Kills" || c.ConditionType == "Shots");
+                            var label = name;
+                            if (hidden && kills)
+                            {
+                                // a hidden quest says whose it is and how far it got (author 2026-12-11): "Hidden quest - BTR Driver 3/10 kills"
+                                var trader = "";
+                                try
+                                {
+                                    trader = traderHelper?.GetTrader(quest.TraderId, sessionId)?.Nickname ?? "";
+                                }
+                                catch (Exception)
+                                {
+                                }
+
+                                var have = counters.TryGetValue(condition.Id.ToString(), out var c1) ? c1 : counters.TryGetValue(condition.Counter?.Id.ToString() ?? "", out var c2) ? c2 : 0;
+                                label = "Hidden quest" + (trader.Length > 0 ? " - " + trader : "") + " " + have + "/" + (int)(condition.Value ?? 0) + " kills";
+                            }
+
                             foreach (var part in inner)
                             {
                                 if (part.ConditionType == "InZone")
                                 {
                                     foreach (var zone in part.Zones ?? [])
                                     {
-                                        Add(zone, kills ? "kill" : "visit", name);
+                                        Add(zone, kills ? "kill" : "visit", label);
                                     }
                                 }
                                 else if (part.ConditionType == "VisitPlace")
@@ -261,6 +360,34 @@ public static class ProNeeds
                                         Add(zone, "visit", name);
                                     }
                                 }
+                                else if (part.ConditionType == "LaunchFlare")
+                                {
+                                    // shoot a flare in a zone (author 2026-12-13: these had no marker)
+                                    foreach (var zone in part.Target?.IsList == true ? part.Target.List ?? [] : part.Target?.Item != null ? [part.Target.Item] : [])
+                                    {
+                                        Add(zone, "flare", name);
+                                    }
+                                }
+                                else if (part.ConditionType == "ExitName")
+                                {
+                                    Add(part.ExitName, "exit", name); // leave the raid through this exit or transit
+                                }
+                            }
+
+                            break;
+                        case "LocationTrigger":
+                            // something to use at a place (a terminal, an intercom ...)
+                            foreach (var zone in condition.Target?.IsList == true ? condition.Target.List ?? [] : condition.Target?.Item != null ? [condition.Target.Item] : [])
+                            {
+                                Add(zone, "use", name);
+                            }
+
+                            break;
+                        case "SearchAndDestroy":
+                            // things to find and destroy (the cameras of Woods, Customs, Lighthouse ...)
+                            foreach (var zone in condition.Target?.IsList == true ? condition.Target.List ?? [] : condition.Target?.Item != null ? [condition.Target.Item] : [])
+                            {
+                                Add(zone, "destroy", name);
                             }
 
                             break;
@@ -268,13 +395,40 @@ public static class ProNeeds
                 }
             }
 
+            // the items that start a quest when they are found (CompletableItem), while the quest is not started yet (author 2026-12-12)
+            try
+            {
+                foreach (var quest in quests.GetQuestsFromDb())
+                {
+                    var start = quest.Conditions?.AvailableForStart ?? [];
+                    var item = start.FirstOrDefault(c => c.ConditionType == "CompletableItem");
+                    var tpl = item?.Target?.Item?.ToString();
+                    if (string.IsNullOrEmpty(tpl) || response.Starters.Contains(tpl))
+                    {
+                        continue;
+                    }
+
+                    var mine = progress.FirstOrDefault(q => (ProHideout.Prop(q, "QId") ?? ProHideout.Prop(q, "Qid"))?.ToString() == quest.Id.ToString());
+                    var status = ProHideout.Prop(mine, "Status")?.ToString() ?? "";
+                    if (status is "Started" or "AvailableForFinish" or "Success" or "Fail" or "FailRestartable" or "MarkedAsFailed" or "Expired")
+                    {
+                        continue;
+                    }
+
+                    response.Starters.Add(tpl);
+                }
+            }
+            catch (Exception e)
+            {
+                ProLog.Info("Quest zones: the starting items were not read (" + e.Message + ").");
+            }
+
             response.Ok = true;
-            ProLog.Info("TEST quest zones: " + response.Zones.Count + " zone(s) of the quests in progress (" + string.Join(", ", response.Zones.GroupBy(z => z.Kind).Select(g => g.Count() + " " + g.Key)) + ") - ok.");
+            ProLog.Info("TEST quest zones: " + response.Starters.Count + " item(s) that start a quest, " + response.Finds.Count + " to find for a running quest, " + response.Keep.Count + " kept (not thrown away), " + response.Zones.Count + " zone(s) of the quests in progress (" + string.Join(", ", response.Zones.GroupBy(z => z.Kind).Select(g => g.Count() + " " + g.Key)) + ") - ok.");
         }
         catch (Exception e)
         {
-            ProLog.Error("quest zones", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("quest zones", e);
         }
 
         return response;
@@ -499,8 +653,7 @@ public static class ProNeeds
                             {
                                 entry.Handed = partly.TryGetValue(w.Key, out var part) ? part : 0;
                                 entry.Ring = ProKeyring.CountOf(pmc, w.Key);
-                                entry.MapCase = ProMapCase.CountOf(pmc, w.Key);
-                                inCases += entry.Ring + entry.MapCase > 0 ? 1 : 0;
+                                inCases += entry.Ring > 0 ? 1 : 0;
                             }
 
                             return entry;

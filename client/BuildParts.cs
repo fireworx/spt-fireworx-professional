@@ -7,7 +7,7 @@ using EFT;
 using EFT.InventoryLogic;
 using EFT.UI;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 
 namespace Professional;
 
@@ -29,21 +29,10 @@ internal static class BuildParts
         MessagesPanel.Open("GUNSMITH HELPER", "BUILDS", "", groups, Load, false);
     }
 
-    private static Item Make(string tpl)
-    {
-        try
-        {
-            return Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), tpl, null);
-        }
-        catch (Exception)
-        {
-            return null;
-        }
-    }
 
     internal static string NameOf(string tpl)
     {
-        var item = Make(tpl);
+        var item = ItemTile.FromTpl(tpl);
         return item != null ? item.ShortName.Localized() : tpl;
     }
 
@@ -96,7 +85,7 @@ internal static class BuildParts
         var have = (int)part["Have"] + inHands;
         return new MessagesPanel.Row
         {
-            Item = Make(tpl),
+            Item = ItemTile.FromTpl(tpl),
             Label = NameOf(tpl) + "   " + Math.Min(have, need) + "/" + need,
             Note = Places(part["Places"] as JArray ?? new JArray(), inHands),
             Good = have >= need,
@@ -108,7 +97,7 @@ internal static class BuildParts
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/builds/weaponwish", Newtonsoft.Json.JsonConvert.SerializeObject(new { Quest = questId, On = on })));
+            var reply = await ProServer.Ask("/pro/builds/weaponwish", Newtonsoft.Json.JsonConvert.SerializeObject(new { Quest = questId, On = on }));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 NotificationGate.Warn((string)reply["Error"] ?? "Could not change the wishlist.");
@@ -140,7 +129,7 @@ internal static class BuildParts
         _nextVisible = UnityEngine.Time.unscaledTime + 30f;
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/builds/list", "{}"));
+            var reply = await ProServer.Ask("/pro/builds/list");
             if ((bool?)reply["Ok"] ?? false)
             {
                 // only a weapon quest in progress shows the entry (author 2026-11-28: the author makes his own WISH builds in Edit Build, so a build alone does not)
@@ -163,7 +152,7 @@ internal static class BuildParts
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/builds/candidates", Newtonsoft.Json.JsonConvert.SerializeObject(new { Quest = questId })));
+            var reply = await ProServer.Ask("/pro/builds/candidates", Newtonsoft.Json.JsonConvert.SerializeObject(new { Quest = questId }));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 NotificationGate.Warn((string)reply["Error"] ?? "No weapons found.");
@@ -174,7 +163,7 @@ internal static class BuildParts
             foreach (var tpl in (reply["Candidates"] as JArray ?? new JArray()).Select(c => (string)c).OrderBy(NameOf))
             {
                 var weapon = tpl;
-                group.Rows.Add(new MessagesPanel.Row { Item = Make(weapon), Label = NameOf(weapon), Verb = "USE", Good = true, NoBulk = true, Act = () => Propose(questId, weapon) });
+                group.Rows.Add(new MessagesPanel.Row { Item = ItemTile.FromTpl(weapon), Label = NameOf(weapon), Verb = "USE", Good = true, NoBulk = true, Act = () => Propose(questId, weapon) });
             }
 
             if (group.Rows.Count == 0)
@@ -197,7 +186,7 @@ internal static class BuildParts
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/builds/propose", Newtonsoft.Json.JsonConvert.SerializeObject(new { Quest = questId, Weapon = weapon })));
+            var reply = await ProServer.Ask("/pro/builds/propose", Newtonsoft.Json.JsonConvert.SerializeObject(new { Quest = questId, Weapon = weapon }));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 NotificationGate.Warn((string)reply["Error"] ?? "The parts list failed.");
@@ -228,7 +217,7 @@ internal static class BuildParts
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/builds/assemble", Newtonsoft.Json.JsonConvert.SerializeObject(new { Quest = questId })));
+            var reply = await ProServer.Ask("/pro/builds/assemble", Newtonsoft.Json.JsonConvert.SerializeObject(new { Quest = questId }));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 NotificationGate.Warn((string)reply["Error"] ?? "The weapon could not be built.");
@@ -265,7 +254,7 @@ internal static class BuildParts
                 return null;
             }
 
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/builds/list", "{}"));
+            var reply = await ProServer.Ask("/pro/builds/list");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Build parts failed: " + reply["Error"]);
@@ -320,7 +309,7 @@ internal static class BuildParts
                         var first = (string)options.FirstOrDefault()?["Tpl"];
                         group.Rows.Add(new MessagesPanel.Row
                         {
-                            Item = first == null ? null : Make(first),
+                            Item = first == null ? null : ItemTile.FromTpl(first),
                             Label = (string)slot["Slot"] + ":  " + string.Join("  |  ", options.Select(o => NameOf((string)o["Tpl"]))),
                             Note = options.Count > 1 ? "pick one of these" : "",
                             Good = anyHave,

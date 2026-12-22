@@ -8,7 +8,7 @@ using EFT.InventoryLogic;
 using EFT.UI;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 
 namespace Professional;
 
@@ -35,18 +35,6 @@ public static class ScavCase
         return span.TotalHours >= 1 ? (int)span.TotalHours + "h " + span.Minutes + "m" : span.Minutes + "m " + span.Seconds + "s";
     }
 
-    private static Item Make(string tpl)
-    {
-        try
-        {
-            return Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), tpl, null);
-        }
-        catch (Exception e)
-        {
-            Plugin.LogError("Scav case: no item for " + tpl + ": " + e.Message);
-            return null;
-        }
-    }
 
     private static string Name(Item item, string tpl)
     {
@@ -63,7 +51,7 @@ public static class ScavCase
                 return null;
             }
 
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/scavcase/list", "{}"));
+            var reply = await ProServer.Ask("/pro/scavcase/list");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Scav case list failed: " + reply["Error"]);
@@ -92,7 +80,7 @@ public static class ScavCase
                 var left = (int)running["Left"];
                 var row = new MessagesPanel.Row
                 {
-                    Item = Make("5b7c710788a4506dec015957"),
+                    Item = ItemTile.FromTpl("5b7c710788a4506dec015957"),
                     Label = "Scav case" + (left > 0 ? "   " + RealTime.Countdown(left) : "   ready"),
                     Good = left == 0,
                     Verb = "COLLECT",
@@ -136,7 +124,7 @@ public static class ScavCase
                     carried.TryGetValue(tpl, out var have);
                     can &= have + stash >= need;
                     plan.Add((tpl, need, stash));
-                    var item = Make(tpl);
+                    var item = ItemTile.FromTpl(tpl);
                     picture ??= item;
                     needs.Add(Name(item, tpl) + " " + Math.Min(need, have + stash) + "/" + need);
                 }
@@ -229,7 +217,7 @@ public static class ScavCase
             }
 
             var body = JsonConvert.SerializeObject(new { Recipe = recipe, Take = fromStash });
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/scavcase/start", body));
+            var reply = await ProServer.Ask("/pro/scavcase/start", body);
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Scav case start failed on the server: " + reply["Error"] + " (carried items were already taken)");
@@ -262,7 +250,7 @@ public static class ScavCase
         try
         {
             var body = JsonConvert.SerializeObject(new { Recipe = recipe });
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/scavcase/collect", body));
+            var reply = await ProServer.Ask("/pro/scavcase/collect", body);
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Collecting the scav case failed: " + reply["Error"]);

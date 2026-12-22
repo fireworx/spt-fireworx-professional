@@ -53,7 +53,7 @@ internal static class XpWatch
         _sent = body;
         try
         {
-            await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/live/sync", body);
+            await SPTushonka.Common.Http.RequestHandler.PostJsonAsync("/pro/live/sync", body);
         }
         catch (Exception e)
         {

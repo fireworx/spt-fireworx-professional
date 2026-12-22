@@ -54,6 +54,11 @@ public sealed class ProLoader : IOnLoad
         new Patches.GetCompleteProfilePatch().Enable();
         new Patches.QuestCallbacksAcceptQuestPatch().Enable();
         new Patches.QuestCallbacksCompleteQuestPatch().Enable();
+        new Patches.GameConfigPveOnlyPatch().Enable();
+        // SPT 5.0 (author 2026-12-07): off again, opening the quests of all traders was a mistake; only the locations are unlocked
+        // new Patches.QuestStoryVariablesOpenPatch().Enable();
+        // SPT 5.0 (author 2026-12-07): off again, opening the quests of all traders was a mistake; only the locations are unlocked
+        // new Patches.QuestHiddenGatesOpenPatch().Enable();
 
         return Task.CompletedTask;
     }
@@ -130,6 +135,7 @@ public sealed class ProDbLoader : IOnLoad
         ReflectionUtil.Register(_jsonUtil);
         ReflectionUtil.Register(_cloner);
         ExfilService.Apply(_locationTable);
+        ProDontTouch.LoadAll();
 
         if (FikaAdapter.Init(_services))
         {
@@ -157,7 +163,6 @@ public class GameChanges(
 
         GlobalConfig globalConfig = globalTable.Configuration;
         globalConfig.SavagePlayCooldown = 14400;
-        globalConfig.Exp.MatchEnd.SurvivedExperienceRequirement = 0;
         globalConfig.Exp.MatchEnd.SurvivedSecondsRequirement = 0;
 
         // no flea market and no seasonal events (author 2026-11-26, no options): the flea market needs level 99, events are off

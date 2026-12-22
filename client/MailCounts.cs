@@ -1,6 +1,6 @@
 using System;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using TMPro;
 using UnityEngine;
 
@@ -36,7 +36,7 @@ internal static class MailCounts
 
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/mail/count", "{}"));
+            var reply = await ProServer.Ask("/pro/mail/count");
             if ((bool?)reply["Ok"] ?? false)
             {
                 Set(reply);
@@ -90,7 +90,7 @@ internal static class MailCounts
         _watching = true;
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/mail/count", "{}"));
+            var reply = await ProServer.Ask("/pro/mail/count");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 return;
@@ -131,7 +131,7 @@ internal static class MailCounts
         label.text = (title + (Text.Length > 0 ? "   " + Text : "")).ToUpperInvariant();
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/mail/count", "{}"));
+            var reply = await ProServer.Ask("/pro/mail/count");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 return;

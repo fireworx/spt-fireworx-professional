@@ -1,7 +1,8 @@
-﻿using System.Reflection;
+﻿#if !SPT5 // SPT 5.0 port: switched off until it is made for the new game (see notes/PORT-SPT5.md)
+using System.Reflection;
 using EFT;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 
 namespace Professional.Core.Patches;
 
@@ -19,3 +20,4 @@ public class SkipInsuranceFlowPatch : ModulePatch
         return false;
     }
 }
+#endif

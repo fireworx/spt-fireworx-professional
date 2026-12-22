@@ -1,45 +1,24 @@
 ﻿using System.Reflection;
 using ChatShared;
-using EFT;
-using EFT.Communications;
-using EFT.UI.Chat;
 using HarmonyLib;
-using SPT.Reflection.Patching;
-using SPT.Reflection.Utils;
+using SPTushonka.Reflection.Patching;
 
 namespace Professional.Core.Patches;
 
+/// <summary>
+/// The take button of one mail (5.0: AttachmentMessageView.CG_Awake is gone; the button reaches the chat screen through the delegate ChatScreen._DialogueSelected_b__56_1,
+/// that one runs): trader mail is not taken in the chat.
+/// </summary>
 public class BlockTraderMailClaimGetPatch : ModulePatch
 {
-    private static readonly AccessTools.FieldRef<MessageView, DialogueChatMessage> _messageField =
-        AccessTools.FieldRefAccess<MessageView, DialogueChatMessage>("DialogueChatMessage");
-
     protected override MethodBase GetTargetMethod()
     {
-        return AccessTools.Method(typeof(AttachmentMessageView), "CG_Awake");
+        return AccessTools.Method(typeof(EFT.UI.Chat.ChatScreen), "_DialogueSelected_b__56_1", new[] { typeof(DialogueChatMessage) });
     }
 
     [PatchPrefix]
-    public static bool Prefix(AttachmentMessageView __instance)
+    public static bool Prefix(DialogueChatMessage __0)
     {
-        var traderId = _messageField(__instance)?.Member?.Id;
-        if (string.IsNullOrEmpty(traderId))
-        {
-            return true;
-        }
-
-        // whitelist BTR driver
-        if (traderId == "656f0f98d80a697f855d34b1")
-        {
-            return true;
-        }
-
-        if (!MongoIdGuard.IsMongoIdFormat(traderId))
-        {
-            return true;
-        }
-
-        NotificationManager.DisplayWarningNotification("Trader mail is collected at the trader stash or in the pocket menu.");
-        return false;
+        return !MongoIdGuard.Block(__0?.Member?.Id);
     }
 }

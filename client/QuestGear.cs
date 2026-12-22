@@ -25,7 +25,7 @@ internal static class QuestGear
     {
         for (var type = owner?.GetType(); type != null; type = type.BaseType)
         {
-            var field = type.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+            var field = Acc.Of(type, name);
             if (field != null)
             {
                 return field.GetValue(owner);

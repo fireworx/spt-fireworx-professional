@@ -171,6 +171,13 @@ internal static class DoorInteraction
         var key = doors.Count == 0 ? null : DebugMenu.DoorKeyInFront(LookDistance);
         // a door bound by a path can be a big group of objects (a case trader sat on "OUTDOOR" of customs): the prompt only counts near the place where it was bound (author 2026-11-27)
         var door = key == null ? null : doors.FirstOrDefault(d => d.Key == key && DistanceTo(player, d) <= BindRange);
+        // a point set where the player stood (2 x 2 m, author 2026-12-12): standing in it is enough, no door to look at
+        if (door == null)
+        {
+            door = doors.FirstOrDefault(d => DoorBinds.Inside(d, player.Position));
+            key = door?.Key;
+        }
+
         if (door == null)
         {
             ZoneService.ClearDoorPrompt();

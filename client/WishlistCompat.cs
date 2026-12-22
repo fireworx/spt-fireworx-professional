@@ -3,7 +3,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 
 namespace Professional;
 
@@ -100,7 +100,7 @@ public static class WishlistCompat
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(SPT.Common.Http.RequestHandler), "PostJsonAsync");
+            return AccessTools.Method(typeof(SPTushonka.Common.Http.RequestHandler), "PostJsonAsync");
         }
 
         [PatchPostfix]

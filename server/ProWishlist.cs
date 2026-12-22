@@ -22,12 +22,10 @@ public sealed class WishlistSetRequest : IRequestData
     public int Group { get; set; }
 }
 
-public sealed class WishlistSyncResponse
+public sealed class WishlistSyncResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public List<string> Added { get; set; } = [];
     public List<string> Removed { get; set; } = [];
-    public string? Error { get; set; }
 }
 
 /// <summary>
@@ -180,8 +178,7 @@ public static class ProWishlist
         }
         catch (Exception e)
         {
-            ProLog.Error("wishlist set", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("wishlist set", e);
         }
 
         return response;
@@ -196,8 +193,7 @@ public static class ProWishlist
                 var pmc = profiles.GetPmcProfile(sessionId);
                 if (pmc == null)
                 {
-                    response.Error = "No profile";
-                    return response;
+                    return response.NoProfile();
                 }
 
                 var dict = FindWishlist(pmc, 0, [])
@@ -252,8 +248,7 @@ public static class ProWishlist
         }
         catch (Exception e)
         {
-            ProLog.Error("wishlist", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("wishlist", e);
         }
 
         return response;

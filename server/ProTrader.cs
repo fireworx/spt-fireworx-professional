@@ -32,10 +32,8 @@ public sealed class TraderInfoEntry
     public bool Unlocked { get; set; }
 }
 
-public sealed class TraderListResponse
+public sealed class TraderListResponse : ProResponse
 {
-    public bool Ok { get; set; }
-    public string? Error { get; set; }
     public List<TraderInfoEntry> Traders { get; set; } = [];
 }
 
@@ -63,10 +61,8 @@ public sealed class TraderOffer
     public int Parts { get; set; }
 }
 
-public sealed class TraderAssortResponse
+public sealed class TraderAssortResponse : ProResponse
 {
-    public bool Ok { get; set; }
-    public string? Error { get; set; }
     public int Level { get; set; }
     public List<TraderOffer> Offers { get; set; } = [];
 }
@@ -106,7 +102,8 @@ public static class ProTrader
                     Standing = Convert.ToDouble(ProHideout.Prop(info, "Standing") ?? 0.0),
                     SalesSum = Convert.ToDouble(ProHideout.Prop(info, "SalesSum") ?? 0.0),
                     Currency = ProHideout.Prop(trader, "Currency")?.ToString() ?? "",
-                    Unlocked = (bool)(ProHideout.Prop(info, "Unlocked") ?? true),
+                    // a trader the profile has no entry for yet is as the database says (the story contacts are locked until the story unlocks them, author 2026-12-12)
+                    Unlocked = (bool)(ProHideout.Prop(info, "Unlocked") ?? ProHideout.Prop(trader, "UnlockedByDefault") ?? true),
                 });
             }
 
@@ -114,8 +111,7 @@ public static class ProTrader
         }
         catch (Exception e)
         {
-            ProLog.Error("trader list", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("trader list", e);
         }
 
         return response;
@@ -174,8 +170,7 @@ public static class ProTrader
         }
         catch (Exception e)
         {
-            ProLog.Error("trader assort", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("trader assort", e);
         }
 
         return response;
@@ -226,7 +221,7 @@ public static class ProTrader
         }
 
         var levels = trader.LoyaltyLevels ?? [];
-        var coefficient = levels.Count == 0 ? 0 : levels[Math.Clamp(level - 1, 0, levels.Count - 1)].BuyPriceCoefficient ?? 0;
+        var coefficient = levels.Count == 0 ? 0 : levels[Math.Clamp(level - 1, 0, levels.Count - 1)].BuyPriceCoefficient;
         return Math.Max(1, Math.Floor(price * (100 - coefficient) / 100.0));
     }
 
@@ -267,8 +262,7 @@ public static class ProTrader
         }
         catch (Exception e)
         {
-            ProLog.Error("trader sell", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("trader sell", e);
         }
 
         return response;
@@ -451,8 +445,7 @@ public static class ProTrader
         }
         catch (Exception e)
         {
-            ProLog.Error("trader buy", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("trader buy", e);
         }
 
         return response;
@@ -521,10 +514,8 @@ public sealed class TraderBuyRequest : IRequestData
     public List<TraderItemRef> Paid { get; set; } = [];
 }
 
-public sealed class TraderBuyResponse
+public sealed class TraderBuyResponse : ProResponse
 {
-    public bool Ok { get; set; }
-    public string? Error { get; set; }
     /// <summary>The goods as flat items with new ids (the roots have no parent): the client puts them into the inventory or the stash of the trader.</summary>
     public List<Item> Goods { get; set; } = [];
 }
@@ -546,10 +537,8 @@ public sealed class TraderSellPrice
     public bool Accepted { get; set; }
 }
 
-public sealed class TraderSellResponse
+public sealed class TraderSellResponse : ProResponse
 {
-    public bool Ok { get; set; }
-    public string? Error { get; set; }
     public List<TraderSellPrice> Prices { get; set; } = [];
     public double Total { get; set; }
     public string Currency { get; set; } = "";
@@ -563,10 +552,8 @@ public sealed class TraderCheckRequest : IRequestData
     public List<TraderItemRef> Paid { get; set; } = [];
 }
 
-public sealed class TraderCheckResponse
+public sealed class TraderCheckResponse : ProResponse
 {
-    public bool Ok { get; set; }
-    public string? Error { get; set; }
     /// <summary>Null when the payment is enough; else what is missing.</summary>
     public string? Problem { get; set; }
     /// <summary>How many roubles of value are missing (a barter paid with other items or money); 0 when nothing is.</summary>
@@ -599,8 +586,7 @@ public static class ProTraderCheck
         }
         catch (Exception e)
         {
-            ProLog.Error("trader check", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("trader check", e);
         }
 
         return response;

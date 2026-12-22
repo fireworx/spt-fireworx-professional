@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 using EFT;
 using EFT.UI;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -181,7 +181,7 @@ internal class PocketTabPatch : ModulePatch
     /// <summary>A button bar right of the quick access slots, at the offset from their right edge.</summary>
     private static GameObject MakeBar(Transform quick, TMP_Text font, float height, float x, string name, string text, Action click)
     {
-        var bar = new GameObject(name, typeof(RectTransform));
+        var bar = Il2.Go(name, typeof(RectTransform));
         var rect = (RectTransform)bar.transform;
         rect.SetParent(quick, false);
         rect.anchorMin = new Vector2(1f, 0.5f);
@@ -191,7 +191,7 @@ internal class PocketTabPatch : ModulePatch
         rect.sizeDelta = new Vector2(BarWidth, height);
         bar.AddComponent<LayoutElement>().ignoreLayout = true;
 
-        var go = new GameObject("Button", typeof(RectTransform));
+        var go = Il2.Go("Button", typeof(RectTransform));
         go.transform.SetParent(rect, false);
         var place = (RectTransform)go.transform;
         place.anchorMin = Vector2.zero;
@@ -217,7 +217,7 @@ internal class PocketTabPatch : ModulePatch
 
     private static TextMeshProUGUI NewLabel(Transform parent, TMP_Text font, string text, float size, Color color, TextAlignmentOptions alignment)
     {
-        var label = new GameObject("Label", typeof(RectTransform)).AddComponent<TextMeshProUGUI>();
+        var label = Il2.Go("Label", typeof(RectTransform)).AddComponent<TextMeshProUGUI>();
         label.transform.SetParent(parent, false);
         if (font != null)
         {
@@ -235,7 +235,7 @@ internal class PocketTabPatch : ModulePatch
 
     private static TMP_Text AddButton(RectTransform column, TMP_Text font, string text, Action onClick)
     {
-        var go = new GameObject("Button " + text, typeof(RectTransform), typeof(Image), typeof(Button), typeof(LayoutElement));
+        var go = Il2.Go("Button " + text, typeof(RectTransform), typeof(Image), typeof(Button), typeof(LayoutElement));
         go.transform.SetParent(column, false);
         go.GetComponent<LayoutElement>().preferredHeight = 40f;
         var image = go.GetComponent<Image>();
@@ -258,7 +258,7 @@ internal class PocketTabPatch : ModulePatch
 
     private static RectTransform NewColumn(RectTransform parent, TMP_Text font, string header)
     {
-        var go = new GameObject("Column " + header, typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(LayoutElement));
+        var go = Il2.Go("Column " + header, typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(LayoutElement));
         go.transform.SetParent(parent, false);
         go.GetComponent<LayoutElement>().flexibleWidth = 1f;
         var layout = go.GetComponent<VerticalLayoutGroup>();
@@ -278,14 +278,14 @@ internal class PocketTabPatch : ModulePatch
         var player = GamePlayerOwner.MyPlayer;
         var inHideout = player != null && (ZoneService.InHideoutZone || ZoneService.PlayerInHideoutZone(player));
         // a shade over the whole inventory lies behind the panel: nothing of the inventory or the stash can be clicked or dragged while the menu is open (author 2026-11-29)
-        var shade = new GameObject("ProPocketShade", typeof(RectTransform), typeof(Image));
+        var shade = Il2.Go("ProPocketShade", typeof(RectTransform), typeof(Image));
         var cover = shade.GetComponent<RectTransform>();
         cover.SetParent(screen.transform, false);
         cover.anchorMin = Vector2.zero;
         cover.anchorMax = Vector2.one;
         cover.offsetMin = cover.offsetMax = Vector2.zero;
         shade.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.7f);
-        var root = new GameObject("ProPocketPanel", typeof(RectTransform), typeof(Image));
+        var root = Il2.Go("ProPocketPanel", typeof(RectTransform), typeof(Image));
         var rect = root.GetComponent<RectTransform>();
         rect.SetParent(cover, false);
         rect.anchorMin = new Vector2(inHideout ? 0.2f : 0.3f, 0.06f);

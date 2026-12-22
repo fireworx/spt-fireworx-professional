@@ -36,6 +36,7 @@ public sealed class StartLocalRaidPatch : AbstractPatch
             if (response?.LocationLoot != null)
             {
                 response.LocationLoot = Professional.Server.ProWaveTrim.Trim(response.LocationLoot);
+                Professional.Server.ProBotDifficulty.Apply(response.LocationLoot);
             }
 
             var serverOwnerSessionId = FikaAdapter.GetRaidOwnerSessionId(sessionId);
@@ -79,12 +80,12 @@ public sealed class StartLocalRaidPatch : AbstractPatch
                 (sp.Sides?.Any(s =>
                     string.Equals(s, "All", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(s, "Pmc", StringComparison.OrdinalIgnoreCase)) ?? false) &&
-                sp.Position != null)
+                true)
             .OrderBy(sp =>
             {
-                var dx = sp.Position!.Value.X - point.X;
-                var dy = sp.Position!.Value.Y - point.Y;
-                var dz = sp.Position!.Value.Z - point.Z;
+                var dx = sp.Position.X - point.X;
+                var dy = sp.Position.Y - point.Y;
+                var dz = sp.Position.Z - point.Z;
                 return dx * dx + dy * dy + dz * dz;
             })
             .FirstOrDefault();

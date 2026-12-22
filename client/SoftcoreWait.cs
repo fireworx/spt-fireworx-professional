@@ -312,6 +312,8 @@ public static class SoftcoreWait
         }
     }
 
+    private static GUIStyle _hintStyle;
+
     public static void Draw()
     {
         if (_then == null)
@@ -322,7 +324,7 @@ public static class SoftcoreWait
         var width = 320f;
         var x = (Screen.width - width) / 2f;
         var y = Screen.height * 0.72f;
-        var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 18, fontStyle = FontStyle.Bold };
+        var style = _hintStyle ??= new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 18, fontStyle = FontStyle.Bold }; // made once, not in every OnGUI call
         GUI.color = Color.black;
         GUI.Label(new Rect(x + 1, y + 1, width, 28), _label, style);
         GUI.color = Color.white;

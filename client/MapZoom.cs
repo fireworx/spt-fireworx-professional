@@ -8,6 +8,10 @@ namespace Professional;
 /// </summary>
 internal sealed class MapZoom : MonoBehaviour
 {
+    public MapZoom(System.IntPtr pointer) : base(pointer)
+    {
+    }
+
     internal RectTransform Grid;
     internal RectTransform View;
 
@@ -22,7 +26,7 @@ internal sealed class MapZoom : MonoBehaviour
             return false;
         }
 
-        var hits = new System.Collections.Generic.List<UnityEngine.EventSystems.RaycastResult>();
+        var hits = new Il2CppSystem.Collections.Generic.List<UnityEngine.EventSystems.RaycastResult>();
         system.RaycastAll(new UnityEngine.EventSystems.PointerEventData(system) { position = mouse }, hits);
         foreach (var hit in hits)
         {
@@ -37,6 +41,9 @@ internal sealed class MapZoom : MonoBehaviour
 
     /// <summary>How far the world map is zoomed (1 = not): the dots keep their size on the screen by it.</summary>
     internal static float Factor = 1f;
+
+    /// <summary>The mouse buttons do not move the map (the raid map, where the cursor is hidden); the wheel still zooms.</summary>
+    internal bool NoDrag;
 
     /// <summary>
     /// Zoom and place of the map are kept when it is built again after an edit (author 2026-12-03: a new way reset the view): the state is saved while the map is used, and taken again when the
@@ -127,7 +134,7 @@ internal sealed class MapZoom : MonoBehaviour
             _leftDrag = false;
         }
 
-        if ((Input.GetMouseButton(2) || _leftDrag) && Grid.localScale.x > 1.001f)
+        if (!NoDrag && (Input.GetMouseButton(2) || _leftDrag) && Grid.localScale.x > 1.001f)
         {
             Grid.anchoredPosition += new Vector2(mouse.x - _last.x, mouse.y - _last.y);
             _last = mouse;
@@ -152,6 +159,10 @@ internal sealed class MapZoom : MonoBehaviour
 /// </summary>
 internal sealed class DotKeepsSize : MonoBehaviour
 {
+    public DotKeepsSize(System.IntPtr pointer) : base(pointer)
+    {
+    }
+
     private Vector2 _size, _outline;
     private float _for = 1f;
 

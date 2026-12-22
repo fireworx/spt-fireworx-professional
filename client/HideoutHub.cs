@@ -6,7 +6,7 @@ using Comfort.Common;
 using EFT;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -145,6 +145,24 @@ internal static class HideoutHub
             MessagesPanel.Flexible(_body.gameObject, 1f, 1f);
             _station = null;
             ShowHub();
+            if (_reopen != null && Time.unscaledTime - _reopenAt < 2f)
+            {
+                // the window around was built again (a move, the stash read again): the station and its entry stay open (author 2026-12-12: the gear rack jumped back to the hub)
+                var tile = _reopen;
+                var label = _reopenLabel;
+                _reopen = null;
+                ShowStation(tile);
+                var entry = label == null || label == _selectedLabel ? null : EntriesOf(tile).FirstOrDefault(e => e.Label == label && e.Open != null);
+                if (entry != null)
+                {
+                    Choose(entry, _buttons);
+                    BuildLeft(tile);
+                }
+
+                Plugin.Log("TEST hideout hub: " + NameOf(tile) + (label != null ? " / " + label : "") + " open again after the window was built again - ok.");
+            }
+
+            _reopen = null;
             MenuStack.Push("hideout menu", RefreshView); // the station page in the tab follows changes too (the generator switched, fuel put in or out)
             Plugin.Log("TEST hideout hub: " + Visible_Tiles().Count + " of " + Tiles.Length + " station tile(s) shown in the tab - ok.");
         }
@@ -154,6 +172,10 @@ internal static class HideoutHub
             Close();
         }
     }
+
+    private static Tile _reopen;
+    private static string _reopenLabel;
+    private static float _reopenAt = -100f;
 
     internal static void Close()
     {
@@ -165,6 +187,13 @@ internal static class HideoutHub
 
         var embedded = _embedded;
         _embedded = false;
+        if (embedded && _station != null)
+        {
+            _reopen = _station; // taken up again when the tab is built again at once
+            _reopenLabel = _selectedLabel;
+            _reopenAt = Time.unscaledTime;
+        }
+
         MessagesPanel.EndEmbed();
         if (!embedded)
         {
@@ -265,7 +294,7 @@ internal static class HideoutHub
         }
 
         var states = new Dictionary<int, AreaState>();
-        var list = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/hideout/list", "{}"));
+        var list = await ProServer.Ask("/pro/hideout/list");
         if (!((bool?)list["Ok"] ?? false))
         {
             Plugin.LogError("Hideout hub: the list failed: " + list["Error"]);
@@ -308,7 +337,7 @@ internal static class HideoutHub
 
         try
         {
-            var overview = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/station/overview", "{}"));
+            var overview = await ProServer.Ask("/pro/station/overview");
             foreach (var entry in overview["Areas"] as JArray ?? new JArray())
             {
                 if (states.TryGetValue((int)entry["Area"], out var state))
@@ -318,7 +347,7 @@ internal static class HideoutHub
                 }
             }
 
-            var ready = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/hideout/ready", "{}"));
+            var ready = await ProServer.Ask("/pro/hideout/ready");
             foreach (var craft in ready["Crafts"] as JArray ?? new JArray())
             {
                 if (!states.TryGetValue((int)craft["Area"], out var state))
@@ -347,7 +376,7 @@ internal static class HideoutHub
 
         try
         {
-            var generator = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/station/info", "{\"Area\":4}"));
+            var generator = await ProServer.Ask("/pro/station/info", "{\"Area\":4}");
             _powered = ((bool?)generator["Active"] ?? false) && ((double?)generator["Seconds"] ?? 0d) > 0d;
         }
         catch (Exception e)
@@ -381,7 +410,7 @@ internal static class HideoutHub
                 if (area == 20)
                 {
                     // the bitcoin farm: the cards in it and when the next bitcoin is ready (or that one can be collected)
-                    var coin = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/station/info", "{\"Area\":20}"));
+                    var coin = await ProServer.Ask("/pro/station/info", "{\"Area\":20}");
                     var cards = (coin["Slots"] as JArray ?? new JArray()).Count(x => !string.IsNullOrEmpty((string)x["Tpl"]));
                     var coinReady = (int?)coin["Ready"] ?? 0;
                     var coinNext = (int)((double?)coin["NextSeconds"] ?? 0d);
@@ -397,7 +426,7 @@ internal static class HideoutHub
                 }
                 else if (area == 4 || area == 6 || area == 17)
                 {
-                    var info = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/station/info", "{\"Area\":" + area + "}"));
+                    var info = await ProServer.Ask("/pro/station/info", "{\"Area\":" + area + "}");
                     var slots = info["Slots"] as JArray ?? new JArray();
                     var filled = slots.Count(x => !string.IsNullOrEmpty((string)x["Tpl"]) && ((double?)x["Value"] ?? 0d) > 0d);
                     var seconds = (double?)info["Seconds"] ?? 0d;
@@ -420,13 +449,13 @@ internal static class HideoutHub
                 }
                 else if (area == 14)
                 {
-                    var running = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/scavcase/list", "{}"))["Running"] as JObject;
+                    var running = (await ProServer.Ask("/pro/scavcase/list"))["Running"] as JObject;
                     var left = running != null && running.HasValues ? (int?)running["Left"] ?? 0 : -1;
                     s.Corner.Add(left > 0 ? ("BACK IN", MessagesPanel.Gold, left) : left == 0 ? ("COLLECT", Green, -1) : ("CAN BE SENT", MessagesPanel.Dim, -1));
                 }
                 else if (area == 27)
                 {
-                    var info = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/cultist/info", "{}"));
+                    var info = await ProServer.Ask("/pro/cultist/info");
                     var state = (string)info["State"] ?? "idle";
                     s.Corner.Add(state == "running" ? ("ANSWER IN", MessagesPanel.Gold, (int?)info["Left"] ?? 0) : state == "ready" ? ("COLLECT", Green, -1) : ("CAN BE USED", MessagesPanel.Dim, -1));
                 }
@@ -469,14 +498,7 @@ internal static class HideoutHub
             UnityEngine.Object.Destroy(stale);
         }
 
-        _canvas = new GameObject(CanvasName, typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
-        var canvas = _canvas.GetComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 61;
-        var scaler = _canvas.GetComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920f, 1080f);
-        scaler.matchWidthOrHeight = 1f;
+        _canvas = Ui.Canvas(CanvasName, 61);
 
         var veil = MessagesPanel.Node(_canvas.transform, "veil");
         MessagesPanel.Stretch(veil);
@@ -766,6 +788,11 @@ internal static class HideoutHub
 
     private static void ShowStation(Tile tile)
     {
+        if (_body == null || _title == null)
+        {
+            return; // the hideout menu was closed while the server answered (wish, switch: a red NullReference in the log, 2026-12-12)
+        }
+
         MessagesPanel.EndEmbed();
         _station = tile;
         ClearBody();
@@ -858,7 +885,7 @@ internal static class HideoutHub
         foreach (var entry in entries)
         {
             var e = entry;
-            if (ReferenceEquals(e, single))
+            if (Il2.Same(e, single))
             {
                 continue;
             }
@@ -909,7 +936,7 @@ internal static class HideoutHub
                 EFT.InventoryLogic.Item picture = null;
                 try
                 {
-                    picture = Comfort.Common.Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), tpl, null);
+                    picture = ItemTile.FromTpl(tpl);
                 }
                 catch (Exception)
                 {
@@ -1082,7 +1109,7 @@ internal static class HideoutHub
     {
         try
         {
-            return Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), tpl, null).ShortName.Localized();
+            return ItemTile.FromTpl(tpl).ShortName.Localized();
         }
         catch (Exception)
         {
@@ -1215,7 +1242,10 @@ internal static class HideoutHub
             var area = a;
             switch (a)
             {
-                case 2: case 7: case 8: case 11: case 19:
+                case 2: case 7: case 8: case 19:
+#if !SPT5
+                case 11:
+#endif
                     Window("CRAFT", HideoutCraft.Open, area, v => CraftView(v, area), area);
                     break;
                 case 6:
@@ -1236,6 +1266,13 @@ internal static class HideoutHub
                     // the farm makes its coins by itself from the graphics cards: there is nothing to craft (author 2026-12-05)
                     Window("FARM", StationsWindow.Open, area, null, area);
                     break;
+#if SPT5
+                case 11:
+                    // the Intelligence Center: its crafts, and the radio for the people of the story who are only reached over it (author 2026-12-12)
+                    Window("CRAFT", HideoutCraft.Open, area, v => CraftView(v, area), area);
+                    Plain("RADIO", RadioWindow.Open, "Talk over the radio with the people of the story you are in contact with: Mr. Kerman, Voevoda and others.");
+                    break;
+#endif
                 case 9:
                     Plain("REST", RestWindow.Open, "Sleep until a time of day or for some hours. The clock jumps ahead, energy and hydration drop, the stations regenerate you.");
                     break;
@@ -1255,7 +1292,7 @@ internal static class HideoutHub
                 case 25:
                     break; // the racks: one entry below
                 case 26:
-                    Window("GEAR RACK", StandsWindow.Open, area, null, 26);
+                    Window("GEAR RACK", VStash.GearRackOpen, area, v => Line(v, "Your loadouts on the mannequins.", Dimmed), 26); // the loadouts as the inventory (author 2026-12-12)
                     break;
                 case 3:
                     list.Add(new Entry { Label = "STASH", Run = () => OpenWindow(tile, null, () => { _ = StashScreen.TryShow(); }), Preview = v => Line(v, "Opens your stash.", Dimmed) });
@@ -1264,9 +1301,10 @@ internal static class HideoutHub
             }
         }
 
-        if (areas.Contains(24) && (Built(24) || Built(25)))
+        if ((areas.Contains(24) || areas.Contains(25)) && (Built(24) || Built(25)))
         {
-            Window("WEAPON RACK", StandsWindow.Open, 24, v => Line(v, "Weapons on display on the racks.", Dimmed), areas.Where(Built).ToArray());
+            // WEAPON RACK 2 opens the same view as WEAPON RACK: both racks side by side (author 2026-12-12)
+            Window("WEAPON RACK", VStash.WeaponRacksOpen, 24, v => Line(v, "Weapons on display on the racks.", Dimmed), areas.Where(Built).ToArray());
         }
 
         return list;
@@ -1294,7 +1332,7 @@ internal static class HideoutHub
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/station/switch", JsonConvert.SerializeObject(new { Area = area, On = on })));
+            var reply = await ProServer.Ask("/pro/station/switch", JsonConvert.SerializeObject(new { Area = area, On = on }));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 NotificationGate.Warn("Could not switch the station: " + reply["Error"]);
@@ -1336,6 +1374,10 @@ internal static class HideoutHub
 /// <summary>A tile of the overview: lights up under the pointer, a click opens the station.</summary>
 internal sealed class HubTile : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, IPointerClickHandler
 {
+    public HubTile(System.IntPtr pointer) : base(pointer)
+    {
+    }
+
     public Image Background;
     public Color Rest;
     public Action Clicked;
@@ -1350,6 +1392,10 @@ internal sealed class HubTile : MonoBehaviour, IPointerEnterHandler, IPointerExi
 /// <summary>Tells the station menu which entry the pointer is over.</summary>
 internal sealed class HubHover : MonoBehaviour, IPointerEnterHandler
 {
+    public HubHover(System.IntPtr pointer) : base(pointer)
+    {
+    }
+
     public Action Entered;
 
     public void OnPointerEnter(PointerEventData data) => Entered?.Invoke();

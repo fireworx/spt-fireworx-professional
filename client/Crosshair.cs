@@ -41,7 +41,7 @@ internal static class Crosshair
             return "no player";
         }
 
-        if (VStash.IsOpen || MessagesPanel.IsOpen || MessagesWindow.Visible || HideoutHub.Visible || ModSettings.Visible)
+        if (ZoneService.OurWindowOpen()) // also the raid map (author 2026-12-11: the crosshair stood over the map)
         {
             return "window";
         }

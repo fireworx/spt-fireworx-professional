@@ -11,7 +11,7 @@ using EFT.UI;
 using JsonType;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -136,7 +136,7 @@ internal static class RentStashScreen
             var flat = new JArray((reply["Items"] as JArray ?? new JArray()).Where(t => seen.Add((string)t["_id"])));
             if (flat.Count > 0)
             {
-                var tree = Singleton<ItemFactory>.Instance.FlatItemsToTree(flat.ToString().ParseJsonTo<FlatItem[]>(), true);
+                var tree = Singleton<ItemFactory>.Instance.FlatItemsToTree(flat.ToString().ParseJsonTo<Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<FlatItem>>(), true);
                 foreach (var (token, _) in WeaponTable.Roots(flat))
                 {
                     if (tree.Items == null || !tree.Items.TryGetValue((string)token["_id"], out var root) || root == null)
@@ -257,7 +257,7 @@ internal static class RentStashScreen
 
             if (flatToken.Count > 0)
             {
-                var tree = Singleton<ItemFactory>.Instance.FlatItemsToTree(flatToken.ToString().ParseJsonTo<FlatItem[]>(), true);
+                var tree = Singleton<ItemFactory>.Instance.FlatItemsToTree(flatToken.ToString().ParseJsonTo<Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<FlatItem>>(), true);
                 foreach (var (token, _) in WeaponTable.Roots(flatToken))
                 {
                     if (tree.Items == null || !tree.Items.TryGetValue((string)token["_id"], out var root) || root == null)
@@ -441,7 +441,7 @@ internal static class RentStashScreen
             }
 
             var font = panel._containerName;
-            _bar = new GameObject("ProRentBar", typeof(RectTransform));
+            _bar = Il2.Go("ProRentBar", typeof(RectTransform));
             var rect = (RectTransform)_bar.transform;
             rect.SetParent(panel.transform, false);
             rect.anchorMin = new Vector2(0f, 1f);
@@ -460,7 +460,7 @@ internal static class RentStashScreen
             _label.enableWordWrapping = true;
             _label.raycastTarget = false;
 
-            var buttonObject = new GameObject("Rent", typeof(RectTransform));
+            var buttonObject = Il2.Go("Rent", typeof(RectTransform));
             var buttonRect = (RectTransform)buttonObject.transform;
             buttonRect.SetParent(rect, false);
             buttonRect.anchorMin = new Vector2(1f, 0f);
@@ -518,7 +518,7 @@ internal static class RentStashScreen
             UnityEngine.Object.Destroy(_bedBar);
         }
 
-        _bedBar = new GameObject("ProBedBar", typeof(RectTransform));
+        _bedBar = Il2.Go("ProBedBar", typeof(RectTransform));
         var rect = (RectTransform)_bedBar.transform;
         rect.SetParent(panel.transform, false);
         rect.anchorMin = new Vector2(0f, 0f);
@@ -537,7 +537,7 @@ internal static class RentStashScreen
         _bedLabel.enableWordWrapping = true;
         _bedLabel.raycastTarget = false;
 
-        var row = new GameObject("Buttons", typeof(RectTransform));
+        var row = Il2.Go("Buttons", typeof(RectTransform));
         var rowRect = (RectTransform)row.transform;
         rowRect.SetParent(rect, false);
         rowRect.anchorMin = Vector2.zero;
@@ -553,7 +553,7 @@ internal static class RentStashScreen
 
         void Add(Func<string> title, Func<double> hours, Action click, bool sleeps, float weight)
         {
-            var go = new GameObject("Button", typeof(RectTransform));
+            var go = Il2.Go("Button", typeof(RectTransform));
             go.transform.SetParent(rowRect, false);
             var image = go.AddComponent<Image>();
             image.color = new Color32(197, 160, 72, 255);
@@ -682,7 +682,7 @@ internal static class RentStashScreen
         var current = item;
         for (var steps = 0; stash != null && current != null && steps < 40; steps++)
         {
-            if (ReferenceEquals(current, stash))
+            if (Il2.Same(current, stash))
             {
                 return true;
             }
@@ -741,7 +741,7 @@ internal static class RentStashScreen
             UnityEngine.Object.Destroy(_actionsBar);
         }
 
-        _actionsBar = new GameObject("ProActionsBar", typeof(RectTransform));
+        _actionsBar = Il2.Go("ProActionsBar", typeof(RectTransform));
         var rect = (RectTransform)_actionsBar.transform;
         rect.SetParent(panel.transform, false);
         rect.anchorMin = new Vector2(0f, 0f);
@@ -760,7 +760,7 @@ internal static class RentStashScreen
 
         Button Add(string text, Action click, out TextMeshProUGUI label)
         {
-            var go = new GameObject("Button", typeof(RectTransform));
+            var go = Il2.Go("Button", typeof(RectTransform));
             go.transform.SetParent(rect, false);
             var image = go.AddComponent<Image>();
             image.color = new Color32(197, 160, 72, 255);
@@ -852,7 +852,7 @@ internal static class RentStashScreen
     }
     private static TextMeshProUGUI NewText(string name, RectTransform parent, TextMeshProUGUI font, float size, Color color, TextAlignmentOptions alignment)
     {
-        var go = new GameObject(name, typeof(RectTransform));
+        var go = Il2.Go(name, typeof(RectTransform));
         go.transform.SetParent(parent, false);
         var text = go.AddComponent<TextMeshProUGUI>();
         if (font != null)
@@ -943,7 +943,7 @@ internal static class RentStashScreen
     {
         body = body ?? new JObject();
         body["TraderId"] = _trader;
-        var reply = JObject.Parse(await RequestHandler.PostJsonAsync(Route + route, body.ToString(Formatting.None)));
+        var reply = await ProServer.Ask(Route + route, body.ToString(Formatting.None));
         if (!((bool?)reply["Ok"] ?? false))
         {
             throw new Exception((string)reply["Error"] ?? "no reply");

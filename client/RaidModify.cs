@@ -47,6 +47,7 @@ public static class RaidModify
             return;
         }
 
+#if !SPT5
         harmony.Patch(isActive, prefix: new HarmonyMethod(typeof(RaidModify), nameof(AskPre)), finalizer: new HarmonyMethod(typeof(RaidModify), nameof(AskDone)));
         harmony.Patch(gameplay, postfix: new HarmonyMethod(typeof(RaidModify), nameof(GameplayPost)));
         harmony.Patch(modWeapon, prefix: new HarmonyMethod(typeof(RaidModify), nameof(ModPre)));
@@ -58,6 +59,11 @@ public static class RaidModify
         {
             Plugin.LogError("Raid Modify: EditWeaponBuild not found, Edit Build stays hidden in the raid.");
         }
+#else
+        // 5.0: Modify and Edit Build are done in our own window (VBuilder); the game's context menu is not used, and Gameplay, ModWeapon and EditWeaponBuild are built
+        // into their callers (the patch audit named them), so these hooks are not set
+        _ = editBuild;
+#endif
         // pin and lock in the right-click menu of the stash in a hideout zone (author 2026-11-24): the game hides them in a raid and allows them only in the
         // profile's stash; the stash of the inventory here is a copy
         var allowed = AccessTools.Method(typeof(ItemManipulator), "IsPinLockStateAllowed");
@@ -135,16 +141,17 @@ public static class RaidModify
         button == EItemInfoButton.SetPin || button == EItemInfoButton.SetLock || button == EItemInfoButton.SetUnPin || button == EItemInfoButton.SetUnLock;
 
     /// <summary>The place of an item of the open stash is allowed for pin and lock (the game asks the profile's stash, which does not exist in a raid).</summary>
-    private static void PinLockAllowedPost(EItemPinLockState state, ItemAddress address, ref bool __result)
+    // SPT 5.0: the check answers a permission instead of a bool (ProhibitedAll, ChildrenAllowed, AllowedAll); the bool __result was the IL Compile Error of Raid Modify
+    private static void PinLockAllowedPost(EItemPinLockState state, ItemAddress address, ref ItemManipulator.EPinLockPermission __result)
     {
-        if (!__result && state != EItemPinLockState.Free && address is GridItemAddress && StashScreen.Holds(address.Container?.ParentItem))
+        if (__result != ItemManipulator.EPinLockPermission.AllowedAll && state != EItemPinLockState.Free && address?.TryCast<GridItemAddress>() != null && StashScreen.Holds(address.Container?.ParentItem))
         {
-            __result = true;
+            __result = ItemManipulator.EPinLockPermission.AllowedAll;
         }
     }
 
     /// <summary>Sets the state directly (the game would send it as a network transaction to the profile's inventory, which does not hold this stash).</summary>
-    private static bool SetPinLockPre(ItemUiContext __instance, Item item, EItemPinLockState state, ref System.Threading.Tasks.Task __result)
+    private static bool SetPinLockPre(ItemUiContext __instance, Item item, EItemPinLockState state, ref Il2CppSystem.Threading.Tasks.Task __result)
     {
         try
         {
@@ -163,7 +170,7 @@ public static class RaidModify
                 Plugin.Log("Stash: " + item.ShortName.Localized() + " is now " + state + ".");
             }
 
-            __result = System.Threading.Tasks.Task.CompletedTask;
+            __result = Il2.BridgeTask(System.Threading.Tasks.Task.CompletedTask);
             return false;
         }
         catch (Exception e)
@@ -240,7 +247,7 @@ public static class RaidModify
     private static bool CanTakeApart(Item item) => item is Weapon weapon && StashScreen.Holds(item) && weapon.Mods.Any();
 
     // the parts go loose into the stash, one by one; what the game does not let off (or what finds no room) stays on the weapon
-    private static bool DisassemblePre(ItemContext itemContext, ref System.Threading.Tasks.Task __result)
+    private static bool DisassemblePre(ItemContext itemContext, ref Il2CppSystem.Threading.Tasks.Task __result)
     {
         try
         {
@@ -276,7 +283,7 @@ public static class RaidModify
                 NotificationGate.Message(moved + " part(s) taken off, " + left + " stayed on the weapon.");
             }
 
-            __result = System.Threading.Tasks.Task.CompletedTask;
+            __result = Il2.BridgeTask(System.Threading.Tasks.Task.CompletedTask);
             return false;
         }
         catch (Exception e)
@@ -393,7 +400,7 @@ public static class RaidModify
     }
 
     /// <summary>What the game says when Modify is greyed out in a zone (once per reason), to see what else blocks it.</summary>
-    private static void InteractivePost(EItemInfoButton button, object __result)
+    private static void InteractivePost(EItemInfoButton button, ref IResult __result)
     {
         try
         {
@@ -435,7 +442,7 @@ public static class RaidModify
         try
         {
             var player = GamePlayerOwner.MyPlayer;
-            if (!ZoneService.BuildsUseCarriedParts || player == null || !ReferenceEquals(__instance, player.Profile.Inventory)
+            if (!ZoneService.BuildsUseCarriedParts || player == null || !Il2.Same(__instance, player.Profile.Inventory)
                 || !itemsMask.HasFlag(EPlayerItems.Stash) || itemsMask.HasFlag(EPlayerItems.Equipment))
             {
                 return;

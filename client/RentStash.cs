@@ -4,7 +4,7 @@ using System.Threading.Tasks;
 using EFT;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 
 namespace Professional;
 
@@ -22,7 +22,7 @@ internal static class RentStash
     private static async Task<JObject> Post(string trader, string route)
     {
         var body = new JObject { ["TraderId"] = trader };
-        var reply = JObject.Parse(await RequestHandler.PostJsonAsync(Route + route, body.ToString(Formatting.None)));
+        var reply = await ProServer.Ask(Route + route, body.ToString(Formatting.None));
         if (!((bool?)reply["Ok"] ?? false))
         {
             throw new Exception((string)reply["Error"] ?? "no reply");

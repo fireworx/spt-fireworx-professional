@@ -1,10 +1,16 @@
 ﻿# PROFESSIONAL
 
-**PROFESSIONAL** (**Persistence Realism Openworld Fidelity Immersion**) is a mod for SPT 4.1.x (client plugin and server mod in one). The raid never ends: the hideout, the traders and the stash are reached
+**PROFESSIONAL** (**Persistence Realism Openworld Fidelity Immersion**) is a mod for SPT 5.0 (client plugin and server mod in one). The raid never ends: the hideout, the traders and the stash are reached
 inside the raid, at doors of the map that you bind to them.
 The core (exfils, transits, the state of the map) is based on code under the MIT license, see `LICENSE-MIT-oogabooga.dev`.
 
-**Requirements:** SPT 4.1.6 and **DynamicMaps** (world map, transit editor, persistence per map and the markers on the raid map need it).
+**Requirements:** SPT 5.0, nothing else. For SPT 4.1.6 use version 2.2.0 (tag `v2.2.0`).
+
+**First visit of a map:** the maps are not shipped. The first time you enter a map the mod draws it by itself, a few seconds after the raid has loaded; mouse and keys are locked meanwhile and you cannot be hurt (Shift + F5 stops it). By hand: mod settings, `Raid And Map`, `MAP BAKE`, `RAYS`.
+
+**Coming from SPT 4.1.6:** mod settings, `Transfer`: EXPORT in 4.1.6 (version 2.2.0), copy the file from the folder `export` of the server mod into the folder `import` of the 5.0 one, IMPORT there. Stash, worn gear, hideout levels, key ring and rented stashes come along; quests, level, skills and trader standing do not.
+
+**Not in yet:** the connections to Terminal and Icebreaker (next updates), Fika.
 
 ## The PRO window (2.0)
 
@@ -70,7 +76,7 @@ Every window has a `?` with a short explanation, `Mod handbook` lists all of the
   `TRANSFER ITEMS` hands in material for a station ahead of time, first what you carry, then from the stash (up to what the level still needs); the server remembers it in `hideout-progress/<profile id>.json` in the mod folder and counts it as paid.
 * PROFESSIONAL menu (the last tab `POCKET MENU` of the inventory screen in a raid; left column: works anywhere in a raid; right column: the hideout menu, only in a hideout zone): Quests by map, Hideout needs by station, Missing tools, Stock to keep (how many of an item you want in the stash, set with KEEP in the handbook; the item or its ingredients are wishlisted while missing), Keys by map (keys with fewer than 2 usable copies carried, in the stash and in the key ring; 1 when keys have no use limit; the auto wishlist follows the same rule), Needs overview, Map, Cases and the tile `Set hideout position here`.
 * Auto wishlist (setting `Auto Wishlist`): the hideout group of the wishlist follows what is still missing (material of the next levels, tools, your stock to keep); your own entries stay.
-* `Key ring` and `Map case` (zone menu, PROFESSIONAL menu and as tiles below the special slots of the inventory): keys (up to three copies of each) and maps that stay with the profile; keys open doors and containers like carried keys.
+* `Key ring` (zone menu, PROFESSIONAL menu and as a tile below the special slots of the inventory): keys (up to three copies of each) that stay with the profile; keys open doors and containers like carried keys.
 * `Exit and save` leaves the raid like the normal extraction.
 * Hideout tiles show fuel and filters, running times and an arrow where material can be handed in.
 
@@ -83,8 +89,7 @@ Taking and sending items gives no Looting/Searching XP either.
 
 ## Safety and comfort
 
-* **Transfer to SPT 5.0:** the mod settings, section Z Transfer, export the stash, the worn gear, the hideout levels (with materials handed in), the key ring, the map case and the rented stashes into one file (folder `export` of the mod) for the import in the 5.0 version of PROFESSIONAL.
-* **Stash backups:** at every server start the stash, rented stashes, key ring and map case are copied to `backups/` in the mod folder (the last ten). Restore one in the mod settings, section Debug (admin).
+* **Stash backups:** at every server start the stash, rented stashes and key ring are copied to `backups/` in the mod folder (the last ten). Restore one in the mod settings, section Debug (admin).
 * **Stock to keep:** press `KEEP` at an item in the handbook; while fewer full ones lie in the stash, the item or the ingredients of its craft are wishlisted.
 * **Auto Bot Cap** (section Bots, off by default, needs ABPS): the bot limit of a map follows the frame rate, half of it scavs, half PMCs.
 * **Stacks:** food and medicine that are used up in one go can stack (settings Food / Medical Stack Multiplier).
@@ -114,7 +119,7 @@ quests without a map under `Any map`. It is only a list: you accept quests at th
 
 ## Fast travel
 
-At a trader, `Fast travel` opens the world map (DynamicMaps) with the maps you can reach with transits from the current map: the number of
+At a trader, `Fast travel` opens the world map with the maps you can reach with transits from the current map: the number of
 transits, the price and the time. The raid goes on on the new map with your gear, no menu in between. Only maps
 you know (visited) and ways over used transits are shown and used.
 
@@ -193,7 +198,7 @@ and the delivery service (`DELIVER FROM INVENTORY` / `DELIVER FROM STASH`, both 
 it the bed (`UNTIL 07:00`, `UNTIL 22:00` or a number of hours).
 
 The days run on the real clock and on the hours you sleep. In the hideout zone Tab shows your stash in the right column.
-On the way, a marker button sits to the right of the quick access slots (**MARK POI** on the way, **MARK LOOT** in a loot screen, **REMOVE ...** when one of that kind is within 10 m); the markers show on the DynamicMaps map and are kept with the loot (and go with it when the map is generated anew), as are the bodies of the kept loot (yours red, the others white). With `Manual Mark Your Loot` on (Immersion Settings, default off) DynamicMaps does not show your dropped backpacks by itself, you mark your loot with MARK LOOT.
+On the way, a marker button sits to the right of the quick access slots (**MARK POI** on the way, **MARK LOOT** in a loot screen, **REMOVE ...** when one of that kind is within 10 m); the markers show on the raid map and are kept with the loot (and go with it when the map is generated anew), as are the bodies of the kept loot (yours red, the others white).
 
 **For modders who add trader points:** the zone of a point is the collider of its exfil. Two zones must not overlap, otherwise the
 stash of the first trader in the list opens. The size of each zone is in the log (`Trader crates: zone <name> size X x Z m`); keep
@@ -217,14 +222,14 @@ In a hideout or trader zone a note appears at the bottom right ("Hideout zone en
 * **Trader door:** looking at the door of the trader offers `Visit` (his trade screen); the inventory shows his rented stash with his buttons.
 ## Compatibility
 
-Incompatible mods (SimpleCrosshair, RaidSettingsSkipper, KeepLockedCases, UnlockExtractions) are named on the start screen and START stays off until they are removed.
+Incompatible mods (SimpleCrosshair, RaidSettingsSkipper, KeepLockedCases, UnlockExtractions) are named in a warning on the start screen; you can still start. Places of the game that another mod changes too are listed under DETAILS.
 
 * **Wishlist Extended** ([danx91](https://github.com/danx91/WishlistExtended)): its item counts are cached and are not
   updated by changes that go through the server (mail, stash window, stations, crafts, delivery). After such a change this
   add-on tells it to re-read the stash. Nothing is referenced at build time, without the mod nothing happens.
 * **Plant Time Modifier**: see above.
 * **HudBreakout**: see above. HudBreakout is switched off in our full-screen menus (trader tab, weapon builds, hideout menu).
-* **DynamicMaps**: markers for trader zones and transits only appear once you have met the trader or used the way (settings `Only Met Traders On Map`, `Only Used Transits On Map`). Locked doors show only after you looked at that door (setting `Hide Unknown Doors On Map`, default on).
+* **Raid map**: markers for trader zones and transits only appear once you have met the trader or used the way (settings `Only Met Traders On Map`, `Only Used Transits On Map`). Locked doors show only after you looked at that door (setting `Hide Unknown Doors On Map`, default on).
 * **Crosshair**: the add-on draws its own crosshair (four short bars, replaces the SimpleCrosshair mod). It is hidden in menus and the inventory, while healing, reloading, aiming, sprinting, crawling, at doors and anything you can use, in free look and without a weapon, knife or grenade in the hands (setting `Show Crosshair`, Immersion Settings, default on).
 
 ## Components
@@ -233,7 +238,7 @@ Incompatible mods (SimpleCrosshair, RaidSettingsSkipper, KeepLockedCases, Unlock
   Routes under `/pro/...` (map, unlock, mail, trade, stash, hideout, stations, generator, quests, log).
 * `client/` -> `BepInEx/plugins/FireWorx-PRO/FireWorx-PRO.Client.dll`
 
-Copy only the two `FireWorx-PRO.*.dll` files. The `.pdb` and `.deps.json` files are not needed.
+Next to the client DLL lie `ProNewtonsoft.Json.dll` and `maps/maps.json`, next to the server DLL the folder `config`; all of them are needed. The `.pdb` and `.deps.json` files are not needed.
 
 ## Log files for bug reports
 

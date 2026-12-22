@@ -1,7 +1,8 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using BepInEx.Configuration;
+using BepInEx.Unity.IL2CPP.Configuration;
 using EFT;
 using TMPro;
 using UnityEngine;
@@ -29,6 +30,64 @@ internal static class ModSettings
     private static readonly (string Guid, string Prefix)[] Others = new (string Guid, string Prefix)[0]; // the outlines were taken out (2026-11-28)
 
     private static string SectionOf(ConfigEntryBase e) => (Prefixes.TryGetValue(e, out var prefix) ? prefix : "") + e.Definition.Section;
+
+    // ---- the groups of the window (author 2026-12-11: sorted by what a setting is about - the player, weapons, loot, the hideout ... - no "Immersion" heading any more). Only the window
+    // groups so; the cfg file, the profiles and the host settings keep the sections of the cfg, so no value is lost.
+    private static readonly string[] GroupOrder =
+    {
+        "Player", "Weapons", "Death", "Items And Stash", "Loot", "Hideout", "Traders And Quests", "Raid And Map", "Fast Travel", "Cars And Fuel", "Bots", "Start And Screen",
+    };
+
+    private static readonly Dictionary<string, string> GroupBySection = new Dictionary<string, string>
+    {
+        ["Safety Switches"] = "Player", ["Weapon builds"] = "Weapons", ["Stash Window"] = "Items And Stash", ["Repair"] = "Items And Stash", ["Loot Amount"] = "Loot", ["Rolling Loot"] = "Loot",
+        ["Airdrops"] = "Loot", ["Bodies"] = "Loot", ["Hideout"] = "Hideout", ["Gym"] = "Hideout", ["Rest"] = "Hideout", ["Trader"] = "Traders And Quests", ["Traders"] = "Traders And Quests",
+        ["Maps"] = "Raid And Map", ["Fast Travel"] = "Fast Travel", ["Fuel"] = "Cars And Fuel", ["Bots"] = "Bots", ["General"] = "Start And Screen",
+    };
+
+    private static readonly Dictionary<string, string> GroupByKey = new Dictionary<string, string>
+    {
+        ["Eating Speed"] = "Player", ["Healing Speed"] = "Player", ["Heal Time"] = "Player", ["Heal Cancel Key"] = "Player", ["Block Movement While Surgery"] = "Player", ["Fall Damage"] = "Player",
+        ["Hunger And Thirst Drain"] = "Player", ["Stamina Drain"] = "Player", ["Weight Limit Multiplier"] = "Player", ["Weight Slowdown"] = "Player", ["Own Sounds Volume"] = "Player", ["World Sounds Volume"] = "Player", ["Wind Sounds Volume"] = "Player", ["Rain Sounds Volume"] = "Player", ["Movement Inertia"] = "Player",
+        ["No Bush Slowdown"] = "Player", ["Instant Leaning"] = "Player", ["Search Time"] = "Player", ["Show Crosshair"] = "Player",
+        ["Instant Aiming"] = "Weapons", ["Weapon Inertia Removal"] = "Weapons", ["Weapon Sway Removal"] = "Weapons", ["No Weapon Walk Bob"] = "Weapons", ["Magazine Load Time"] = "Weapons",
+        ["No Modding Animation"] = "Weapons",
+        ["Lose Backpack On Death"] = "Death", ["Defibrillator Used Up"] = "Death", ["Lose Headgear On Death"] = "Death", ["Lose Pockets On Death"] = "Death", ["Lose Vest On Death"] = "Death", ["Lose Weapons On Death"] = "Death",
+        ["Gear Lost On Death Stays"] = "Death",
+        ["Ammo Stack Multiplier"] = "Items And Stash", ["Barter Stack Multiplier"] = "Items And Stash", ["Food Stack Multiplier"] = "Items And Stash", ["Medical Stack Multiplier"] = "Items And Stash",
+        ["Ammo Weight Percent"] = "Items And Stash", ["Key Uses"] = "Items And Stash", ["Keep Rate"] = "Items And Stash", ["Handbook Shows Only Known"] = "Items And Stash",
+        ["Messages Never Expire"] = "Items And Stash", ["Auto Wishlist"] = "Items And Stash",
+        ["Loot Markers"] = "Loot", ["Manual Mark Your Loot"] = "Loot", ["Loot Stays Hours"] = "Loot", ["Map Hides Stranger Bodies"] = "Loot",
+        ["Craft Time Percent"] = "Hideout", ["Move Your Hideout"] = "Hideout", ["Hideout Marker"] = "Hideout", ["Skill Level Required"] = "Hideout", ["Trader Level Required"] = "Hideout",
+        ["Trader Markers"] = "Traders And Quests", ["Trader Marker Distance"] = "Traders And Quests", ["Survive Counts At The Trader"] = "Traders And Quests", ["Quest Markers"] = "Traders And Quests",
+        ["Quest Wait Times"] = "Traders And Quests", ["Hide Unknown Quests"] = "Traders And Quests",
+        ["Raid Time Speed"] = "Raid And Map", ["Extraction Countdown"] = "Raid And Map", ["Transit Countdown"] = "Raid And Map", ["Transit Markers"] = "Raid And Map",
+        ["Hide Unknown Doors On Map"] = "Raid And Map", ["Raid Map Walk"] = "Raid And Map", ["Keep Raid Time"] = "Raid And Map", ["Force Map Requirement"] = "Raid And Map", ["POI Notice Distance"] = "Raid And Map",
+        ["Bot Difficulty"] = "Bots", ["Bot Hunger And Thirst"] = "Bots",
+    };
+
+    /// <summary>The group of the window a setting is shown in: by its name, else by its cfg section, else the cfg section itself (the Z sections stay as they are).</summary>
+    private static string GroupOf(ConfigEntryBase e)
+    {
+        var section = SectionOf(e);
+        if (section.StartsWith("Z ", StringComparison.Ordinal))
+        {
+            return section;
+        }
+
+        if (GroupByKey.TryGetValue(e.Definition.Key, out var byKey))
+        {
+            return byKey;
+        }
+
+        return GroupBySection.TryGetValue(e.Definition.Section, out var bySection) ? bySection : section;
+    }
+
+    private static int GroupRank(string group)
+    {
+        var at = Array.IndexOf(GroupOrder, group);
+        return at >= 0 ? at : group.StartsWith("Z ", StringComparison.Ordinal) ? 1000 : 500;
+    }
     private static ConfigEntryBase _capture;
     private static Action _captureDone;
     private static bool _inRaid;
@@ -91,9 +150,9 @@ internal static class ModSettings
         config.SaveOnConfigSet = false; // one write when the window closes, not one for every step of a slider
         foreach (var (guid, prefix) in Others)
         {
-            if (BepInEx.Bootstrap.Chainloader.PluginInfos.TryGetValue(guid, out var info) && info.Instance != null)
+            if (Chainloader.PluginInfos.TryGetValue(guid, out var info) && info.Instance != null)
             {
-                var other = info.Instance.Config;
+                var other = (info.Instance as BepInEx.Unity.IL2CPP.BasePlugin)?.Config;
                 SaveOnSet[other] = other.SaveOnConfigSet;
                 other.SaveOnConfigSet = false;
                 foreach (var key in other.Keys.ToList())
@@ -171,14 +230,6 @@ internal static class ModSettings
         }
     }
 
-    internal static void LateTick()
-    {
-        if (_canvas != null && _inRaid)
-        {
-            Cursor.visible = true;
-            Cursor.lockState = CursorLockMode.None;
-        }
-    }
 
     // a section that shows no setting but information: when the kept loot of each map is wiped (author 2026-11-28)
     private const string PersistSection = "Z Persistent loot";
@@ -186,7 +237,7 @@ internal static class ModSettings
     private const string ProfilesSection = "Z Profiles";
     private const string TransferSection = "Z Transfer";
 
-    private static List<string> Sections() => _entries.Select(SectionOf).Distinct().Concat(new[] { PersistSection, EmergencySection, ProfilesSection, TransferSection }).OrderBy(s => s.StartsWith("Z ", StringComparison.Ordinal) ? 1 : 0).ToList();
+    private static List<string> Sections() => _entries.Select(GroupOf).Distinct().Concat(new[] { PersistSection, EmergencySection, ProfilesSection, TransferSection }).OrderBy(GroupRank).ToList();
 
     private static readonly Dictionary<string, string> MapTitles = new Dictionary<string, string>
     {
@@ -220,7 +271,7 @@ internal static class ModSettings
     /// <summary>The host is the one whose game talks to a server on his own machine.</summary>
     private static bool IsHost()
     {
-        var url = SPT.Common.Http.RequestHandler.Host ?? "";
+        var url = SPTushonka.Common.Http.RequestHandler.Host ?? "";
         return url.Contains("127.0.0.1") || url.Contains("localhost");
     }
 
@@ -286,7 +337,7 @@ internal static class ModSettings
                 }
             }
 
-            await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/settings/save", Newtonsoft.Json.JsonConvert.SerializeObject(new { Name = FikaProfile, Values = values }));
+            await SPTushonka.Common.Http.RequestHandler.PostJsonAsync("/pro/settings/save", Newtonsoft.Json.JsonConvert.SerializeObject(new { Name = FikaProfile, Values = values }));
             Plugin.Log("TEST fika settings: host sent " + values.Count + " settings as profile '" + FikaProfile + "' - ok.");
         }
         catch (Exception e)
@@ -299,7 +350,7 @@ internal static class ModSettings
     {
         try
         {
-            var text = await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/settings/load", Newtonsoft.Json.JsonConvert.SerializeObject(new { Name = FikaProfile }));
+            var text = await SPTushonka.Common.Http.RequestHandler.PostJsonAsync("/pro/settings/load", Newtonsoft.Json.JsonConvert.SerializeObject(new { Name = FikaProfile }));
             if (text == _lastReply)
             {
                 return;
@@ -444,7 +495,7 @@ internal static class ModSettings
         var reading = MessagesPanel.Text(list, "Reading the profiles ...", 18f, MessagesPanel.Dim, false);
         try
         {
-            var reply = Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/settings/list", "{}"));
+            var reply = await ProServer.Ask("/pro/settings/list");
             if (_list != list || _section != ProfilesSection)
             {
                 return;
@@ -521,7 +572,7 @@ internal static class ModSettings
                 values[KeyOf(entry)] = entry.GetSerializedValue();
             }
 
-            var reply = Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/settings/save", Newtonsoft.Json.JsonConvert.SerializeObject(new { Name = profileName, Values = values })));
+            var reply = await ProServer.Ask("/pro/settings/save", Newtonsoft.Json.JsonConvert.SerializeObject(new { Name = profileName, Values = values }));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 NotificationGate.Warn((string)reply["Error"] ?? "The profile could not be saved.");
@@ -546,7 +597,7 @@ internal static class ModSettings
     {
         try
         {
-            var reply = Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/settings/load", Newtonsoft.Json.JsonConvert.SerializeObject(new { Name = name })));
+            var reply = await ProServer.Ask("/pro/settings/load", Newtonsoft.Json.JsonConvert.SerializeObject(new { Name = name }));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 NotificationGate.Warn((string)reply["Error"] ?? "The profile could not be loaded.");
@@ -586,7 +637,7 @@ internal static class ModSettings
     {
         try
         {
-            var reply = Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/settings/delete", Newtonsoft.Json.JsonConvert.SerializeObject(new { Name = name })));
+            var reply = await ProServer.Ask("/pro/settings/delete", Newtonsoft.Json.JsonConvert.SerializeObject(new { Name = name }));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 NotificationGate.Warn((string)reply["Error"] ?? "The profile could not be deleted.");
@@ -681,7 +732,7 @@ internal static class ModSettings
     {
         try
         {
-            var reply = Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/loot/wipe", Newtonsoft.Json.JsonConvert.SerializeObject(new { Map = key })));
+            var reply = await ProServer.Ask("/pro/loot/wipe", Newtonsoft.Json.JsonConvert.SerializeObject(new { Map = key }));
             Plugin.Log("TEST mod settings: the kept loot of " + key + " was wiped on request - ok.");
             NotificationGate.Message(key == "all" ? "The kept loot of all maps is wiped." : "The kept loot of the map is wiped.");
         }
@@ -704,7 +755,7 @@ internal static class ModSettings
         var line = MessagesPanel.Text(list, "Reading the kept loot ...", 18f, MessagesPanel.Dim, false);
         try
         {
-            var reply = Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/loot/wipes", "{}"));
+            var reply = await ProServer.Ask("/pro/loot/wipes");
             if (_list != list || _section != PersistSection)
             {
                 return;
@@ -730,7 +781,7 @@ internal static class ModSettings
                 var key = (string)entry["Map"];
                 var kept = (bool?)entry["Kept"] ?? false;
                 var text = (MapTitles.TryGetValue(key, out var title) ? title : key) + ":   "
-                    + (!enabled ? "not kept" : kept ? "wiped in " + Span((double?)entry["Left"] ?? 0) + RealTime.Note(((double?)entry["Left"] ?? 0) * 3600) + "   (kept " + Span((double?)entry["Age"] ?? 0) + " ago)" : "no kept loot, the next raid generates the map");
+                    + (!enabled ? "not kept" : kept && Plugin.RollingLootOn ? "kept for good (Rolling Loot), since " + Span((double?)entry["Age"] ?? 0) : kept ? "wiped in " + Span((double?)entry["Left"] ?? 0) + RealTime.Note(((double?)entry["Left"] ?? 0) * 3600) + "   (kept " + Span((double?)entry["Age"] ?? 0) + " ago)" : "no kept loot, the next raid generates the map");
                 WipeRow(list, text, key, kept);
             }
 
@@ -755,14 +806,7 @@ internal static class ModSettings
             UnityEngine.Object.Destroy(stale);
         }
 
-        _canvas = new GameObject(CanvasName, typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
-        var canvas = _canvas.GetComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 70;
-        var scaler = _canvas.GetComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920f, 1080f);
-        scaler.matchWidthOrHeight = 1f;
+        _canvas = Ui.Canvas(CanvasName, 70);
 
         var veil = MessagesPanel.Node(_canvas.transform, "veil");
         MessagesPanel.Stretch(veil);
@@ -874,16 +918,55 @@ internal static class ModSettings
             return;
         }
 
-        foreach (var entry in _entries.Where(e => SectionOf(e) == _section))
+        foreach (var entry in _entries.Where(e => GroupOf(e) == _section))
         {
             Row(entry);
         }
+
+#if MAPBAKE
+        // the maps are not shipped (author 2026-12-22): every player draws them himself, so MAP BAKE stands under Raid And Map for everybody
+        if (_section == "Raid And Map")
+        {
+            FillMapBake();
+        }
+#endif
 
         if (_section == "Z Debug" && DebugAccess.Allowed)
         {
             FillBackups();
         }
     }
+
+#if MAPBAKE
+    // the map pictures made from the game itself (author 2026-12-13): from the menu a raid without bots on that map, in its raid at once
+    private static void FillMapBake()
+    {
+        var holder = MessagesPanel.Node(_list, "map bake");
+        MessagesPanel.Vertical(holder, 6f, new RectOffset(0, 0, 14, 8));
+        MessagesPanel.Heading(holder, "MAP BAKE");
+        var inRaid = Plugin.IsInRaid();
+        var here = inRaid ? FastTravel.CurrentMap() : null;
+        MessagesPanel.Text(holder, "The maps are not shipped with the mod: a map is drawn by itself the first time you enter it (and again after a game update changed it). RAYS draws it again by hand. It draws the view from above of a map for the raid map, the transit editor and the world map, as the live map draws it (one ray every half metre; behind the edge of the map transparent, minefields and sniper zones reddish): from the main menu it starts a raid on that map without bots at noon, in a raid only the map you are on.", 17f, MessagesPanel.Dim, false);
+        foreach (var key in new[] { "customs", "factory", "groundzero", "interchange", "laboratory", "labyrinth", "lighthouse", "reserve", "shoreline", "streets", "woods", "terminal", "icebreaker" })
+        {
+            var map = ProMaps.Get(key);
+            if (map == null)
+            {
+                continue;
+            }
+
+            var baked = System.IO.File.Exists(System.IO.Path.Combine(MapBake.Folder, map.Locations[0], "map.json")); // the floors found by the bake
+            var can = !MapBake.Running && (!inRaid || here == map.Key);
+            var line = MessagesPanel.Node(holder, "bake " + map.Key);
+            MessagesPanel.Horizontal(line, 14f);
+            var label = MessagesPanel.Text(line, map.Name + (baked ? " (drawn)" : ""), 20f, can ? MessagesPanel.Ink : MessagesPanel.Dim, can);
+            label.enableWordWrapping = false;
+            MessagesPanel.Fixed(label.gameObject, 560f);
+            var chosen = map.Key;
+            MessagesPanel.Button(line, MapBake.Pending == map.Key ? "WAITING" : "RAYS", () => MapBake.Request(chosen), can, 200f, false);
+        }
+    }
+#endif
 
     private static string _armedRestore, _armedImport, _transferNote;
 
@@ -894,8 +977,8 @@ internal static class ModSettings
         var holder = MessagesPanel.Node(list, "transfer");
         MessagesPanel.Vertical(holder, 8f, new RectOffset(0, 0, 6, 8));
         MessagesPanel.Heading(holder, "MOVE THE CHARACTER TO A NEW VERSION");
-        MessagesPanel.Text(holder, "EXPORT writes the stash, the worn gear, the levels of the hideout with the materials already handed in for the next level, the key ring, the map case and the rented stashes into one file. "
-            + "Copy that file into the folder 'import' of PRO in the new version and press IMPORT there: the stash, the gear, the key ring, the map case and the rented stashes are replaced by those of the file, "
+        MessagesPanel.Text(holder, "EXPORT writes the stash, the worn gear, the levels of the hideout with the materials already handed in for the next level, the key ring and the rented stashes into one file. "
+            + "Copy that file into the folder 'import' of PRO in the new version and press IMPORT there: the stash, the gear, the key ring and the rented stashes are replaced by those of the file, "
             + "the hideout is built up to its levels (never down); handed-in materials count for the next level as far as the new version asks for them, the rest comes back by mail. Items the new version does not have are left out and listed; what was in or on them comes by mail. Everything is backed up first. Restart the game after an import.", 17f, MessagesPanel.Dim, false);
         if (!string.IsNullOrEmpty(_transferNote))
         {
@@ -914,7 +997,7 @@ internal static class ModSettings
 
         try
         {
-            var reply = Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/stash/transfer/info", "{}"));
+            var reply = await ProServer.Ask("/pro/stash/transfer/info");
             if (_list != list || info == null)
             {
                 return;
@@ -959,7 +1042,7 @@ internal static class ModSettings
         try
         {
             NotificationGate.Message(what == "export" ? "Exporting ..." : "Importing " + file + " ...");
-            var reply = Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/stash/transfer/" + what, Newtonsoft.Json.JsonConvert.SerializeObject(new { File = file ?? "" })));
+            var reply = await ProServer.Ask("/pro/stash/transfer/" + what, Newtonsoft.Json.JsonConvert.SerializeObject(new { File = file ?? "" }));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 _transferNote = (what == "export" ? "Export failed: " : "Import failed: ") + (string)reply["Error"];
@@ -999,7 +1082,7 @@ internal static class ModSettings
         var info = MessagesPanel.Text(holder, "Reading the backups ...", 17f, MessagesPanel.Dim, false);
         try
         {
-            var reply = Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/backups/list", "{}"));
+            var reply = await ProServer.Ask("/pro/backups/list");
             if (_list != list || info == null)
             {
                 return;
@@ -1012,7 +1095,7 @@ internal static class ModSettings
             }
 
             var pending = (string)reply["Pending"] ?? "";
-            info.text = "Stash, rented stashes, key ring and map case are copied at every start of the server (the last ten are kept). RESTORE brings one back at the next start; what was handed in since then comes back too."
+            info.text = "Stash, rented stashes and key ring are copied at every start of the server (the last ten are kept). RESTORE brings one back at the next start; what was handed in since then comes back too."
                 + (pending.Length > 0 ? "\nOrdered for the next start: " + pending + ". Restart the server." : "");
             foreach (var entry in reply["Backups"] as Newtonsoft.Json.Linq.JArray ?? new Newtonsoft.Json.Linq.JArray())
             {
@@ -1057,7 +1140,7 @@ internal static class ModSettings
     {
         try
         {
-            await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/backups/restore", Newtonsoft.Json.JsonConvert.SerializeObject(new { Name = name }));
+            await SPTushonka.Common.Http.RequestHandler.PostJsonAsync("/pro/backups/restore", Newtonsoft.Json.JsonConvert.SerializeObject(new { Name = name }));
             NotificationGate.Message(name.Length == 0 ? "The restore is cancelled." : "Restart the server to restore the backup.");
             Plugin.Log("TEST mod settings: backup '" + name + "' ordered - ok.");
         }

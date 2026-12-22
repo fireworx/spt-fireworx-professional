@@ -4,11 +4,9 @@ using SPTarkov.Server.Core.Models.Utils;
 
 namespace Professional.Server;
 
-public sealed class GymResponse
+public sealed class GymResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public int Level { get; set; }
-    public string? Error { get; set; }
     /// <summary>Game hours left until the next training / until the sore muscles are over (kept per profile).</summary>
     public double Cooldown { get; set; }
     public double Sore { get; set; }
@@ -56,8 +54,7 @@ public static class ProGym
         var pmc = profiles.GetPmcProfile(sessionId);
         if (pmc == null)
         {
-            response.Error = "No profile";
-            return response;
+            return response.NoProfile();
         }
 
         try
@@ -100,8 +97,7 @@ public static class ProGym
             var pmc = profiles.GetPmcProfile(sessionId);
             if (pmc?.Hideout == null)
             {
-                response.Error = "No profile";
-                return response;
+                return response.NoProfile();
             }
 
             response.Level = pmc.Hideout.Areas?.FirstOrDefault(a => (int)a.Type == Gym)?.Level ?? 0;

@@ -37,10 +37,8 @@ public sealed class StockEntry
     public List<CraftRecipe> Recipes { get; set; } = [];
 }
 
-public sealed class StockResponse
+public sealed class StockResponse : ProResponse
 {
-    public bool Ok { get; set; }
-    public string? Error { get; set; }
     public List<StockEntry> Entries { get; set; } = [];
 }
 
@@ -88,8 +86,7 @@ public static class ProStock
             var pmc = profiles.GetPmcProfile(sessionId);
             if (pmc == null)
             {
-                response.Error = "No profile";
-                return response;
+                return response.NoProfile();
             }
 
             lock (Gate)
@@ -101,8 +98,7 @@ public static class ProStock
         }
         catch (Exception e)
         {
-            ProLog.Error("stock", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("stock", e);
         }
 
         return response;

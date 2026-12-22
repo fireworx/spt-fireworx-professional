@@ -2,7 +2,7 @@
 using System.Reflection;
 using EFT.HealthSystem;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 
 namespace Professional;
 
@@ -16,8 +16,8 @@ internal static class Metabolism
     {
         try
         {
-            var controller = Traverse.Create(existence).Property("HealthController").GetValue() as ActiveHealthController
-                             ?? Traverse.Create(existence).Field("HealthController").GetValue() as ActiveHealthController;
+            // SPT 5.0: the effect is an interop object, Traverse found nothing (the setting did nothing): typed
+            var controller = (existence as Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase)?.TryCast<ActiveHealthController.Effect>()?.HealthController;
             if (controller?.Player == null || !controller.Player.IsYourPlayer)
             {
                 return;
@@ -39,7 +39,7 @@ internal class EnergyDrainPatch : ModulePatch
     protected override MethodBase GetTargetMethod() => Metabolism.Target("GetEnergyDamage");
 
     [PatchPostfix]
-    private static void Postfix(object __instance, ref float __result) => Metabolism.Scale(__instance, ref __result);
+    private static void Postfix(ActiveHealthController.Effect __instance, ref float __result) => Metabolism.Scale(__instance, ref __result);
 }
 
 internal class HydrationDrainPatch : ModulePatch
@@ -47,5 +47,5 @@ internal class HydrationDrainPatch : ModulePatch
     protected override MethodBase GetTargetMethod() => Metabolism.Target("GetHydrationDamage");
 
     [PatchPostfix]
-    private static void Postfix(object __instance, ref float __result) => Metabolism.Scale(__instance, ref __result);
+    private static void Postfix(ActiveHealthController.Effect __instance, ref float __result) => Metabolism.Scale(__instance, ref __result);
 }

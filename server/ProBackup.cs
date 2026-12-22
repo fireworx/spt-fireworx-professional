@@ -15,10 +15,8 @@ public sealed class BackupEntry
     public int Items { get; set; }
 }
 
-public sealed class BackupResponse
+public sealed class BackupResponse : ProResponse
 {
-    public bool Ok { get; set; }
-    public string? Error { get; set; }
     public List<BackupEntry> Backups { get; set; } = [];
     /// <summary>The backup that is restored at the next start (empty = none).</summary>
     public string Pending { get; set; } = "";
@@ -31,7 +29,7 @@ public sealed class BackupResponse
 public static class ProBackup
 {
     private const int Keep = 10;
-    private static readonly string[] Sources = ["stash", "rentstash", "keyring", "mapcase", "mail", "stations", "production"];
+    private static readonly string[] Sources = ["stash", "rentstash", "keyring", "mail", "stations", "production"];
 
     private static string Root => System.IO.Path.Combine(ProLog.Folder, "backups");
     private static string OrderFile(string profile) => System.IO.Path.Combine(Root, "restore-" + profile + ".txt");
@@ -169,8 +167,7 @@ public static class ProBackup
         }
         catch (Exception e)
         {
-            ProLog.Error("backup list", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("backup list", e);
         }
 
         return response;

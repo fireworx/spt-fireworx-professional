@@ -7,7 +7,7 @@ using EFT;
 using EFT.InventoryLogic;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 
 namespace Professional;
 
@@ -36,27 +36,16 @@ public static class BoardWindow
     private static string BossName(string role) => HideoutBuild.Localized(role, role);
 
     // a picture for a kill quest: the dog tag of the side, for scavs their backpack (author 2026-11-28: the rows had an empty picture)
-    private static Item KillPicture(string target) => MakeItem(target == "usec" ? "59f32c3b86f77472a31742f0" : target == "bear" ? "59f32bb586f774757e1e8442" : "56e335e4d2720b6c058b456d");
+    private static Item KillPicture(string target) => ItemTile.FromTpl(target == "usec" ? "59f32c3b86f77472a31742f0" : target == "bear" ? "59f32bb586f774757e1e8442" : "56e335e4d2720b6c058b456d");
 
     private static string Target(string target) => target == "usec" ? "USEC" : target == "bear" ? "BEAR" : "Scavs";
 
-    private static Item MakeItem(string tpl)
-    {
-        try
-        {
-            return Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), tpl, null);
-        }
-        catch (Exception)
-        {
-            return null;
-        }
-    }
 
     public static async Task<List<MessagesPanel.Group>> Load()
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/board/list", "{}"));
+            var reply = await ProServer.Ask("/pro/board/list");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Board failed: " + reply["Error"]);
@@ -131,7 +120,7 @@ public static class BoardWindow
             else
             {
                 var tpl = (string)active["Tpl"];
-                var item = MakeItem(tpl);
+                var item = ItemTile.FromTpl(tpl);
                 group.Rows.Add(new MessagesPanel.Row
                 {
                     Item = item,
@@ -182,7 +171,7 @@ public static class BoardWindow
             else
             {
                 var tpl = (string)offer["Tpl"];
-                item = MakeItem(tpl);
+                item = ItemTile.FromTpl(tpl);
                 label = (kind == "high" ? "Bring a dear item: " : "Bring a cheap item: ") + (item != null ? item.ShortName.Localized() : tpl) + "   (" + Money(reward) + ")";
             }
 
@@ -260,7 +249,7 @@ public static class BoardWindow
 
     private static async Task<bool> PostTurnIn(string trader, int index, string source, string stash)
     {
-        var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/board/turnin", JsonConvert.SerializeObject(new { Trader = trader, Index = index, Offer = 0, Source = source, Stash = stash })));
+        var reply = await ProServer.Ask("/pro/board/turnin", JsonConvert.SerializeObject(new { Trader = trader, Index = index, Offer = 0, Source = source, Stash = stash }));
         if (!((bool?)reply["Ok"] ?? false))
         {
             NotificationGate.Warn((string)reply["Error"] ?? "Not possible.");
@@ -274,7 +263,7 @@ public static class BoardWindow
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync(route, JsonConvert.SerializeObject(new { Trader = trader, Index = index, Offer = offer })));
+            var reply = await ProServer.Ask(route, JsonConvert.SerializeObject(new { Trader = trader, Index = index, Offer = offer }));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 NotificationGate.Warn((string)reply["Error"] ?? "Not possible.");

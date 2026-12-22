@@ -2,7 +2,7 @@ using System.Reflection;
 using Comfort.Common;
 using EFT;
 using EFT.Interactive;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 using Professional.Core.Services;
 
@@ -23,7 +23,7 @@ internal class ExfiltrationPointOnTriggerExitPatch : ModulePatch
         var gameWorld = Singleton<GameWorld>.Instance;
         var player = gameWorld?.GetPlayerByCollider(col);
         var mainPlayer = gameWorld?.MainPlayer;
-        if (player != null && mainPlayer != null && ReferenceEquals(player, mainPlayer))
+        if (player != null && mainPlayer != null && Il2.Same(player, mainPlayer))
         {
             ActiveHealthControllerPatch.EnableFallDamage = true;
         }

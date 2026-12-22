@@ -5,7 +5,7 @@ using Comfort.Common;
 using EFT;
 using EFT.HealthSystem;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using UnityEngine;
 
 namespace Professional;
@@ -98,7 +98,7 @@ internal static class HideoutRegen
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/hideout/power", "{\"Seconds\":" + seconds.ToString(System.Globalization.CultureInfo.InvariantCulture) + "}"));
+            var reply = await ProServer.Ask("/pro/hideout/power", "{\"Seconds\":" + seconds.ToString(System.Globalization.CultureInfo.InvariantCulture) + "}");
             if ((bool?)reply["Ok"] ?? false)
             {
                 _health = (double?)reply["Health"] ?? 0d;
@@ -117,7 +117,7 @@ internal static class HideoutRegen
         _loading = true;
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/hideout/regen", "{}"));
+            var reply = await ProServer.Ask("/pro/hideout/regen");
             if ((bool?)reply["Ok"] ?? false)
             {
                 _health = (double?)reply["Health"] ?? 0d;
@@ -148,7 +148,7 @@ internal static class HideoutRegen
             }
 
             // the hours slept also run the stations: the fuel goes down, the rates come back
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/hideout/power", "{\"Seconds\":" + (hours * 3600d).ToString(System.Globalization.CultureInfo.InvariantCulture) + "}"));
+            var reply = await ProServer.Ask("/pro/hideout/power", "{\"Seconds\":" + (hours * 3600d).ToString(System.Globalization.CultureInfo.InvariantCulture) + "}");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 return;

@@ -3,7 +3,7 @@ using System.Reflection;
 using EFT.InputSystem;
 using EFT.UI.Settings;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using TMPro;
 using UnityEngine.UI;
 

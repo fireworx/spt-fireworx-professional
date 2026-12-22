@@ -7,7 +7,7 @@ using BepInEx.Bootstrap;
 using Comfort.Common;
 using EFT;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace Professional;
@@ -65,7 +65,8 @@ internal static class BotCap
         }
     }
 
-    private static bool On => Plugin.AutoBotCap && Installed;
+    // SPT 5.0: ABPS does not exist there, the automatic cap works on the cap of the game alone (only the scav share needs ABPS)
+    private static bool On => Plugin.AutoBotCap;
 
     private static bool CycleMap(string location) => Maps.Contains(location) && location != "laboratory" && !location.StartsWith("factory4", StringComparison.Ordinal);
 
@@ -113,7 +114,7 @@ internal static class BotCap
     /// <summary>Before the game measures a spawn against its cap (the first time long before the raid counts as running).</summary>
     internal static void BeforeSpawnCheck(BotSpawner spawner)
     {
-        if (_bots == null || spawner == null || !ReferenceEquals(_bots.BotSpawner, spawner) || _map != null)
+        if (_bots == null || spawner == null || !Il2.Same(_bots.BotSpawner, spawner) || _map != null)
         {
             return;
         }
@@ -353,6 +354,11 @@ internal static class BotCap
     /// <summary>Writes the cap into the setting of ABPS for the map (its range is 1 to 50), so the next raid starts with it.</summary>
     private static void WriteAbps(int cap)
     {
+        if (!Installed)
+        {
+            return; // without ABPS the cap counts for this raid only (BotSpawner.MaxBots), there is no setting file to keep it in
+        }
+
         var location = Singleton<GameWorld>.Instance?.LocationId?.ToLowerInvariant();
         var name = location switch
         {
@@ -370,7 +376,7 @@ internal static class BotCap
             _ => null,
         };
 
-        var config = Chainloader.PluginInfos[Abps].Instance?.Config;
+        var config = (Chainloader.PluginInfos[Abps].Instance as BepInEx.Unity.IL2CPP.BasePlugin)?.Config;
         var key = name == null || config == null ? null : config.Keys.FirstOrDefault(k => k.Key == "Max Bots - " + name);
         if (key == null)
         {
@@ -389,7 +395,7 @@ internal static class BotCap
         return !IsPmc(p) && (role == WildSpawnType.assault || role == WildSpawnType.marksman || role == WildSpawnType.cursedAssault);
     }
 
-    private static System.Reflection.FieldInfo SoftCapField => Chainloader.PluginInfos[Abps].Instance?.GetType().GetField("SoftCap", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+    private static System.Reflection.FieldInfo SoftCapField => !Chainloader.PluginInfos.TryGetValue(Abps, out var abps) ? null : abps.Instance?.GetType().GetField("SoftCap", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
 
     /// <summary>
     /// ABPS lets further scavs spawn only while all bots together are below 'cap - soft cap'. The soft cap is set so that this limit is everybody who is not a scav plus half of the cap:
@@ -455,6 +461,11 @@ internal static class BotCap
         }
 
         _tellAt = Time.unscaledTime + 10f;
+        if (!Installed)
+        {
+            return; // the server writes the starting bots into the settings of ABPS: without that mod there is nothing to tell
+        }
+
         try
         {
             var on = On;
@@ -467,7 +478,7 @@ internal static class BotCap
             }
 
             _telling = true;
-            var reply = Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/botcap", body));
+            var reply = await ProServer.Ask("/pro/botcap", body);
             if ((bool?)reply["Ok"] ?? false)
             {
                 _told = body;
@@ -581,11 +592,11 @@ internal class BotBossNightPatch : ModulePatch
     protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(BotBossSpawn), "Spawn");
 
     [PatchPrefix]
-    private static void Prefix(BossLocationSpawn wave, BotSpawner ____spawner)
+    private static void Prefix(BotBossSpawn __instance, BossLocationSpawn wave)
     {
         try
         {
-            BotCap.BeforeSpawnCheck(____spawner);
+            BotCap.BeforeSpawnCheck(__instance._spawner); // SPT 5.0: no field injection (____spawner) on interop types
             if (wave == null || !BotCap.Reducing)
             {
                 return;

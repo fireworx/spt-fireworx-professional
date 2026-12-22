@@ -8,8 +8,8 @@ using EFT.Interactive;
 using EFT.InventoryLogic;
 using HarmonyLib;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
-using SPT.Reflection.Patching;
+using SPTushonka.Common.Http;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace Professional;
@@ -30,6 +30,8 @@ internal class PersistentLootPatch : ModulePatch
     [PatchPrefix]
     private static void Prefix(string profileId, ExitStatus exitStatus)
     {
+        var world = Singleton<GameWorld>.Instance;
+        Plugin.Log("Persistent loot: the raid is being stopped (" + exitStatus + "), game world " + (world == null ? "gone" : "there") + ", player " + (world?.MainPlayer == null ? "gone" : "there") + ", map " + world?.LocationId + ".");
         PersistentLoot.Save(exitStatus);
     }
 }
@@ -47,9 +49,15 @@ internal class CorpseResourcesPatch : ModulePatch
     }
 
     [PatchPrefix]
-    private static bool Prefix(List<string> customizationsData, ref System.Threading.Tasks.Task __result)
+    private static bool Prefix(Il2CppSystem.Collections.Generic.List<string> customizationsData, ref Il2CppSystem.Threading.Tasks.Task __result)
     {
-        __result = Load(customizationsData);
+        var data = new List<string>();
+        foreach (var s in customizationsData)
+        {
+            data.Add(s);
+        }
+
+        __result = Il2.BridgeTask(Load(data));
         return false;
     }
 
@@ -79,7 +87,7 @@ internal class CorpseResourcesPatch : ModulePatch
             }
 
             var paths = resources.Where(r => r != null).Select(r => r.path).Distinct().ToList();
-            var task = EasyAssetsExtensions.RetainSeparateTask(assets, paths, null, System.Threading.CancellationToken.None);
+            var task = EasyAssetsExtensions.RetainSeparateTask(assets, Il2.ToList(paths), null, Il2CppSystem.Threading.CancellationToken.None);
             await task;
             var container = task.Result;
             await container.LoadingJob;
@@ -87,6 +95,132 @@ internal class CorpseResourcesPatch : ModulePatch
         {
             Plugin.LogError("Corpse: loading the body resources failed: " + e);
         }
+    }
+}
+
+/// <summary>
+/// What each kept body wore when it was saved, checked when the bodies are in the world again (author 2026-12-12: "die Leichen schmeissen beim Laden die Sachen ab, auch Weste, Rucksack"):
+/// a slot that is empty now is named, with where its item lies (loose on the ground, in another body or container, gone).
+/// </summary>
+internal static class BodyCheck
+{
+    private static GameWorld _checked;
+
+    private static string File(string map) => System.IO.Path.Combine(BepInEx.Paths.ConfigPath, "FireWorx-PRO.bodies." + map + ".json");
+
+    internal static void Remember(string map, JArray loot)
+    {
+        try
+        {
+            var all = new JObject();
+            foreach (var entry in loot.OfType<JObject>().Where(e => e["ProCorpse"] != null))
+            {
+                var root = (string)entry["Root"];
+                var slots = new JObject();
+                foreach (var item in entry["Items"] as JArray ?? new JArray())
+                {
+                    if ((string)item["parentId"] == root && (string)item["slotId"] != null && (string)item["slotId"] != "Dogtag" && (string)item["slotId"] != "Pockets" && (string)item["slotId"] != "SecuredContainer")
+                    {
+                        slots[(string)item["slotId"]] = new JArray((string)item["_id"], (string)item["_tpl"]);
+                    }
+                }
+
+                all[(string)entry["CorpseProfileID"] ?? root] = new JObject { ["Slots"] = slots, ["Count"] = (entry["Items"] as JArray)?.Count ?? 0 };
+            }
+
+            System.IO.File.WriteAllText(File(map), all.ToString(Newtonsoft.Json.Formatting.None));
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Body check: remembering the bodies failed: " + e.Message);
+        }
+    }
+
+    /// <summary>Once per raid, when the loot is in the world.</summary>
+    internal static void Check(GameWorld world)
+    {
+        if (world == null || Il2.Same(_checked, world))
+        {
+            return;
+        }
+
+        try
+        {
+            var map = world.LocationId?.ToLowerInvariant();
+            if (string.IsNullOrEmpty(map) || !System.IO.File.Exists(File(map)))
+            {
+                return;
+            }
+
+            var kept = JObject.Parse(System.IO.File.ReadAllText(File(map)));
+            var bodies = UnityEngine.Object.FindObjectsOfType<Corpse>(true).Where(c => c != null && c.Item != null && !string.IsNullOrEmpty(c.PlayerProfileID)).ToList();
+            if (bodies.Count == 0)
+            {
+                return; // not in the world yet: again at the next noting
+            }
+
+            _checked = world;
+            var found = 0;
+            var whole = 0;
+            var lost = new List<string>();
+            foreach (var corpse in bodies)
+            {
+                if (!(kept[corpse.PlayerProfileID] is JObject was))
+                {
+                    continue;
+                }
+
+                found++;
+                var now = new HashSet<string>(corpse.Item.GetAllItems().Select(i => i.Id.ToString()));
+                var missing = new List<string>();
+                foreach (var slot in (was["Slots"] as JObject ?? new JObject()).Properties())
+                {
+                    var id = (string)slot.Value[0];
+                    if (now.Contains(id))
+                    {
+                        continue;
+                    }
+
+                    var where = "gone";
+                    var there = world.FindItemById(id);
+                    if (there != null && there.Succeeded && there.Value != null)
+                    {
+                        var parent = there.Value.Parent?.Container?.ParentItem;
+                        where = parent == null ? "loose " + Mathf.RoundToInt(Vector3.Distance(corpse.transform.position, LooseAt(id) ?? corpse.transform.position)) + " m off" : "in " + parent.ShortName.Localized();
+                    }
+
+                    missing.Add(slot.Name + " " + ((string)slot.Value[1] + " ShortName").Localized() + " (" + where + ")");
+                }
+
+                if (missing.Count == 0)
+                {
+                    whole++;
+                }
+                else
+                {
+                    lost.Add(corpse.PlayerProfileID.Substring(Math.Max(0, corpse.PlayerProfileID.Length - 6)) + ": " + string.Join(", ", missing));
+                }
+            }
+
+            Plugin.Log("TEST body check: " + found + " kept bod(ies) of " + map + " in the world, " + whole + " with all their gear" + (lost.Count > 0 ? ", " + lost.Count + " lost something - CHECK: " + string.Join(" | ", lost.Take(15)) : " - ok."));
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Body check: " + e.Message);
+        }
+    }
+
+    private static Vector3? LooseAt(string id)
+    {
+        foreach (var loose in UnityEngine.Object.FindObjectsOfType<LootItem>(true))
+        {
+            if (loose != null && loose.Item != null && loose.Item.Id.ToString() == id)
+            {
+                return loose.transform.position;
+            }
+        }
+
+        return null;
     }
 }
 
@@ -157,7 +291,7 @@ internal class PersistentKillPatch : ModulePatch
                 Kills.Snipers.Add(__instance.ProfileId);
             }
 
-            var aggressor = AccessTools.Field(typeof(Player), "LastAggressor")?.GetValue(__instance) as IPlayer;
+            var aggressor = Acc.Of(typeof(Player), "LastAggressor")?.GetValue(__instance) as IPlayer;
             if (__instance != null && !__instance.IsYourPlayer && aggressor != null && aggressor.IsYourPlayer)
             {
                 Kills.Add(__instance.ProfileId);
@@ -180,12 +314,12 @@ internal static class PersistentLoot
     internal static void Tick()
     {
         var world = Singleton<GameWorld>.Instance;
-        if (Plugin.FikaHere || world == null || world.MainPlayer == null || ReferenceEquals(_doorsFor, world))
+        if (Plugin.FikaHere || world == null || world.MainPlayer == null || Il2.Same(_doorsFor, world))
         {
             return; // with Fika only the host knows the whole world: nothing is kept for now
         }
 
-        if (_doorsAt == 0f || !ReferenceEquals(_doorsWorld, world))
+        if (_doorsAt == 0f || !Il2.Same(_doorsWorld, world))
         {
             _doorsWorld = world;
             _doorsAt = Time.unscaledTime + 4f;
@@ -246,7 +380,7 @@ internal static class PersistentLoot
     /// <summary>The doors and the lockable containers (safes) of the map with their ids: their state (open, shut, locked) is kept (author 2026-11-24, containers too).</summary>
     private static IEnumerable<(WorldInteractiveObject Object, string Id)> Interactives()
     {
-        foreach (var door in UnityEngine.Object.FindObjectsOfType<Door>())
+        foreach (var door in SceneObjects.Doors(false))
         {
             if (door != null && !string.IsNullOrEmpty(door.Id))
             {
@@ -254,13 +388,34 @@ internal static class PersistentLoot
             }
         }
 
-        foreach (var container in UnityEngine.Object.FindObjectsOfType<LootableContainer>())
+        foreach (var container in SceneObjects.Containers(false))
         {
             if (container != null && !string.IsNullOrEmpty(container.Id))
             {
                 yield return (container, container.Id);
             }
         }
+    }
+
+    /// <summary>
+    /// A body is no loose item. SPT 5.0: "is Corpse" is never true on an interop object of the type LootItem, every body was kept as a loose item as well, and at the next raid its gear
+    /// (the backpack) was taken out of the body and lay loose as "Default Inventory" (author 2026-12-08: "an Bots verschwinden die Rucksäcke").
+    /// </summary>
+    private static int _bodiesMissedByIs;
+
+    private static bool IsBody(LootItem item)
+    {
+#if SPT5
+        var body = Il2.IsBody(item);
+        if (body && !(item is Corpse))
+        {
+            _bodiesMissedByIs++;
+        }
+
+        return body;
+#else
+        return item is Corpse || item.Item is EFT.InventoryLogic.InventoryEquipment;
+#endif
     }
 
     private static JObject Vector(Vector3 v) => new JObject { ["x"] = v.x, ["y"] = v.y, ["z"] = v.z };
@@ -271,6 +426,37 @@ internal static class PersistentLoot
     /// </summary>
     private static void RemoveDoubles(JArray loot)
     {
+        // a body keeps what it holds (author 2026-12-12: "die Leichen schmeissen beim Laden die Sachen ab"): the weapon of a dead bot is in the body and lies on the ground as the same item;
+        // the loose one went and the body lost its weapon at every raid. Now the loose entry whose item is in a body goes.
+        var inBodies = new HashSet<string>();
+        foreach (JObject entry in loot)
+        {
+            if (entry["ProCorpse"] != null)
+            {
+                foreach (var item in entry["Items"] as JArray ?? new JArray())
+                {
+                    inBodies.Add((string)item["_id"]);
+                }
+            }
+        }
+
+        var keptInBody = new System.Collections.Generic.List<string>();
+        foreach (var entry in loot.OfType<JObject>().Where(e => (bool?)e["IsContainer"] != true && e["ProCorpse"] == null && inBodies.Contains((string)e["Root"] ?? "")).ToList())
+        {
+            if (keptInBody.Count < 20)
+            {
+                var top = (entry["Items"] as JArray ?? new JArray()).FirstOrDefault(i => (string)i["_id"] == (string)entry["Root"]);
+                keptInBody.Add(((string)top?["_tpl"] + " ShortName").Localized());
+            }
+
+            entry.Remove();
+        }
+
+        if (keptInBody.Count > 0)
+        {
+            Plugin.Log("TEST persistent loot: " + keptInBody.Count + " item(s) lay loose and in a body as well, the body keeps them: " + string.Join(", ", keptInBody) + " - ok.");
+        }
+
         var loose = new HashSet<string>();
         foreach (JObject entry in loot)
         {
@@ -286,6 +472,7 @@ internal static class PersistentLoot
         }
 
         var removed = 0;
+        var tops = new System.Collections.Generic.List<string>();
         foreach (JObject entry in loot)
         {
             if (!((bool?)entry["IsContainer"] == true || entry["ProCorpse"] != null))
@@ -310,6 +497,15 @@ internal static class PersistentLoot
 
             if (gone.Count > 0)
             {
+                // what was taken out, by its top item and slot (2026-12-08: backpacks of bots seemed to go missing)
+                foreach (var top in items.Where(i => gone.Contains((string)i["_id"]) && !gone.Contains((string)i["parentId"] ?? "")))
+                {
+                    if (tops.Count < 20)
+                    {
+                        tops.Add(((string)top["_tpl"] + " ShortName").Localized() + " in " + (string)top["slotId"]);
+                    }
+                }
+
                 foreach (var item in items.Where(i => gone.Contains((string)i["_id"])).ToList())
                 {
                     item.Remove();
@@ -320,7 +516,7 @@ internal static class PersistentLoot
 
         if (removed > 0)
         {
-            Plugin.Log("Persistent loot: " + removed + " item(s) lay loose and inside a body or container as well, taken out of the body or container.");
+            Plugin.Log("Persistent loot: " + removed + " item(s) lay loose and inside a body or container as well, taken out of the body or container: " + string.Join(", ", tops) + ".");
         }
     }
 
@@ -329,7 +525,7 @@ internal static class PersistentLoot
         try
         {
             var world = Singleton<GameWorld>.Instance;
-            if (Plugin.FikaHere || world == null || world.MainPlayer == null || ReferenceEquals(_savedFor, world))
+            if (Plugin.FikaHere || world == null || world.MainPlayer == null || Il2.Same(_savedFor, world))
             {
                 return; // no raid, or this raid was sent already (Stop can be called twice), or Fika is there
             }
@@ -350,7 +546,7 @@ internal static class PersistentLoot
             var known = world.LootItems?._iteration;
             for (var i = 0; known != null && i < known.Count; i++)
             {
-                if (known[i] is LootItem l && l != null && !(l is Corpse) && l.Item != null && !l.gameObject.activeInHierarchy)
+                if (known[i] is LootItem l && l != null && !IsBody(l) && l.Item != null && !l.gameObject.activeInHierarchy)
                 {
                     hidden.Add(l);
                 }
@@ -358,7 +554,7 @@ internal static class PersistentLoot
 
             foreach (var item in UnityEngine.Object.FindObjectsOfType<LootItem>().Concat(hidden))
             {
-                if (item == null || item.Item == null || item.GetType().Name.IndexOf("Corpse", StringComparison.OrdinalIgnoreCase) >= 0)
+                if (item == null || item.Item == null || IsBody(item))
                 {
                     continue;
                 }
@@ -394,16 +590,17 @@ internal static class PersistentLoot
                 var all = new System.Collections.Generic.List<LootItem>();
                 for (var i = 0; i < registry.Count; i++)
                 {
-                    if (registry[i] is LootItem l && l != null && !(l is Corpse) && l.Item != null)
+                    if (registry[i] is LootItem l && l != null && !IsBody(l) && l.Item != null)
                     {
                         all.Add(l);
                     }
                 }
 
-                Plugin.Log("TEST persistent loot count: " + loose + " loose saved (" + hidden.Count + " of them switched off), the game knows " + all.Count + " - ok.");
+                Plugin.Log("TEST persistent loot count: " + loose + " loose saved (" + hidden.Count + " of them switched off), the game knows " + all.Count + ", " + _bodiesMissedByIs + " body check(s) the plain type test would have missed - ok.");
+                _bodiesMissedByIs = 0;
             }
 
-            foreach (var container in UnityEngine.Object.FindObjectsOfType<LootableContainer>(true))
+            foreach (var container in SceneObjects.Containers(true))
             {
                 var root = container?.ItemOwner?.RootItem;
                 if (container == null || root == null || string.IsNullOrEmpty(container.Id) || container.GetType().Name.IndexOf("Corpse", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -426,7 +623,7 @@ internal static class PersistentLoot
                 containers++;
             }
 
-            // the bodies of dead bots: all the player shot, plus the 15 nearest others (the server applies the limit of its setting); first the ones the player shot
+            // the bodies of dead bots: all of them (author 2026-12-13: no limit, no distance); the server takes each away after Clean Up Hours
             var corpses = 0;
             var me = world.MainPlayer.Position;
             var bodies = UnityEngine.Object.FindObjectsOfType<Corpse>(true).Where(c => c != null && !RollingLoot.IsRemoved(c.gameObject) && c.Item != null && c.Customization != null && !Kills.Snipers.Contains(c.PlayerProfileID)).OrderBy(c => Vector3.Distance(c.transform.position, me)).ToList();
@@ -462,7 +659,7 @@ internal static class PersistentLoot
                     ["Side"] = corpse.Side.ToString(),
                     ["Bones"] = bones,
                     ["CorpseProfileID"] = corpse.PlayerProfileID,
-                    ["IsZombieCorpse"] = corpse.IsZombieCorpse,
+                    ["IsZombieCorpse"] = false, // SPT5 port: the flag is gone from the corpse class
                     ["ProCorpse"] = true,
                     ["ProMine"] = Kills.Mine.Contains(corpse.PlayerProfileID),
                     // searched and not marked: such a body of your own goes after some hours (rolling loot, author 2026-11-30)
@@ -488,6 +685,15 @@ internal static class PersistentLoot
             }
 
             RemoveDoubles(loot);
+            BodyCheck.Remember(map, loot);
+
+            // SPT 5.0: the server's loot entry needs three more fields (IsAlwaysSpawn, IsGroupPosition, GroupPositions), else it refuses the whole list
+            foreach (var entry in loot.OfType<JObject>())
+            {
+                entry["IsAlwaysSpawn"] ??= false;
+                entry["IsGroupPosition"] ??= false;
+                entry["GroupPositions"] ??= new JArray();
+            }
 
             var clock = world.GameDateTime;
             var hours = clock == null ? 0d : Math.Max(0d, (clock.Calculate() - clock.StatedGameDateTime).TotalHours);

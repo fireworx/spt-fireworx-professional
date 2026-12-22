@@ -7,7 +7,7 @@ using EFT;
 using EFT.InventoryLogic;
 using EFT.UI;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using UnityEngine;
 
 namespace Professional;
@@ -31,7 +31,7 @@ public static class PocketMenu
     private static bool _hideoutBusy;
 
     /// <summary>
-    /// Moves the hideout to the door you look at (author 2026-11-25: the hideout is the door we bind, Profi's own position is bypassed): the door must be one that does not open, you
+    /// Moves the hideout to where you stand, a zone of 2 x 2 m (author 2026-12-12; before: the door you look at). You
     /// press twice within 10 seconds, and the setting Move Your Hideout says how many days of the world clock must lie between two moves (the server counts them; the debug menu can
     /// always bind the hideout to a door).
     /// </summary>
@@ -52,23 +52,17 @@ public static class PocketMenu
             return;
         }
 
-        var door = DebugMenu.DoorInFront(4f);
-        if (door == null)
-        {
-            NotificationGate.Warn("Look at a door or a gate (up to 4 m) that does not open.");
-            return;
-        }
-
-        if (!door.Value.Candidate)
-        {
-            NotificationGate.Warn("The hideout cannot be at this door: " + door.Value.Why + ".");
-            return;
-        }
+        // the hideout is set where the player stands, a zone of 2 x 2 m (author 2026-12-12: it was bound to a door); a point he stands in (of a trader) gets the hideout too
+        var known = DoorBinds.Last ?? await DoorBinds.Load();
+        var map = FastTravel.CurrentMap();
+        var inside = known?.Doors.FirstOrDefault(d => d.Map == map && DoorBinds.Inside(d, player.Position));
+        var spot = DoorBinds.NewSpot(player);
+        var door = inside != null ? (inside.Key, inside.Title, inside.Middle, inside.Front) : spot;
 
         if (Time.unscaledTime > _hideoutArmedUntil)
         {
             _hideoutArmedUntil = Time.unscaledTime + 10f;
-            NotificationGate.Warn("Press \"Move your hideout to this door\" again within 10 seconds to move your hideout to " + door.Value.Title + ".");
+            NotificationGate.Warn("Press \"Move your hideout here\" again within 10 seconds to move your hideout to where you stand.");
             return;
         }
 
@@ -78,7 +72,7 @@ public static class PocketMenu
         try
         {
             // how often the hideout may be moved (setting Move Your Hideout; the server counts the days of the world clock)
-            var gate = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/hideoutmove/try", "{\"Days\":" + Plugin.MoveHideoutDays + ",\"Debug\":false}"));
+            var gate = await ProServer.Ask("/pro/hideoutmove/try", "{\"Days\":" + Plugin.MoveHideoutDays + ",\"Debug\":false}");
             Professional.Core.Services.RaidService.RefreshSoon();
             if (!((bool?)gate["Ok"] ?? true))
             {
@@ -89,12 +83,12 @@ public static class PocketMenu
                 return;
             }
 
-            var state = await DoorBinds.Set(FastTravel.CurrentMap(), door.Value.Key, door.Value.Title, door.Value.Middle, player.Position, DoorBinds.Hideout, true);
+            var state = await DoorBinds.Set(map, door.Key, door.Title, door.Middle, door.Front, DoorBinds.Hideout, true);
             if (state != null)
             {
                 DoorInteraction.Reload();
-                NotificationGate.Message("Your hideout is at " + door.Value.Title + " now.");
-                Plugin.Log("Pocket menu: the hideout was moved to the door " + door.Value.Key + ".");
+                NotificationGate.Message("Your hideout is here now (" + door.Title + ").");
+                Plugin.Log("TEST pocket menu: the hideout was moved to the point " + door.Key + " (" + door.Title + ") - ok.");
             }
         }
         catch (Exception e)
@@ -119,6 +113,7 @@ public static class PocketMenu
     internal static List<Entry> Entries()
     {
         var list = EntryList();
+        list.InsertRange(0, VexPoints.Entries()); // in a V-Ex point: fast travel and delivery first (author 2026-12-13)
         // the Gunsmith Helper has no entry of its own any more (author 2026-12-04): the weapon quests with PROPOSE A WEAPON AND PLAN IT are in the weapon builder
         list.RemoveAll(e => e.Label == "Gunsmith Helper");
 
@@ -134,7 +129,7 @@ public static class PocketMenu
     private static List<Entry> EntryList() => new List<Entry>
     {
         new Entry { Label = "Quests by map", Picture = "590c645c86f77412b01304d9", Open = () => { QuestOverview.Open(); return Task.CompletedTask; } },
-        new Entry { Label = "Quests by trader", Picture = "590c645c86f77412b01304d9", Open = () => { QuestOverview.OpenByTrader(); return Task.CompletedTask; } },
+        new Entry { Label = "Quests by person", Picture = "590c645c86f77412b01304d9", Open = () => { QuestOverview.OpenByTrader(); return Task.CompletedTask; } },
         new Entry { Label = "Black board", Picture = "5c1d0c5f86f7744bb2683cf0", Open = () => { BoardWindow.Open(); return Task.CompletedTask; } },
         new Entry { Label = "Needs overview", Picture = "5d1b2fa286f77425227d1674", Open = OpenOverview },
         new Entry { Label = "Hideout needs by station", Picture = "590c639286f774151567fa95", Open = OpenStations },
@@ -146,11 +141,11 @@ public static class PocketMenu
         new Entry { Label = "Mod handbook", Picture = "5c1d0c5f86f7744bb2683cf0", Open = ModHelp.OpenAll },
         WorldMap.Available
             ? new Entry { Label = "World map", Picture = "62a0a124de7ac81993580542", Verb = "OPEN", Direct = () => WorldMap.Toggle(PanelLocator.Screen, PanelLocator.Screen.GetComponentInChildren<TMPro.TMP_Text>(true)) }
-            : new Entry { Label = "World map", Picture = "62a0a124de7ac81993580542", Open = () => { NotificationGate.Warn("DynamicMaps is not installed: no world map."); return Task.CompletedTask; } },
+            : new Entry { Label = "World map", Picture = "62a0a124de7ac81993580542", Open = () => { NotificationGate.Warn(Professional.WorldMap.NoMapsText); return Task.CompletedTask; } },
         new Entry { Label = "Messages", Picture = "5448ba0b4bdc2d02308b456c", Verb = "OPEN", Direct = () => MessagesWindow.Open() },
-        new Entry { Label = "Cases", Picture = "59fafd4b86f7745ca07e1232", Picture2 = "5798a2832459774b53341029", Open = () => { MapCase.Open(); return Task.CompletedTask; } }, // key tool and plan map on a diagonal
+        new Entry { Label = "Key ring", Picture = "59fafd4b86f7745ca07e1232", Open = () => { Keyring.Open(); return Task.CompletedTask; } }, // the map case went away (author 2026-12-14)
         new Entry { Label = "Mod settings", Picture = "5c1d0c5f86f7744bb2683cf0", Verb = "OPEN", Direct = ModSettings.Open },
-        new Entry { Label = "Move your hideout to this door", Picture = "59faff1d86f7746c51718c9c", Verb = "SET", Direct = MoveHideout },
+        new Entry { Label = "Move your hideout here", Picture = "59faff1d86f7746c51718c9c", Verb = "SET", Direct = MoveHideout },
     };
 
     /// <summary>True while a window opened from the inventory tab is shown: Escape just closes it (back to the tab), no menu behind it.</summary>
@@ -187,7 +182,7 @@ public static class PocketMenu
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/needs", "{}"));
+            var reply = await ProServer.Ask("/pro/needs");
             if ((bool?)reply["Ok"] ?? false)
             {
                 return reply;
@@ -209,7 +204,7 @@ public static class PocketMenu
         item = null;
         try
         {
-            item = factory.CreateItem(MongoID.Generate(), tpl, null);
+            item = ItemTile.FromTpl(tpl);
         }
         catch (Exception)
         {
@@ -347,7 +342,7 @@ public static class PocketMenu
 
         MessagesPanel.Group Make(string key, string name, IEnumerable<(string Tpl, int Need, int Stash)> items, bool pack = false, bool sum = true, bool packOnlyWhenComplete = false, JArray entries = null)
         {
-            // quests: what was handed in already, and what lies in the key ring or the map case
+            // quests: what was handed in already, and what lies in the key ring
             var extra = (entries ?? new JArray()).GroupBy(e => (string)e["Tpl"]).ToDictionary(g => g.Key, g => g.First());
             var group = new MessagesPanel.Group { Key = key, Name = name };
             var allMet = true;
@@ -392,17 +387,42 @@ public static class PocketMenu
                 if (anyOf.TryGetValue(tpl, out var kinds))
                 {
                     label += "   (any of " + (kinds.Count + 1) + " kinds)";
+                    // the carried number counts every kind: which ones you carry (author 2026-12-12: "TP-200 9 carried, I have none")
+                    var mine = new[] { tpl }.Concat(kinds).Distinct()
+                        .Select(k => (Tpl: k, Count: carried.TryGetValue(k, out var n) ? n : 0)).Where(k => k.Count > 0).OrderByDescending(k => k.Count).ToList();
+                    if (mine.Count > 0)
+                    {
+                        string NameOf(string k)
+                        {
+                            try
+                            {
+                                var it = ItemTile.FromTpl(k);
+                                return it != null ? it.ShortName.Localized() : k;
+                            }
+                            catch (Exception)
+                            {
+                                return k;
+                            }
+                        }
+
+                        label += "   carried: " + string.Join(", ", mine.Take(4).Select(k => k.Count + " " + NameOf(k.Tpl))) + (mine.Count > 4 ? " ..." : "");
+                    }
                 }
 
                 var row = new MessagesPanel.Row { Item = item, Label = label, Good = good };
-                if (pack && (!packOnlyWhenComplete || complete) && have < need && stash > 0 && !anyOf.ContainsKey(tpl))
+                if (pack && (!packOnlyWhenComplete || complete) && have < need && stash > 0)
                 {
-                    // handing in needs the item in the inventory: take what is missing out of the stash
-                    var ptpl = tpl;
+                    // handing in needs the item in the inventory: take what is missing out of the stash (of any of the kinds the quest takes)
+                    var ptpls = new List<string> { tpl };
+                    if (anyOf.TryGetValue(tpl, out var variants))
+                    {
+                        ptpls.AddRange(variants);
+                    }
+
                     var missing = need - have;
                     var pname = item != null ? item.ShortName.Localized() : tpl;
                     row.Label += "   (in the stash: pack it)";
-                    row.Buttons = new List<(string, Func<Task<bool>>)> { ("PACK", () => StashWindow.Pack(ptpl, missing, pname)) };
+                    row.Buttons = new List<(string, Func<Task<bool>>)> { ("PACK", () => StashWindow.Pack(ptpls, missing, pname)) };
                 }
 
                 if (extra.TryGetValue(tpl, out var info))
@@ -414,13 +434,11 @@ public static class PocketMenu
                     }
 
                     var inRing = (int?)info["Ring"] ?? 0;
-                    var inCase = (int?)info["MapCase"] ?? 0;
-                    if (!good && inRing + inCase > 0)
+                    if (!good && inRing > 0)
                     {
                         var ctpl = tpl;
-                        var fromRing = inRing > 0;
-                        row.Label += "   (" + (fromRing ? inRing + " in the key ring" : "in the map case") + ": take it out)";
-                        row.Buttons = new List<(string, Func<Task<bool>>)> { ("TAKE OUT", () => fromRing ? Keyring.TakeOutKind(ctpl) : MapCase.TakeOut(ctpl)) };
+                        row.Label += "   (" + inRing + " in the key ring: take it out)";
+                        row.Buttons = new List<(string, Func<Task<bool>>)> { ("TAKE OUT", () => Keyring.TakeOutKind(ctpl)) };
                     }
                 }
 
@@ -449,7 +467,7 @@ public static class PocketMenu
             string name;
             try
             {
-                name = factory.CreateItem(MongoID.Generate(), product, null).ShortName.Localized();
+                name = ItemTile.FromTpl(product).ShortName.Localized();
             }
             catch (Exception)
             {
@@ -482,14 +500,22 @@ public static class PocketMenu
 
             var id = (string)quest["Id"];
             var name = QuestOverview.Readable((string)quest["Name"]);
-            if (string.IsNullOrEmpty(name))
+            if (string.IsNullOrEmpty(name) || name.StartsWith(id, StringComparison.OrdinalIgnoreCase))
             {
                 name = (id + " name").Localized();
-                name = string.IsNullOrEmpty(name) || name == id + " name" ? id : name;
+                if (string.IsNullOrEmpty(name) || name == id + " name" || name.StartsWith(id, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue; // a hidden quest without a name (the quest overview leaves them out too, author 2026-12-12: "<id> NAME" in the needs)
+                }
             }
 
             var place = (bool?)quest["Place"] ?? false;
             var find = (bool?)quest["Find"] ?? false;
+            if (place && QuestMarkers.PlacedInRaid(id))
+            {
+                continue; // left at its place in this raid
+            }
+
             foreach (var entry in quest["Items"] as JArray ?? new JArray())
             {
                 var others = (entry["Any"] as JArray ?? new JArray()).Select(a => (string)a).ToList();
@@ -500,7 +526,7 @@ public static class PocketMenu
             }
 
             var group = Make("quest" + id + (place ? "|place" : find ? "|find" : ""), "Quest: " + name + (place ? " (leave at place)" : find ? " (find)" : ""),
-                (quest["Items"] as JArray ?? new JArray()).Select(c => ((string)c["Tpl"], (int)c["Count"], (int?)c["Stash"] ?? 0)), pack: !find && !place, sum: !find, packOnlyWhenComplete: true, entries: quest["Items"] as JArray);
+                (quest["Items"] as JArray ?? new JArray()).Select(c => ((string)c["Tpl"], (int)c["Count"], (int?)c["Stash"] ?? 0)), pack: !find, sum: !find, packOnlyWhenComplete: true, /* items left at a place are packed too: they go into the raid (author 2026-12-12) */ entries: quest["Items"] as JArray);
             foreach (var finished in quest["Done"] as JArray ?? new JArray())
             {
                 var count = (int)finished["Count"];
@@ -625,7 +651,7 @@ public static class PocketMenu
         try
         {
             var player = GamePlayerOwner.MyPlayer;
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/keys", Keyring.OwnedBody()));
+            var reply = await ProServer.Ask("/pro/keys", Keyring.OwnedBody());
             if (player == null || !((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Keys failed: " + reply["Error"]);

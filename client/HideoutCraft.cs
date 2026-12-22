@@ -8,7 +8,7 @@ using EFT.InventoryLogic;
 using EFT.UI;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 
 namespace Professional;
 
@@ -48,19 +48,6 @@ public static class HideoutCraft
     {
         var span = TimeSpan.FromSeconds(seconds);
         return span.TotalHours >= 1 ? (int)span.TotalHours + "h " + span.Minutes + "m" : span.Minutes + "m " + span.Seconds + "s";
-    }
-
-    private static Item Make(ItemFactory factory, string tpl)
-    {
-        try
-        {
-            return factory.CreateItem(MongoID.Generate(), tpl, null);
-        }
-        catch (Exception e)
-        {
-            Plugin.LogError("Craft: no item for " + tpl + ": " + e.Message);
-            return null;
-        }
     }
 
     private static string Name(Item item, string tpl)
@@ -105,7 +92,7 @@ public static class HideoutCraft
         var sum = new Dictionary<string, int>();
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/needs", "{}"));
+            var reply = await ProServer.Ask("/pro/needs");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 return sum;
@@ -154,7 +141,7 @@ public static class HideoutCraft
                 return null;
             }
 
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/hideout/recipes", "{}"));
+            var reply = await ProServer.Ask("/pro/hideout/recipes");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Recipe list failed: " + reply["Error"]);
@@ -166,7 +153,7 @@ public static class HideoutCraft
             // and the other recipes of that station are hidden until it is collected
             var running = new Dictionary<int, (string Recipe, int Left)>();
             var runningCrafts = new List<JToken>();
-            var readyReply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/hideout/ready", "{}"));
+            var readyReply = await ProServer.Ask("/pro/hideout/ready");
             foreach (var craft in readyReply["Crafts"] as JArray ?? new JArray())
             {
                 running[(int)craft["Area"]] = ((string)craft["Recipe"], (int)craft["Left"]);
@@ -177,7 +164,7 @@ public static class HideoutCraft
             var wished = new Dictionary<string, int>();
             try
             {
-                var wishReply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/wishcraft/list", "{}"));
+                var wishReply = await ProServer.Ask("/pro/wishcraft/list");
                 foreach (var entry in wishReply["Crafts"] as JArray ?? new JArray())
                 {
                     wished[(string)entry["Recipe"]] = (int)entry["Count"];
@@ -213,7 +200,7 @@ public static class HideoutCraft
                     continue;
                 }
 
-                var product = Make(factory, productTpl);
+                var product = ItemTile.FromTpl(productTpl);
                 var can = true;
                 var needs = new List<string>();
                 var plan = new List<(string Tpl, int Need, int Stash)>();
@@ -225,7 +212,7 @@ public static class HideoutCraft
                     carried.TryGetValue(tpl, out var have);
                     can &= have + stash >= need;
                     plan.Add((tpl, need, stash));
-                    needs.Add(Name(Make(factory, tpl), tpl) + " " + Math.Min(need, have + stash) + "/" + need);
+                    needs.Add(Name(ItemTile.FromTpl(tpl), tpl) + " " + Math.Min(need, have + stash) + "/" + need);
                 }
 
                 foreach (var tool in recipe["Tools"] as JArray ?? new JArray())
@@ -234,7 +221,7 @@ public static class HideoutCraft
                     carried.TryGetValue(tpl, out var have);
                     var ok = have + ((int?)tool["Stash"] ?? 0) >= (int)tool["Count"];
                     can &= ok;
-                    needs.Add("tool " + Name(Make(factory, tpl), tpl) + (ok ? "" : " missing"));
+                    needs.Add("tool " + Name(ItemTile.FromTpl(tpl), tpl) + (ok ? "" : " missing"));
                 }
 
                 var fuelError = (string)recipe["FuelError"];
@@ -326,7 +313,7 @@ public static class HideoutCraft
             {
                 var area = (int)craft["Area"];
                 var tpl = (string)craft["Product"];
-                var product = Make(factory, tpl);
+                var product = ItemTile.FromTpl(tpl);
                 var count = (int)craft["Count"];
                 var left = (int)craft["Left"];
                 var recipeId = (string)craft["Recipe"];
@@ -405,7 +392,7 @@ public static class HideoutCraft
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/wishcraft/set", JsonConvert.SerializeObject(new { Recipe = recipe, Delta = delta, Clear = clear })));
+            var reply = await ProServer.Ask("/pro/wishcraft/set", JsonConvert.SerializeObject(new { Recipe = recipe, Delta = delta, Clear = clear }));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 NotificationGate.Warn("Could not change the wishlist.");
@@ -479,7 +466,7 @@ public static class HideoutCraft
             }
 
             var body = JsonConvert.SerializeObject(new { Recipe = recipe, Take = fromStash });
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/hideout/craft", body));
+            var reply = await ProServer.Ask("/pro/hideout/craft", body);
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Crafting " + name + " failed on the server: " + reply["Error"] + " (carried material was already taken)");
@@ -526,7 +513,7 @@ public static class HideoutCraft
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/hideout/ready", "{}"));
+            var reply = await ProServer.Ask("/pro/hideout/ready");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Craft list failed: " + reply["Error"]);
@@ -540,7 +527,7 @@ public static class HideoutCraft
             {
                 var area = (int)craft["Area"];
                 var tpl = (string)craft["Product"];
-                var product = Make(factory, tpl);
+                var product = ItemTile.FromTpl(tpl);
                 var count = (int)craft["Count"];
                 var left = (int)craft["Left"];
                 var name = Name(product, tpl) + (count > 1 ? " x" + count : "");
@@ -622,7 +609,7 @@ public static class HideoutCraft
         }
 
         var door = DoorInteraction.DoorsOnMap().FirstOrDefault(d => d.Entries.Contains(DoorBinds.Hideout));
-        if (door == null || UnityEngine.Vector3.Distance(player.Position, door.Middle) > 40f)
+        if (door == null || UnityEngine.Vector3.Distance(player.Position, door.Spot) > 40f)
         {
             return;
         }
@@ -635,7 +622,7 @@ public static class HideoutCraft
         _autoBusy = true;
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/hideout/ready", "{}"));
+            var reply = await ProServer.Ask("/pro/hideout/ready");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 return;
@@ -646,7 +633,7 @@ public static class HideoutCraft
             {
                 var tpl = (string)craft["Product"];
                 var count = (int?)craft["Count"] ?? 1;
-                var name = Name(Make(factory, tpl), tpl) + (count > 1 ? " x" + count : "");
+                var name = Name(ItemTile.FromTpl(tpl), tpl) + (count > 1 ? " x" + count : "");
                 Plugin.Log("TEST hideout auto collect: " + name + " is finished and goes into the stash by itself - ok.");
                 if (await Collect((string)craft["Recipe"], name) && StashScreen.Active)
                 {
@@ -669,7 +656,7 @@ public static class HideoutCraft
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/hideout/cancel", JsonConvert.SerializeObject(new { Recipe = recipe })));
+            var reply = await ProServer.Ask("/pro/hideout/cancel", JsonConvert.SerializeObject(new { Recipe = recipe }));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Cancelling " + name + " failed: " + reply["Error"]);
@@ -695,7 +682,7 @@ public static class HideoutCraft
         try
         {
             var body = JsonConvert.SerializeObject(new { Recipe = recipe });
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/hideout/collect", body));
+            var reply = await ProServer.Ask("/pro/hideout/collect", body);
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Collecting " + name + " failed: " + reply["Error"]);

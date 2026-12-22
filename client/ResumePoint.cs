@@ -2,7 +2,7 @@
 using Comfort.Common;
 using EFT;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using UnityEngine;
 
 namespace Professional;
@@ -51,7 +51,7 @@ internal static class ResumePoint
         }
 
         var player = world.MainPlayer;
-        var started = Singleton<AbstractGame>.Instance?.Status == GameStatus.Started;
+        var started = Il2.RaidRunning(Singleton<AbstractGame>.Instance?.Status ?? GameStatus.Stopped);
         if (_done || player == null || !started || TransitNotice.Active || Time.unscaledTime - _since < 4f)
         {
             return;
@@ -65,7 +65,7 @@ internal static class ResumePoint
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/exitpoint/take", "{}"));
+            var reply = await ProServer.Ask("/pro/exitpoint/take");
             if (!((bool?)reply["Has"] ?? false))
             {
                 return;

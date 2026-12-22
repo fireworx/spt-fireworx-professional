@@ -10,6 +10,10 @@ namespace Professional.Core.Services;
 
 public sealed class UIMessageService : MonoBehaviour
 {
+    public UIMessageService(System.IntPtr pointer) : base(pointer)
+    {
+    }
+
     public sealed class UiSettings
     {
         // Canvas
@@ -248,7 +252,7 @@ public sealed class UIMessageService : MonoBehaviour
 
     private void CreateCanvasRoot()
     {
-        _root = new GameObject(
+        _root = Il2.Go(
             "NotificationCanvas",
             typeof(Canvas),
             typeof(CanvasScaler),
@@ -270,7 +274,7 @@ public sealed class UIMessageService : MonoBehaviour
 
     private void CreateOverlay()
     {
-        _overlay = new GameObject("Overlay", typeof(RectTransform), typeof(Image));
+        _overlay = Il2.Go("Overlay", typeof(RectTransform), typeof(Image));
         _overlay.transform.SetParent(_root.transform, false);
 
         var overlayRect = (RectTransform)_overlay.transform;
@@ -283,7 +287,7 @@ public sealed class UIMessageService : MonoBehaviour
 
     private void CreatePanel()
     {
-        var panelGo = new GameObject(
+        var panelGo = Il2.Go(
             "Panel",
             typeof(RectTransform),
             typeof(Image),
@@ -318,7 +322,7 @@ public sealed class UIMessageService : MonoBehaviour
 
     private void CreateTitle(Font font)
     {
-        var titleGo = new GameObject("Title", typeof(RectTransform), typeof(Text), typeof(LayoutElement));
+        var titleGo = Il2.Go("Title", typeof(RectTransform), typeof(Text), typeof(LayoutElement));
         titleGo.transform.SetParent(_panel, false);
 
         var titleLayout = titleGo.GetComponent<LayoutElement>();
@@ -338,7 +342,7 @@ public sealed class UIMessageService : MonoBehaviour
 
     private void CreateMessage(Font font)
     {
-        var messageGo = new GameObject(
+        var messageGo = Il2.Go(
             "Message",
             typeof(RectTransform),
             typeof(Text),
@@ -369,7 +373,7 @@ public sealed class UIMessageService : MonoBehaviour
 
     private void CreateButtons(Font font)
     {
-        var buttonsGo = new GameObject(
+        var buttonsGo = Il2.Go(
             "Buttons",
             typeof(RectTransform),
             typeof(HorizontalLayoutGroup),
@@ -390,10 +394,10 @@ public sealed class UIMessageService : MonoBehaviour
         buttonsGroup.padding = new RectOffset(0, 0, 0, 0);
 
         (_primaryButton, _primaryButtonImage, _primaryButtonText) =
-            CreateButton(buttonsGo.transform, font, "OK", OnPrimaryClicked);
+            CreateButton(buttonsGo.transform, font, "OK", (UnityEngine.Events.UnityAction)(System.Action)OnPrimaryClicked);
 
         (_secondaryButton, _secondaryButtonImage, _secondaryButtonText) =
-            CreateButton(buttonsGo.transform, font, "Cancel", OnSecondaryClicked);
+            CreateButton(buttonsGo.transform, font, "Cancel", (UnityEngine.Events.UnityAction)(System.Action)OnSecondaryClicked);
 
         _secondaryButton.gameObject.SetActive(false);
     }
@@ -404,7 +408,7 @@ public sealed class UIMessageService : MonoBehaviour
         string text,
         UnityEngine.Events.UnityAction onClick)
     {
-        var buttonGo = new GameObject(
+        var buttonGo = Il2.Go(
             "Button_" + text,
             typeof(RectTransform),
             typeof(Image),
@@ -424,7 +428,7 @@ public sealed class UIMessageService : MonoBehaviour
         button.targetGraphic = image;
         button.onClick.AddListener(onClick);
 
-        var labelGo = new GameObject("Text", typeof(RectTransform), typeof(Text));
+        var labelGo = Il2.Go("Text", typeof(RectTransform), typeof(Text));
         labelGo.transform.SetParent(buttonGo.transform, false);
 
         var labelRect = (RectTransform)labelGo.transform;
@@ -468,7 +472,7 @@ public sealed class UIMessageService : MonoBehaviour
         if (FindFirstObjectByType<EventSystem>() != null)
             return;
 
-        var eventSystemGo = new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
+        var eventSystemGo = Il2.Go("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
         DontDestroyOnLoad(eventSystemGo);
     }
 }

@@ -15,6 +15,9 @@ public static class ProStations
     private static bool _guardLogged;
 
     private static readonly object Gate = new();
+
+    /// <summary>The lock of the stations' slots: putting in and taking out wait while SPT's hideout update has them (author 2026-12-12).</summary>
+    internal static object Lock => Gate;
     private static readonly Dictionary<string, Dictionary<int, bool>> Cache = new();
 
     private static string IdOf(PmcData pmc) => ProHideout.Prop(pmc, "Id")?.ToString() ?? "unknown";
@@ -304,7 +307,32 @@ public static class ProStations
                 else
                 {
                     GiveBackUse(pmc, type, real);
-                    own.Slots = Json.Deserialize<BotHideoutArea>(Json.Serialize(real) ?? "{}")!.Slots;
+                    // only what the update did to the items that are in both (the fuel used) is taken back; the slots of this mod are never replaced: a card or tank put in or taken out
+                    // while the update ran (another request) stayed lost that way (author 2026-12-12: "die bitcoinfarm frisst die GPUs", a card loaded at 22:35 was gone a minute later)
+                    var after = Json.Deserialize<BotHideoutArea>(Json.Serialize(real) ?? "{}")!.Slots ?? [];
+                    var kept = 0;
+                    foreach (var mine in own.Slots ?? [])
+                    {
+                        var theirs = after.FirstOrDefault(x => x.LocationIndex == mine.LocationIndex)?.Items;
+                        for (var i = 0; mine.Items != null && i < mine.Items.Count; i++)
+                        {
+                            var same = theirs?.FirstOrDefault(x => x.Id == mine.Items[i].Id);
+                            if (same != null)
+                            {
+                                mine.Items[i] = same;
+                            }
+                            else
+                            {
+                                kept++;
+                            }
+                        }
+                    }
+
+                    if (kept > 0)
+                    {
+                        ProLog.Info("TEST stations: station " + type + ": " + kept + " item(s) in its slots were not in the game's update (put in meanwhile), they stay - ok.");
+                    }
+
                     foreach (var slot in real.Slots ?? [])
                     {
                         slot.Items?.Clear();

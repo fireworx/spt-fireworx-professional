@@ -53,22 +53,18 @@ public sealed class CraftReady
     public int Left { get; set; }
 }
 
-public sealed class CraftReadyResponse
+public sealed class CraftReadyResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public List<CraftReady> Crafts { get; set; } = [];
-    public string? Error { get; set; }
 }
 
-public sealed class CraftListResponse
+public sealed class CraftListResponse : ProResponse
 {
-    public bool Ok { get; set; }
     /// <summary>After collecting a craft: "stash" or "mail".</summary>
     public string? Where { get; set; }
     /// <summary>Skill points the server gave with this step (skill name to points); the client adds them to its own skills.</summary>
     public Dictionary<string, double> SkillPoints { get; set; } = [];
     public List<CraftRecipe> Recipes { get; set; } = [];
-    public string? Error { get; set; }
 }
 
 /// <summary>
@@ -187,8 +183,7 @@ public static class ProCraft
         }
         catch (Exception e)
         {
-            ProLog.Error("craft", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("craft", e);
         }
 
         return response;
@@ -292,8 +287,7 @@ public static class ProCraft
             var pmc = profiles.GetPmcProfile(sessionId);
             if (pmc == null)
             {
-                response.Error = "No profile";
-                return response;
+                return response.NoProfile();
             }
 
             var stash = ProHideout.StashItems(pmc);
@@ -553,8 +547,7 @@ public static class ProCraft
             var pmc = profiles.GetPmcProfile(sessionId);
             if (pmc == null)
             {
-                response.Error = "No profile";
-                return response;
+                return response.NoProfile();
             }
 
             if (services != null)
@@ -605,8 +598,7 @@ public static class ProCraft
         }
         catch (Exception e)
         {
-            ProLog.Error("craft", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("craft", e);
         }
 
         return response;
@@ -625,8 +617,7 @@ public static class ProCraft
             var pmc = profiles.GetPmcProfile(sessionId);
             if (pmc?.Inventory?.Items == null)
             {
-                response.Error = "No profile";
-                return response;
+                return response.NoProfile();
             }
 
             RefreshHideout(sessionId, pmc, services);
@@ -748,8 +739,7 @@ public static class ProCraft
             var pmc = profiles.GetPmcProfile(sessionId);
             if (pmc?.Inventory?.Items == null)
             {
-                response.Error = "No profile";
-                return response;
+                return response.NoProfile();
             }
 
             var recipe = Recipes(table).FirstOrDefault(r => ProHideout.Prop(r, "Id")?.ToString() == request.Recipe);

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -9,7 +9,7 @@ using EFT.UI;
 using JsonType;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 
 namespace Professional;
 
@@ -90,7 +90,7 @@ public static class StashWindow
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/stash/compact", "{}"));
+            var reply = await ProServer.Ask("/pro/stash/compact");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Sort stash failed: " + reply["Error"]);
@@ -116,7 +116,7 @@ public static class StashWindow
         try
         {
             Plugin.PushRules(); // the server merges ammo up to the stack size of the setting
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/stash/tidy", "{}"));
+            var reply = await ProServer.Ask("/pro/stash/tidy");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Tidy up failed: " + reply["Error"]);
@@ -129,6 +129,8 @@ public static class StashWindow
             var stayed = (int?)reply["Stayed"] ?? 0;
             var folded = (int?)reply["Folded"] ?? 0;
             var foldNote = folded > 0 ? " " + folded + " folded." : "";
+            var merged = (int?)reply["Merged"] ?? 0;
+            foldNote += merged > 0 ? " " + merged + " stacked onto others." : "";
             NotificationGate.Message(boxes == 0
                 ? "No containers found in the stash." + foldNote
                 : moved + " items went into the boxes, " + stayed + " stayed in the stash." + foldNote);
@@ -143,18 +145,22 @@ public static class StashWindow
     }
 
     /// <summary>Takes items of one kind out of the stash into the carried inventory until at least this many are carried over (a quest hand-over).</summary>
-    internal static async Task<bool> Pack(string tpl, int missing, string name)
+    internal static Task<bool> Pack(string tpl, int missing, string name) => Pack(new[] { tpl }, missing, name);
+
+    /// <summary>Packs what is missing of any of these kinds (a quest that takes any of 18 kinds of paper, author 2026-12-12: no PACK for them).</summary>
+    internal static async Task<bool> Pack(IEnumerable<string> tpls, int missing, string name)
     {
+        var kinds = new HashSet<string>(tpls);
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/stash/list", "{}"));
+            var reply = await ProServer.Ask("/pro/stash/list");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 NotificationGate.Warn("Could not read the stash.");
                 return false;
             }
 
-            var entries = (reply["Items"] as JArray ?? new JArray()).Where(e => (string)e["Tpl"] == tpl).OrderBy(e => (int)e["Inside"]).ToList();
+            var entries = (reply["Items"] as JArray ?? new JArray()).Where(e => kinds.Contains((string)e["Tpl"])).OrderBy(e => (int)e["Inside"]).ToList();
             var got = 0;
             var taken = 0;
             foreach (var entry in entries)
@@ -201,7 +207,7 @@ public static class StashWindow
             }
 
             var body = JsonConvert.SerializeObject(new { Id = id, Count = count });
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/stash/take", body));
+            var reply = await ProServer.Ask("/pro/stash/take", body);
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Taking " + name + " from the stash failed: " + reply["Error"]);
@@ -209,7 +215,7 @@ public static class StashWindow
                 return false;
             }
 
-            var flat = reply["Items"].ToString().ParseJsonTo<FlatItem[]>();
+            var flat = reply["Items"].ToString().ParseJsonTo<Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<FlatItem>>();
             var tree = Singleton<ItemFactory>.Instance.FlatItemsToTree(flat, true);
             if (tree.Items == null || !tree.Items.TryGetValue(id, out var root) || root == null)
             {
@@ -227,7 +233,7 @@ public static class StashWindow
             }
 
             StatsGuard.Revert();
-            var removed = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/stash/remove", body));
+            var removed = await ProServer.Ask("/pro/stash/remove", body);
             Plugin.Trace("Stash take " + name + " (" + id + "): into the inventory, removed from the stash = " + ((bool?)removed["Ok"] ?? false));
             if (!((bool?)removed["Ok"] ?? false))
             {

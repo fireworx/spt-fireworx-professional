@@ -2,7 +2,7 @@
 using System.Reflection;
 using EFT;
 using Newtonsoft.Json;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 
 namespace Professional.Core.Patches;
 
@@ -29,7 +29,7 @@ internal sealed class BoardKillPatch : ModulePatch
 
             var info = __instance.Profile?.Info;
             var body = JsonConvert.SerializeObject(new { Role = info?.Settings?.Role.ToString() ?? "", Side = info?.Side.ToString() ?? "" });
-            _ = SPT.Common.Http.RequestHandler.PostJsonAsync("/pro/board/kill", body);
+            _ = SPTushonka.Common.Http.RequestHandler.PostJsonAsync("/pro/board/kill", body);
             Plugin.Log("Board: kill reported (" + info?.Side + ", " + info?.Settings?.Role + ").");
         }
         catch (Exception e)

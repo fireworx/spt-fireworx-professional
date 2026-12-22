@@ -1,5 +1,5 @@
 ﻿using System;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using UnityEngine;
 
 namespace Professional;

@@ -4,7 +4,7 @@ using EFT;
 using EFT.UI;
 using EFT.UI.Matchmaker;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using Professional.Core.Services;
 using Professional.Shared.Data;
 
@@ -21,9 +21,11 @@ internal class MenuShowPatch : ModulePatch
             "Show",
             new[]
             {
-                typeof(Profile),
                 typeof(MatchmakerPlayersController),
-                typeof(ESessionMode)
+                typeof(EFT.Expansions.ExpansionsPlayerInfo),
+                typeof(GameModeDescriptor),
+                typeof(Profile),
+                typeof(EFT.SeasonalRewards.SeasonalRewardController)
             });
     }
 

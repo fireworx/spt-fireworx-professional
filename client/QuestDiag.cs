@@ -1,4 +1,4 @@
-using Comfort.Common;
+﻿using Comfort.Common;
 using Diz.LanguageExtensions;
 using EFT;
 using System;
@@ -68,6 +68,7 @@ internal static class QuestDiag
         Hook(harmony, prefix, typeof(HandoverQuestItemsWindow), "Show");
         Hook(harmony, prefix, typeof(HandoverQuestItemsWindow), "Accept");
         Hook(harmony, prefix, typeof(HandoverQuestItemsWindow), "TrySelectItemToHandover");
+        harmony.Patch(AccessTools.Method(typeof(HandoverQuestItemsWindow), nameof(HandoverQuestItemsWindow.TrySelectItemToHandover)), postfix: new HarmonyMethod(typeof(QuestDiag), nameof(Selected)));
 
         // why the TURN IN button is not shown: what the game checks for each carried item that matches an objective (author 2026-11-27)
         foreach (var method in typeof(QuestObjectiveView).GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
@@ -98,7 +99,7 @@ internal static class QuestDiag
                 return;
             }
 
-            foreach (var item in inventory.GetPlayerItems(EPlayerItems.AllExceptHideoutStashes))
+            foreach (var item in inventory.GetPlayerItems((EPlayerItems)15))
             {
                 if (item == null || !System.Linq.Enumerable.Contains(handover.target, item.TemplateId.ToString()))
                 {
@@ -132,7 +133,7 @@ internal static class QuestDiag
 
             var button = view._handoverButton;
             var done = quest.IsConditionDone(condition);
-            var fitting = ConditionalController<Quest>.GetItemsForCondition(profile.Inventory, handover).Length;
+            var fitting = ConditionalController<Quest>.GetItemsForCondition(profile.Inventory, handover, (EPlayerItems)15).Length;
             Plugin.Log("TEST quest hand-in button: " + quest.Template?.Name + ": button " + (button == null ? "none" : button.gameObject.activeSelf ? "shown" : "hidden") + ", objective done " + done + ", fitting item(s) " + fitting + " - ok.");
             if (button != null && !button.gameObject.activeSelf && !done && fitting > 0)
             {
@@ -172,15 +173,15 @@ internal static class QuestDiag
             }
 
             // fields of the base class of the view, not properties (the first version looked for properties and so never did anything)
-            var found = AccessTools.Field(__instance.GetType(), "Condition")?.GetValue(__instance);
-            var profile = AccessTools.Field(__instance.GetType(), "Profile")?.GetValue(__instance) as Profile;
+            var found = Acc.Of(__instance.GetType(), "Condition")?.GetValue(__instance);
+            var profile = Acc.Of(__instance.GetType(), "Profile")?.GetValue(__instance) as Profile;
             if (found == null || profile == null)
             {
                 Plugin.LogError("Quest hand-in: the TURN IN button could not be checked (condition " + (found != null) + ", profile " + (profile != null) + ").");
                 return;
             }
 
-            if (!(found is ConditionHandoverItem condition) || ConditionalController<Quest>.GetItemsForCondition(profile.Inventory, condition).Any(x => x?.CurrentAddress != null))
+            if (!(found is ConditionHandoverItem condition) || ConditionalController<Quest>.GetItemsForCondition(profile.Inventory, condition, (EPlayerItems)15).Any(x => x?.CurrentAddress != null))
             {
                 return;
             }
@@ -200,7 +201,8 @@ internal static class QuestDiag
         {
             foreach (var method in type.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
             {
-                if (method.Name == name && !method.IsAbstract)
+                // 5.0: a method without a direct caller is built into its callers, its hook would never run (QuestObjectiveView.QuestHandover() without arguments)
+                if (method.Name == name && !method.IsAbstract && (method.IsVirtual || PatchAudit.CallerCount(method) != 0))
                 {
                     harmony.Patch(method, prefix: prefix);
                 }
@@ -220,7 +222,7 @@ internal static class QuestDiag
             var text = "Quest hand-in: condition " + condition?.GetType().Name;
             foreach (var name in new[] { "value", "Value", "minDurability", "onlyFoundInRaid" })
             {
-                var member = (object)condition?.GetType().GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) ?? condition?.GetType().GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                var member = (object)Acc.Of(condition?.GetType(), name) ?? condition?.GetType().GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
                 var value = member is FieldInfo f ? f.GetValue(condition) : member is PropertyInfo pr && pr.GetIndexParameters().Length == 0 ? pr.GetValue(condition, null) : null;
                 if (value != null) text += " " + name + "=" + value;
             }
@@ -253,7 +255,7 @@ internal static class QuestDiag
     private static double Number(object target, string name)
     {
         var type = target?.GetType();
-        var value = type?.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(target)
+        var value = Acc.Of(type, name)?.GetValue(target)
                     ?? type?.GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(target, null);
         return value == null ? 0 : Convert.ToDouble(value);
     }
@@ -286,7 +288,7 @@ internal static class QuestDiag
             {
                 foreach (System.Collections.DictionaryEntry entry in checkers)
                 {
-                    if (ReferenceEquals(entry.Key, condition))
+                    if (Il2.Same(entry.Key, condition))
                     {
                         needed -= Number(entry.Value, "CurrentValue");
                     }
@@ -335,6 +337,28 @@ internal static class QuestDiag
         catch (Exception e)
         {
             Plugin.LogError("Quest hand-in fix failed: " + e);
+        }
+    }
+
+    private static int _selectLogged;
+
+    /// <summary>5.0 check (author 2026-12-11: the hand-in at Jaeger did not work, the clicks reached the window but nothing was handed in): whether the item is selected now, and if not, why.</summary>
+    private static void Selected(HandoverQuestItemsWindow __instance, Item item)
+    {
+        try
+        {
+            if (item == null || _selectLogged++ >= 20)
+            {
+                return;
+            }
+
+            var active = __instance.IsActive(item, out var tooltip);
+            Plugin.Log("Quest hand-in select: " + item.ShortName.Localized() + " x" + item.StackObjectsCount + " FiR=" + item.MarkedAsSpawnedInSession + " -> selected " + __instance.IsSelected(item) + ", active " + active
+                       + (string.IsNullOrEmpty(tooltip) ? "" : " (" + tooltip.Localized() + ")") + ".");
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Quest hand-in select log: " + e.Message);
         }
     }
 

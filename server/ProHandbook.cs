@@ -70,6 +70,20 @@ public static class ProHandbook
                 });
             }
 
+            // items mods put into the handbook at load (ProMapItems: the six plan maps) are only in the database, not in the file (author 2026-12-11)
+            var added = 0;
+            var known = new HashSet<string>(response.Items.Select(i => i.Id));
+            var templates = Core.Services.ReflectionUtil.GetService<SPTarkov.Server.Core.Models.Spt.Tables.TemplateTable>();
+            foreach (var item in templates?.Handbook?.Items ?? [])
+            {
+                if (known.Add(item.Id.ToString()))
+                {
+                    response.Items.Add(new HandbookItemInfo { Id = item.Id.ToString(), Parent = item.ParentId.ToString(), Price = (long)(item.Price ?? 0) });
+                    added++;
+                }
+            }
+
+            ProLog.Info("TEST handbook: " + added + " item(s) of mods added from the database.");
             ProLog.Info("TEST handbook: " + response.Categories.Count + " categories and " + response.Items.Count + " items read - ok.");
             return _cache = response;
         }

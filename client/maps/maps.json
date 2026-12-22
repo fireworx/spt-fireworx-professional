@@ -1,0 +1,98 @@
+{
+  "Version": 1,
+  "Maps": [
+    {
+      "Keys": [
+        "bigmap"
+      ],
+      "Name": "Customs",
+      "Rotation": 180
+    },
+    {
+      "Keys": [
+        "factory4_day",
+        "factory4_night"
+      ],
+      "Name": "Factory",
+      "Rotation": 90
+    },
+    {
+      "Keys": [
+        "sandbox",
+        "sandbox_high"
+      ],
+      "Name": "Ground Zero",
+      "Rotation": 180
+    },
+    {
+      "Keys": [
+        "interchange"
+      ],
+      "Name": "Interchange",
+      "Rotation": 180
+    },
+    {
+      "Keys": [
+        "laboratory"
+      ],
+      "Name": "Labs",
+      "Rotation": 270
+    },
+    {
+      "Keys": [
+        "labyrinth"
+      ],
+      "Name": "Labyrinth",
+      "Rotation": 90
+    },
+    {
+      "Keys": [
+        "lighthouse"
+      ],
+      "Name": "Lighthouse",
+      "Rotation": 180
+    },
+    {
+      "Keys": [
+        "rezervbase"
+      ],
+      "Name": "Reserve",
+      "Rotation": 180
+    },
+    {
+      "Keys": [
+        "shoreline"
+      ],
+      "Name": "Shoreline",
+      "Rotation": 180
+    },
+    {
+      "Keys": [
+        "tarkovstreets"
+      ],
+      "Name": "Streets of Tarkov",
+      "Rotation": 180
+    },
+    {
+      "Keys": [
+        "woods"
+      ],
+      "Name": "Woods",
+      "Rotation": 180
+    },
+    {
+      "Keys": [
+        "terminal"
+      ],
+      "Name": "Terminal",
+      "Rotation": 180
+    },
+    {
+      "Keys": [
+        "icebreaker"
+      ],
+      "Name": "Icebreaker",
+      "Rotation": 180
+    }
+  ]
+}

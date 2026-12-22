@@ -156,7 +156,7 @@ internal static class TradeLayouts
 
             DestroyPanel();
             var parent = screen._stashScroll.viewport != null ? screen._stashScroll.viewport : (RectTransform)screen._stashScroll.transform;
-            _root = new GameObject("ProTradeLayouts", typeof(RectTransform));
+            _root = Il2.Go("ProTradeLayouts", typeof(RectTransform));
             var rect = (RectTransform)_root.transform;
             rect.SetParent(parent, false);
             rect.anchorMin = Vector2.zero;
@@ -169,7 +169,7 @@ internal static class TradeLayouts
             rect.SetAsLastSibling();
 
             // the groups stand one below the other in a scroll area of their own (more grids than the screen is high)
-            var content = new GameObject("Content", typeof(RectTransform));
+            var content = Il2.Go("Content", typeof(RectTransform));
             var contentRect = (RectTransform)content.transform;
             contentRect.SetParent(rect, false);
             contentRect.anchorMin = new Vector2(0f, 1f);
@@ -247,7 +247,7 @@ internal static class TradeLayouts
 
     private static void AddGroup(RectTransform parent, string title, CompoundItem item, ItemContext sourceContext, InventoryController controller, ItemUiContext ui, TextMeshProUGUI font, ContainedGridsView template)
     {
-        var header = new GameObject("Header " + title, typeof(RectTransform));
+        var header = Il2.Go("Header " + title, typeof(RectTransform));
         header.transform.SetParent(parent, false);
         var label = header.AddComponent<TextMeshProUGUI>();
         if (font != null)
@@ -264,7 +264,7 @@ internal static class TradeLayouts
 
         var context = sourceContext as TradingItemContext;
         var itemContext = context != null ? new TradingItemContext(item, context) : sourceContext;
-        var view = item.GetItemComponent<GridLayoutComponent>() != null || template != null ? ContainedGridsView.CreateGrids(item, template) : null;
+        var view = item.Comp<GridLayoutComponent>() != null || template != null ? ContainedGridsView.CreateGrids(item, template) : null;
         if (view == null)
         {
             Plugin.Log("Trade layouts: " + title + " has no layout view (no layout prefab, no default template found).");
@@ -273,7 +273,7 @@ internal static class TradeLayouts
 
         // The view's own rectangle does not always cover its grids (a backpack's did not): it stands in a holder whose size is taken from
         // everything the view really draws, so the groups below it do not run into it.
-        var holder = new GameObject("Holder " + title, typeof(RectTransform));
+        var holder = Il2.Go("Holder " + title, typeof(RectTransform));
         var holderRect = (RectTransform)holder.transform;
         holderRect.SetParent(parent, false);
         holderRect.anchorMin = new Vector2(0f, 1f);

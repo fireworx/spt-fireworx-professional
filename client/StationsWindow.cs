@@ -8,7 +8,7 @@ using EFT.InventoryLogic;
 using EFT.UI;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using UnityEngine;
 
 namespace Professional;
@@ -57,18 +57,6 @@ public static class StationsWindow
         return span.TotalHours >= 1 ? (int)span.TotalHours + " h " + span.Minutes + " min" : span.Minutes + " min";
     }
 
-    private static Item Make(string tpl)
-    {
-        try
-        {
-            return Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), tpl, null);
-        }
-        catch (Exception e)
-        {
-            Plugin.LogError("Stations: no item for " + tpl + ": " + e.Message);
-            return null;
-        }
-    }
 
     private static string Amount(double value)
     {
@@ -77,7 +65,7 @@ public static class StationsWindow
 
     private static async Task<JObject> Info(int area)
     {
-        var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/station/info", JsonConvert.SerializeObject(new { Area = area })));
+        var reply = await ProServer.Ask("/pro/station/info", JsonConvert.SerializeObject(new { Area = area }));
         if (!((bool?)reply["Ok"] ?? false))
         {
             Plugin.LogError("Station " + area + " info failed: " + reply["Error"]);
@@ -217,7 +205,7 @@ public static class StationsWindow
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/station/overview", "{}"));
+            var reply = await ProServer.Ask("/pro/station/overview");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Station overview failed: " + reply["Error"]);
@@ -379,7 +367,7 @@ public static class StationsWindow
         foreach (var slot in slots.Where(x => !string.IsNullOrEmpty((string)x["Tpl"])))
         {
             var tpl = (string)slot["Tpl"];
-            var item = Make(tpl);
+            var item = ItemTile.FromTpl(tpl);
             var index = (int)slot["Index"];
             status.Rows.Add(new MessagesPanel.Row
             {
@@ -412,7 +400,7 @@ public static class StationsWindow
                 var entry = group.First();
                 var count = group.Count();
                 var id = (string)entry["Id"];
-                var item = Make((string)entry["Tpl"]);
+                var item = ItemTile.FromTpl((string)entry["Tpl"]);
                 any = true;
                 status.Rows.Add(new MessagesPanel.Row
                 {
@@ -458,7 +446,7 @@ public static class StationsWindow
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/" + route, JsonConvert.SerializeObject(body)));
+            var reply = await ProServer.Ask("/pro/" + route, JsonConvert.SerializeObject(body));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError(route + " failed: " + reply["Error"]);
@@ -510,6 +498,7 @@ public static class StationsWindow
     private static async Task<bool> LoadCarried(int area, Item item)
     {
         var guarded = false;
+        (Item Item, float Amount) takenOff = (null, 0f);
         try
         {
             var player = GamePlayerOwner.MyPlayer;
@@ -520,19 +509,36 @@ public static class StationsWindow
 
             StatsGuard.Begin(player.Profile);
             guarded = true;
+            // one a slot (author 2026-12-12): of a stack one is taken, of a stack of uses one full one is taken off and sent as a new item, the rest stays on you
             var flat = JArray.Parse(Singleton<ItemFactory>.Instance.TreeToFlatItems(new[] { item }).ToJson());
-            if (!await LocalTrade.TakeForServer(player, item, 1))
+            var root = (JObject)flat[0];
+            root["upd"] ??= new JObject();
+            root["upd"]["StackObjectsCount"] = 1;
+            if (VStash.TakeOneFull(item, out var full))
+            {
+                root["_id"] = MongoID.Generate().ToString();
+                root["upd"]["Resource"] = new JObject { ["Value"] = full };
+                takenOff = (item, full);
+            }
+            else if (!await LocalTrade.TakeForServer(player, item, 1))
             {
                 NotificationGate.Warn("Could not take the item out of your inventory.");
                 return false;
             }
 
             var body = new JObject { ["Area"] = area, ["Items"] = flat };
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/generator/load", body.ToString(Formatting.None)));
+            var reply = await ProServer.Ask("/pro/generator/load", body.ToString(Formatting.None));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Station load failed: " + reply["Error"]);
-                await LocalTrade.Give(player, item); // put it back
+                if (takenOff.Item != null)
+                {
+                    VStash.GiveBackFull(takenOff.Item, takenOff.Amount);
+                }
+                else
+                {
+                    await LocalTrade.Give(player, item); // put it back
+                }
                 NotificationGate.Warn("Could not load: " + reply["Error"]);
                 return false;
             }

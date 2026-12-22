@@ -3,7 +3,7 @@ using Comfort.Common;
 using EFT;
 using EFT.HealthSystem;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 using Professional.Core.Services;
 
@@ -57,9 +57,11 @@ public class ActiveHealthControllerPatch : ModulePatch
     }
 
     [PatchPrefix]
-    public static bool PatchPrefix(ActiveHealthController __instance, float height, Player ___Player)
+    public static bool PatchPrefix(ActiveHealthController __instance, float height)
     {
-        if (___Player.IsAI || height <= 0)
+        // SPT 5.0: no field injection (___Player) on interop types; it also broke every other patch of HandleFall (Fall Damage)
+        var player = __instance.Player;
+        if (player == null || player.IsAI || height <= 0)
         {
             return true;
         }

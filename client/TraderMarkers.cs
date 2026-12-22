@@ -19,6 +19,7 @@ internal static class TraderMarkers
 {
     private static readonly Color Known = new Color(0.35f, 0.9f, 0.4f, 1f);
     private static readonly Color Unknown = new Color(0.95f, 0.3f, 0.3f, 1f);
+    private static readonly Color Vex = new Color(0.9f, 0.3f, 0.9f, 1f); // magenta as on the raid map
     private static GUIStyle _style;
     private static float _logged;
 
@@ -37,7 +38,7 @@ internal static class TraderMarkers
     private static List<Marker> _places = new List<Marker>();
     private static float _scan;
     private static object _world;
-    private static FieldInfo _parameters, _id, _location;
+    private static Acc _parameters, _id, _location;
 
     /// <summary>Whether the level's walls or ground lie between the camera and the place (looked at four times a second per place; the last 0.8 m before it do not count).</summary>
     private static bool Blocked(string key, Vector3 from, Vector3 to) => SightCheck.Blocked("t:" + key, from, to);
@@ -75,12 +76,12 @@ internal static class TraderMarkers
         RawExits.Clear();
         try
         {
-            _parameters = _parameters ?? typeof(TransitPoint).GetField("parameters", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            foreach (var p in SceneCache.Transits())
+            _parameters = _parameters ?? Acc.Of(typeof(TransitPoint), "parameters");
+            foreach (var p in SceneObjects.Transits())
             {
                 var parameters = _parameters?.GetValue(p);
-                _id = _id ?? parameters?.GetType().GetField("id", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                _location = _location ?? parameters?.GetType().GetField("location", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                _id = _id ?? Acc.Of(parameters?.GetType(), "id");
+                _location = _location ?? Acc.Of(parameters?.GetType(), "location");
                 if (_id?.GetValue(parameters) is int id && _location?.GetValue(parameters) is string location)
                 {
                     RawTransits.Add((id, FastTravel.Key(location), p.transform.position));
@@ -114,7 +115,7 @@ internal static class TraderMarkers
     // transits and exits of the map (the state known / unknown is looked at every 3 s, the scene is not searched again)
     private static void Scan(GameWorld world, string here)
     {
-        if (!ReferenceEquals(world, _world))
+        if (!Il2.Same(world, _world))
         {
             _found = 0;
             RawTransits.Clear();
@@ -170,7 +171,7 @@ internal static class TraderMarkers
         foreach (var door in DoorInteraction.DoorsOnMap())
         {
             // head height above the ground; where the bound thing is big (a group of objects, the middle far from where the player stood when he bound it) the place in front of it is taken
-            var spot = Vector3.Distance(new Vector3(door.Middle.x, 0f, door.Middle.z), new Vector3(door.Front.x, 0f, door.Front.z)) > 4f ? door.Front : new Vector3(door.Middle.x, door.Front.y, door.Middle.z);
+            var spot = door.Spot;
             foreach (var entry in door.Entries)
             {
                 if (entry == DoorBinds.Hideout)
@@ -190,12 +191,26 @@ internal static class TraderMarkers
 
         if (Plugin.TransitMarkersOn)
         {
-            if (!ReferenceEquals(world, _world) || Time.unscaledTime > _scan)
+            if (!Il2.Same(world, _world) || Time.unscaledTime > _scan)
             {
                 Scan(world, here);
             }
 
-            all.AddRange(_places);
+            // the V-Ex points (author 2026-12-13): magenta with the name when discovered, red "Unknown V-Ex" when not; the exit of the game at the same place is not shown twice
+            var vex = VexPoints.Points;
+            foreach (var place in _places)
+            {
+                if (!place.Key.StartsWith("exit:", StringComparison.Ordinal) || !vex.Any(v => Vector3.Distance(v.At, place.Spot) < 12f))
+                {
+                    all.Add(place);
+                }
+            }
+
+            foreach (var v in vex)
+            {
+                var known = Discovery.KnowsVex(here, v.Key);
+                all.Add(new Marker { Key = "vex:" + v.Key, Spot = v.At, Color = known ? Vex : Unknown, Text = known ? "V-Ex " + v.Title : "Unknown V-Ex" });
+            }
         }
 
         return all;
@@ -233,7 +248,7 @@ internal static class TraderMarkers
                     continue;
                 }
 
-                var screen = camera.WorldToScreenPoint(point);
+                var screen = Il2.ToScreen(camera, point);
                 if (screen.z <= 0f || screen.x < -50f || screen.x > Screen.width + 50f || screen.y < -50f || screen.y > Screen.height + 50f)
                 {
                     continue;

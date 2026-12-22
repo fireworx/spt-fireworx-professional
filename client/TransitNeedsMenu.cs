@@ -96,9 +96,9 @@ internal static class TransitNeedsMenu
             });
         }
 
-        // keys in the key ring and maps in the map case are not "carried", but are meant too (author 2026-12-05)
+        // keys in the key ring are not "carried", but are meant too (author 2026-12-05)
         var carried = new HashSet<string>(LocalTrade.CarriedItems(player).Select(i => i.TemplateId.ToString()));
-        foreach (var (tpl, from) in Keyring.Snapshot().Select(k => (k.Tpl, "key ring")).Concat(MapCase.Snapshot().Select(m => (m, "map case")))
+        foreach (var (tpl, from) in Keyring.Snapshot().Select(k => (k.Tpl, "key ring"))
                      .Where(x => !carried.Contains(x.Item1) && !current.Contains(x.Item1)).GroupBy(x => x.Item1).Select(g => g.First()).OrderBy(x => x.Item2).ThenBy(x => FastTravel.ItemName(x.Item1)))
         {
             var chosen = tpl;

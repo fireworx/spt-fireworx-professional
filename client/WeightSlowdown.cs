@@ -3,7 +3,7 @@ using System.Reflection;
 using Comfort.Common;
 using EFT;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace Professional;
@@ -26,7 +26,7 @@ internal class WeightSlowdownPatch : ModulePatch
         {
             var percent = Plugin.WeightSlowdownPercent;
             var player = GamePlayerOwner.MyPlayer;
-            if (percent >= 100 || player == null || !ReferenceEquals(player.Physical, __instance))
+            if (percent >= 100 || player == null || !Il2.Same(player.Physical, __instance))
             {
                 return;
             }
@@ -59,7 +59,7 @@ internal class WeightSlowdownPatch : ModulePatch
         _next = Time.unscaledTime + 3f;
         var world = Singleton<GameWorld>.Instance;
         var player = GamePlayerOwner.MyPlayer;
-        if (world == null || player?.Physical == null || ReferenceEquals(world, _applied) || !Plugin.IsInRaid())
+        if (world == null || player?.Physical == null || Il2.Same(world, _applied) || !Plugin.IsInRaid())
         {
             return;
         }

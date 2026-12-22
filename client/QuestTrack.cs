@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using UnityEngine;
 
 namespace Professional;
@@ -29,7 +29,7 @@ internal static class QuestTrack
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/quests/track", new JObject { ["Id"] = id, ["Tracked"] = tracked }.ToString(Newtonsoft.Json.Formatting.None)));
+            var reply = await ProServer.Ask("/pro/quests/track", new JObject { ["Id"] = id, ["Tracked"] = tracked }.ToString(Newtonsoft.Json.Formatting.None));
             _untracked = new HashSet<string>((reply["Untracked"] as JArray ?? new JArray()).Select(t => (string)t));
             return (bool?)reply["Ok"] ?? false;
         }

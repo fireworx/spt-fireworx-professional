@@ -8,7 +8,7 @@ using EFT.InventoryLogic;
 using EFT.UI;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using UnityEngine;
 
 namespace Professional;
@@ -71,7 +71,7 @@ public static class HideoutBuild
                 return null;
             }
 
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/hideout/list", "{}"));
+            var reply = await ProServer.Ask("/pro/hideout/list");
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Hideout list failed: " + reply["Error"]);
@@ -118,7 +118,7 @@ public static class HideoutBuild
                     Item item = null;
                     try
                     {
-                        item = factory.CreateItem(MongoID.Generate(), tpl, null);
+                        item = ItemTile.FromTpl(tpl);
                     }
                     catch (Exception e)
                     {
@@ -262,7 +262,7 @@ public static class HideoutBuild
             }
 
             var body = JsonConvert.SerializeObject(new { Area = area, Carried = given, Take = fromStash });
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/hideout/contribute", body));
+            var reply = await ProServer.Ask("/pro/hideout/contribute", body);
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Handing in for " + name + " failed on the server: " + reply["Error"] + " (material was already taken)");
@@ -295,7 +295,7 @@ public static class HideoutBuild
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/wishstation/set", JsonConvert.SerializeObject(new { Area = area, On = on })));
+            var reply = await ProServer.Ask("/pro/wishstation/set", JsonConvert.SerializeObject(new { Area = area, On = on }));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Wishlist of a station failed: " + reply["Error"]);
@@ -391,7 +391,7 @@ public static class HideoutBuild
             }
 
             var body = JsonConvert.SerializeObject(new { Area = area, Take = fromStash });
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/hideout/build", body));
+            var reply = await ProServer.Ask("/pro/hideout/build", body);
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Building " + name + " failed on the server: " + reply["Error"] + " (material was already taken)");

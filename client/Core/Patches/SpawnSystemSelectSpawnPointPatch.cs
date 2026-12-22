@@ -3,8 +3,8 @@ using System.Reflection;
 using EFT;
 using EFT.Game.Spawning;
 using HarmonyLib;
-using SPT.Common.Http;
-using SPT.Reflection.Patching;
+using SPTushonka.Common.Http;
+using SPTushonka.Reflection.Patching;
 using Professional.Core.Services;
 using Professional.Shared.Data;
 

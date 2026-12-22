@@ -9,8 +9,8 @@ using EFT;
 using EFT.HealthSystem;
 using HarmonyLib;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
-using SPT.Reflection.Patching;
+using SPTushonka.Common.Http;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace Professional;
@@ -69,6 +69,97 @@ internal static class DeathRevive
 
         _until = Time.unscaledTime + 10f;
         Plugin.Log("Death: " + type + " would have killed the player, cancelled; health, energy and water restored.");
+        _ = Decide(player, health);
+    }
+
+    /// <summary>The portable defibrillator (a barter item of the game).</summary>
+    private const string Defibrillator = "5c052e6986f7746b207bc3c9";
+
+    /// <summary>
+    /// A defibrillator you carry, on a map that is not the one of the hideout (author 2026-12-13): the black screen asks - the defibrillator (used up) brings you back fully, without losing
+    /// your gear, at the nearest transit of this map you know; or the hideout as always. On the map of the hideout, or without one, it is the hideout without asking.
+    /// </summary>
+    private static async Task Decide(Player player, ActiveHealthController health)
+    {
+        Item defib = null;
+        try
+        {
+            defib = player.Profile.Inventory.Equipment.GetAllItems().FirstOrDefault(i => i != null && i.TemplateId == Defibrillator);
+            if (defib != null)
+            {
+                var here = FastTravel.CurrentMap();
+                var hideoutMap = await HideoutMap();
+                if (hideoutMap != null && string.Equals(hideoutMap, here, StringComparison.OrdinalIgnoreCase))
+                {
+                    Plugin.Log("TEST death choice: on the map of the hideout, no question (defibrillator kept) - ok.");
+                    defib = null;
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Death: the defibrillator check failed: " + e.Message);
+            defib = null;
+        }
+
+        if (defib == null)
+        {
+            ToTheHideout(player, health);
+            return;
+        }
+
+        // safe while the question stands: the damage that comes is healed, the bots do not see the player
+        _until = Time.unscaledTime + 600f;
+        DebugGhost.Begin(player);
+        var useIt = await DeathFade.Ask("You went down.\nYou carry a portable defibrillator.", "USE THE DEFIBRILLATOR", "GO TO THE HIDEOUT");
+        DebugGhost.End();
+        _until = Time.unscaledTime + 10f;
+        if (!useIt)
+        {
+            ToTheHideout(player, health);
+            return;
+        }
+
+        var used = Plugin.DefibrillatorUsedUp && await LocalTrade.TakeForServer(player, defib, 1); // the setting Defibrillator Used Up (author 2026-12-13, default off)
+        Heal(health);
+        _ = Settle(health);
+        var where = WakeAtTransit(player);
+        Plugin.Log("TEST death defibrillator: " + (used ? "used up" : Plugin.DefibrillatorUsedUp ? "could not be taken (kept)" : "kept (setting Defibrillator Used Up off)") + ", the player is fully back " + where + ", the gear stays - ok.");
+        DeathFade.WakeHere("The defibrillator brought you back.\n" + (where.StartsWith("at", StringComparison.Ordinal) ? "You wake up " + where + "." : "You wake up where you fell."));
+    }
+
+    /// <summary>The map the hideout is on (the server's list), or null.</summary>
+    private static async Task<string> HideoutMap()
+    {
+        var reply = await ProServer.Ask("/pro/debugtravel/list");
+        var hideout = (reply["Entries"] as JArray ?? new JArray()).FirstOrDefault(e => (string)e["Kind"] == "hideout");
+        return hideout == null ? null : (string)hideout["Map"];
+    }
+
+    /// <summary>The player is put at the nearest transit of this map whose way he knows; returns where ("at the transit to ...") or "where he fell".</summary>
+    private static string WakeAtTransit(Player player)
+    {
+        var here = FastTravel.CurrentMap();
+        var known = FastTravel.ServerPoints.Where(p => string.Equals(p.From, here, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(p.To) && Discovery.KnowsLink(here, p.To))
+            .OrderBy(p => Vector3.Distance(p.Position, player.Position)).FirstOrDefault();
+        if (known == null)
+        {
+            return "where he fell (no known transit on this map)";
+        }
+
+        var target = known.Position;
+        if (Physics.Raycast(target + new Vector3(0f, 6f, 0f), Vector3.down, out var ground, 20f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+        {
+            target = ground.point;
+        }
+
+        player.Teleport(target + new Vector3(0f, 0.2f, 0f));
+        return "at the transit to " + FastTravel.MapName(known.To);
+    }
+
+    /// <summary>The death as before the defibrillator: counted, the gear the settings name dropped, the player moved to the hideout.</summary>
+    private static void ToTheHideout(Player player, ActiveHealthController health)
+    {
         CountDeath(player);
         _ = Settle(health);
         var dropped = DropGear(player);
@@ -142,7 +233,7 @@ internal static class DeathRevive
 
                 var name = item.ShortName.Localized();
                 Dropping.Add(item.Id);
-                if (!await ItemMove.Throw(player.InventoryController, item, () => !ReferenceEquals(equipment.GetSlot(slot).ContainedItem, item)))
+                if (!await ItemMove.Throw(player.InventoryController, item, () => !Il2.Same(equipment.GetSlot(slot).ContainedItem, item)))
                 {
                     Plugin.LogError("Death: " + name + " (" + slot + ") could not be thrown, it stays with you.");
                     continue;
@@ -269,7 +360,7 @@ internal static class DeathRevive
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync("/pro/debugtravel/list", "{}"));
+            var reply = await ProServer.Ask("/pro/debugtravel/list");
             var here = FastTravel.CurrentMap();
             var hideouts = (reply["Entries"] as JArray ?? new JArray()).Where(e => (string)e["Kind"] == "hideout").ToList();
             var target = hideouts.FirstOrDefault(e => (string)e["Map"] == here) ?? hideouts.FirstOrDefault();
@@ -328,11 +419,11 @@ internal class DeathStatsPatch : ModulePatch
             var side = profile.Info.Side == EPlayerSide.Savage ? EFT.Counters.CounterTag.Scav : EFT.Counters.CounterTag.Pmc;
             if (exitStatus != ExitStatus.Killed)
             {
-                stats.AddInt(-1, EFT.Counters.CounterTag.ExitStatus, exitStatus, side);
-                stats.AddInt(1, EFT.Counters.CounterTag.ExitStatus, ExitStatus.Killed, side);
-                var streak = stats.GetInt(EFT.Counters.CounterTag.CurrentWinStreak, side);
-                stats.MaxInt(streak, EFT.Counters.CounterTag.LongestWinStreak, side);
-                stats.SetInt(0, EFT.Counters.CounterTag.CurrentWinStreak, side);
+                stats.AddInt(-1, Il2.Box(EFT.Counters.CounterTag.ExitStatus), Il2.Box(exitStatus), Il2.Box(side));
+                stats.AddInt(1, Il2.Box(EFT.Counters.CounterTag.ExitStatus), Il2.Box(ExitStatus.Killed), Il2.Box(side));
+                var streak = stats.GetInt(Il2.Box(EFT.Counters.CounterTag.CurrentWinStreak), Il2.Box(side));
+                stats.MaxInt(streak, Il2.Box(EFT.Counters.CounterTag.LongestWinStreak), Il2.Box(side));
+                stats.SetInt(0, Il2.Box(EFT.Counters.CounterTag.CurrentWinStreak), Il2.Box(side));
             }
 
             Plugin.Log("TEST death stats: the raid ended as " + exitStatus + ", counted as KIA in the statistics (win streak ended) - ok.");

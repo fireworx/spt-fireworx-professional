@@ -18,7 +18,7 @@ using UnityEngine.UI;
 namespace Professional;
 
 /// <summary>
-/// Key ring and map case as two tiles below the special slots.
+/// The key ring as a tile below the special slots (the map case went away, author 2026-12-14).
 /// The game draws the special slots in <c>SearchableSlotView.CreateSlots</c> (pockets) into <c>_specSlotsPanel</c>, one copy of
 /// <c>_specSlotTemplate</c> per slot. A postfix puts an own panel below it (no header) with two copies of the same template,
 /// each showing a stand-in slot that holds a stand-in container (key tool / documents case look) filled from the key ring and the map case.
@@ -46,11 +46,11 @@ public static class CaseTiles
     /// <summary>Which stand-in container is the key ring (true) and which the map case (false).</summary>
     private static readonly Dictionary<Item, bool> KindOf = new Dictionary<Item, bool>();
 
-    private static readonly FieldInfo ShowSlotsField = AccessTools.Field(typeof(SearchableSlotView), "_showSlots");
-    private static readonly FieldInfo SlotsDisposableField = AccessTools.Field(typeof(SearchableSlotView), "_slotsDisposable");
-    private static readonly FieldInfo ControllerField = AccessTools.Field(typeof(SlotView), "ItemController");
-    private static readonly FieldInfo SkillsField = AccessTools.Field(typeof(SlotView), "Skills");
-    private static readonly FieldInfo InsuranceField = AccessTools.Field(typeof(SlotView), "InsuranceCompany");
+    private static readonly Acc ShowSlotsField = Acc.Of(typeof(SearchableSlotView), "_showSlots");
+    private static readonly Acc SlotsDisposableField = Acc.Of(typeof(SearchableSlotView), "_slotsDisposable");
+    private static readonly Acc ControllerField = Acc.Of(typeof(SlotView), "ItemController");
+    private static readonly Acc SkillsField = Acc.Of(typeof(SlotView), "Skills");
+    private static readonly Acc InsuranceField = Acc.Of(typeof(SlotView), "InsuranceCompany");
 
     private static float _nextWarn;
     private static readonly string StandInProfile = MongoID.Generate().ToString();
@@ -87,38 +87,81 @@ public static class CaseTiles
         var tryRun = AccessTools.GetDeclaredMethods(typeof(ItemController)).FirstOrDefault(m => m.Name == "TryRunNetworkTransaction");
         if (canExecute != null)
         {
-            harmony.Patch(canExecute, prefix: new HarmonyMethod(typeof(CaseTiles), nameof(CanExecutePre)));
+            try
+            {
+                harmony.Patch(canExecute, prefix: new HarmonyMethod(typeof(CaseTiles), nameof(CanExecutePre)));
+            }
+            catch (Exception e)
+            {
+                Plugin.LogError("Cases: a hook could not be set: " + e.Message);
+            }
         }
 
         if (run != null)
         {
-            harmony.Patch(run, prefix: new HarmonyMethod(typeof(CaseTiles), nameof(RunPre)));
+            try
+            {
+                harmony.Patch(run, prefix: new HarmonyMethod(typeof(CaseTiles), nameof(RunPre)));
+            }
+            catch (Exception e)
+            {
+                Plugin.LogError("Cases: a hook could not be set: " + e.Message);
+            }
         }
 
         if (tryRun != null)
         {
-            harmony.Patch(tryRun, prefix: new HarmonyMethod(typeof(CaseTiles), nameof(TryRunPre)));
+            try
+            {
+                harmony.Patch(tryRun, prefix: new HarmonyMethod(typeof(CaseTiles), nameof(TryRunPre)));
+            }
+            catch (Exception e)
+            {
+                Plugin.LogError("Cases: a hook could not be set: " + e.Message);
+            }
         }
 
-        var inline = AccessTools.Method(typeof(SearchableSlotView), "TryShowSearchableItemView");
+        // 5.0: TryShowSearchableItemView is built into its callers; it ends in ShowContent(Item), which the game calls directly
+        var inline = AccessTools.Method(typeof(SearchableSlotView), "ShowContent", new[] { typeof(Item) });
         if (inline != null)
         {
-            harmony.Patch(inline, prefix: new HarmonyMethod(typeof(CaseTiles), nameof(InlinePre)));
+            try
+            {
+                harmony.Patch(inline, prefix: new HarmonyMethod(typeof(CaseTiles), nameof(InlinePre)));
+            }
+            catch (Exception e)
+            {
+                Plugin.LogError("Cases: a hook could not be set: " + e.Message);
+            }
         }
 
         var accept = AccessTools.Method(typeof(SlotView), "CanAccept");
         if (accept != null)
         {
-            harmony.Patch(accept, prefix: new HarmonyMethod(typeof(CaseTiles), nameof(SlotAcceptPre)));
+            try
+            {
+                harmony.Patch(accept, prefix: new HarmonyMethod(typeof(CaseTiles), nameof(SlotAcceptPre)));
+            }
+            catch (Exception e)
+            {
+                Plugin.LogError("Cases: a hook could not be set: " + e.Message);
+            }
         }
 
         var click = AccessTools.Method(typeof(ItemView), "OnClick");
         if (click != null)
         {
-            harmony.Patch(click, prefix: new HarmonyMethod(typeof(CaseTiles), nameof(ClickPre)));
+            try
+            {
+                harmony.Patch(click, prefix: new HarmonyMethod(typeof(CaseTiles), nameof(ClickPre)));
+            }
+            catch (Exception e)
+            {
+                Plugin.LogError("Cases: a hook could not be set: " + e.Message);
+            }
         }
 
-        Plugin.Log("Cases: hooks " + (inline != null ? "TryShowSearchableItemView " : "") + (accept != null ? "SlotView.CanAccept " : "") + (click != null ? "OnClick " : "") + (create != null ? "CreateSlots " : "") + (canExecute != null ? "CanExecute " : "") + (run != null ? "RunNetworkTransaction " : "") + (tryRun != null ? "TryRunNetworkTransaction" : "") + ".");
+        Plugin.Log("Cases: hooks " + (inline != null ? "ShowContent " : "") + (accept != null ? "SlotView.CanAccept " : "") + (click != null ? "OnClick " : "") + (create != null ? "CreateSlots " : "") + (canExecute != null ? "CanExecute " : "") + (run != null ? "RunNetworkTransaction " : "") + (tryRun != null ? "TryRunNetworkTransaction" : "") + ".");
     }
 
     // ---------------------------------------------------------------- tiles
@@ -158,10 +201,9 @@ public static class CaseTiles
             var insurance = InsuranceField?.GetValue(__instance) as EFT.UI.Insurance.InsuranceCompany;
 
             var keys = Keyring.Snapshot().Select(k => MakeKey(k.Tpl, k.Used)).Where(x => x != null).ToList();
-            var maps = MapCase.Snapshot().Select(MakeItem).Where(x => x != null).ToList();
             var views = new List<SlotView>();
             var built = new List<Item>();
-            foreach (var (id, tpl, contents) in new[] { ("Key ring", KeyToolTpl, keys), ("Map case", DocumentsCaseTpl, maps) })
+            foreach (var (id, tpl, contents) in new[] { ("Key ring", KeyToolTpl, keys) })
             {
                 var slot = BuildCase(player, id, tpl, contents, built);
                 if (slot == null)
@@ -224,7 +266,7 @@ public static class CaseTiles
                            ", item view " + (view.GetComponentInChildren<ItemView>(true) != null ? "yes (active " + view.GetComponentInChildren<ItemView>(true).gameObject.activeInHierarchy + ")" : "no") + ".");
             }
 
-            Plugin.Log("Cases: tiles added (" + views.Count + " of 2; key ring " + keys.Count + " key(s), map case " + maps.Count + " map(s)).");
+            Plugin.Log("Cases: tile added (" + views.Count + " of 1; key ring " + keys.Count + " key(s)).");
         }
         catch (Exception e)
         {
@@ -289,7 +331,7 @@ public static class CaseTiles
         CompoundItem box = null;
         try
         {
-            box = factory.CreateItem(MongoID.Generate(), tpl, null) as CompoundItem;
+            box = ItemTile.FromTpl(tpl) as CompoundItem;
         }
         catch (Exception e)
         {
@@ -332,22 +374,10 @@ public static class CaseTiles
         return slot;
     }
 
-    private static Item MakeItem(string tpl)
-    {
-        try
-        {
-            return Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), tpl, null);
-        }
-        catch (Exception e)
-        {
-            Plugin.LogError("Cases: item " + tpl + " could not be made: " + e.Message);
-            return null;
-        }
-    }
 
     private static Item MakeKey(string tpl, int used)
     {
-        var item = MakeItem(tpl);
+        var item = ItemTile.FromTpl(tpl);
         var key = Keyring.KeyOf(item);
         if (key != null)
         {
@@ -406,7 +436,7 @@ public static class CaseTiles
         // (the slot holds the case, so it looks for a place in its grid); the checks of the move (3 of a key, 1 of a map, the server) are the ones of a move into the open case
         var dragged = __0?.Item;
         if (dragged != null && __instance.Slot.ContainedItem is Item box && KindOf.TryGetValue(box, out var forKeys)
-            && (forKeys ? Keyring.KeyOf(dragged) != null : MapCase.IsMapItem(dragged)))
+            && forKeys && Keyring.KeyOf(dragged) != null)
         {
             return true;
         }
@@ -459,6 +489,10 @@ public static class CaseTiles
     /// </summary>
     private sealed class BelowRow : MonoBehaviour
     {
+        public BelowRow(System.IntPtr pointer) : base(pointer)
+        {
+        }
+
         private const float Gap = 4f;
         private RectTransform _spec;
         private RectTransform _self;
@@ -539,6 +573,10 @@ public static class CaseTiles
     /// <summary>Removes the tiles when the panel goes without the game's dispose having run.</summary>
     private sealed class DestroyHook : MonoBehaviour
     {
+        public DestroyHook(System.IntPtr pointer) : base(pointer)
+        {
+        }
+
         public Action OnGone;
 
         private void OnDestroy()
@@ -604,9 +642,11 @@ public static class CaseTiles
         }
     }
 
-    public static bool TryRunPre(ItemController __instance, MethodBase __originalMethod, object[] __args, ref Task<IResult> __result)
+    public static bool TryRunPre(ItemController __instance, MethodBase __originalMethod, OperationResult operationResult, Callback callback, ref Il2CppSystem.Threading.Tasks.Task<IResult> __result)
     {
-        var operation = __args != null && __args.Length > 0 ? __args[0] : null;
+        // SPT 5.0 (IL2CPP): the parameters are named (an array of them is not given to the patch), the task of the game is an Il2Cpp task
+        var __args = new object[] { operationResult, callback };
+        object operation = operationResult;
         var inner = Unwrap(operation);
         if (inner != null && Bypass.Remove(inner))
         {
@@ -617,12 +657,12 @@ public static class CaseTiles
         switch (move.Kind)
         {
             case MoveKind.Refused:
-                __result = Task.FromResult<IResult>(new FailedResult(move.Reason));
+                __result = Il2.Completed<IResult>(new FailedResult(move.Reason));
                 return false;
             case MoveKind.In:
             case MoveKind.Out:
                 _tryRun = __originalMethod as MethodInfo;
-                __result = TryRunAfterServer(__instance, inner, (object[])__args.Clone(), move);
+                __result = Il2.Bridge(TryRunAfterServer(__instance, inner, (object[])__args.Clone(), move));
                 return false;
             default:
                 return true;
@@ -828,7 +868,7 @@ public static class CaseTiles
 
             Quiet(GamePlayerOwner.MyPlayer, "a case move");
             Bypass.Add(inner);
-            var result = await (Task<IResult>)_tryRun.Invoke(controller, args);
+            var result = await Il2.Await((Il2CppSystem.Threading.Tasks.Task<IResult>)_tryRun.Invoke(controller, args));
             if (result == null || result.Failed)
             {
                 Plugin.LogError("Cases: the game could not do the move after the server agreed, undoing on the server.");
@@ -857,7 +897,7 @@ public static class CaseTiles
             : Newtonsoft.Json.JsonConvert.SerializeObject(new { Id = "", Tpl = move.Tpl, Carried = true });
         try
         {
-            var reply = Newtonsoft.Json.Linq.JObject.Parse(await SPT.Common.Http.RequestHandler.PostJsonAsync(route, body));
+            var reply = await ProServer.Ask(route, body);
             var ok = (bool?)reply["Ok"] ?? false;
             Plugin.Log("Cases: " + (undo ? "undo, " : "") + (move.Keys ? "key " : "map ") + move.Tpl + (move.Keys ? " (" + move.Used + " uses used)" : "") +
                        (putIn ? " put into the " : " taken out of the ") + (move.Keys ? "key ring" : "map case") + ": " + (ok ? "ok" : "refused (" + reply["Error"] + ")") + ".");
@@ -873,7 +913,10 @@ public static class CaseTiles
             // the client's own lists (doors, DynamicMaps) follow the server
             if (ok)
             {
-                _ = move.Keys ? Keyring.Refresh() : MapCase.Refresh();
+                if (move.Keys)
+                {
+                    _ = Keyring.Refresh();
+                }
             }
 
             return ok;

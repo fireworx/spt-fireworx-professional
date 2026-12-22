@@ -7,7 +7,7 @@ using EFT;
 using EFT.InventoryLogic;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 
 namespace Professional;
 
@@ -50,7 +50,7 @@ internal static class StockWindow
     {
         try
         {
-            var reply = JObject.Parse(await RequestHandler.PostJsonAsync(route, JsonConvert.SerializeObject(body)));
+            var reply = await ProServer.Ask(route, JsonConvert.SerializeObject(body));
             if (!((bool?)reply["Ok"] ?? false))
             {
                 Plugin.LogError("Stock: " + reply["Error"]);
@@ -75,17 +75,6 @@ internal static class StockWindow
         }
     }
 
-    private static Item Make(string tpl)
-    {
-        try
-        {
-            return Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), tpl, null);
-        }
-        catch (Exception)
-        {
-            return null;
-        }
-    }
 
     private static string NameOf(Item item, string tpl) => item != null ? item.ShortName.Localized() : tpl;
 
@@ -108,7 +97,7 @@ internal static class StockWindow
             var mode = (string)entry["Mode"] ?? "item";
             var chosen = (string)entry["Recipe"] ?? "";
             var recipes = (entry["Recipes"] as JArray ?? new JArray()).ToList();
-            var item = Make(tpl);
+            var item = ItemTile.FromTpl(tpl);
             var name = NameOf(item, tpl);
 
             all.Rows.Add(new MessagesPanel.Row
@@ -135,8 +124,8 @@ internal static class StockWindow
 
                 var index = Math.Max(0, recipes.FindIndex(r => (string)r["Id"] == chosen));
                 var recipe = recipes[index];
-                var needs = string.Join(", ", (recipe["Items"] as JArray ?? new JArray()).Select(c => (int)c["Count"] + " x " + NameOf(Make((string)c["Tpl"]), (string)c["Tpl"])));
-                var tools = string.Join(", ", (recipe["Tools"] as JArray ?? new JArray()).Select(c => NameOf(Make((string)c["Tpl"]), (string)c["Tpl"])));
+                var needs = string.Join(", ", (recipe["Items"] as JArray ?? new JArray()).Select(c => (int)c["Count"] + " x " + NameOf(ItemTile.FromTpl((string)c["Tpl"]), (string)c["Tpl"])));
+                var tools = string.Join(", ", (recipe["Tools"] as JArray ?? new JArray()).Select(c => NameOf(ItemTile.FromTpl((string)c["Tpl"]), (string)c["Tpl"])));
                 var row = new MessagesPanel.Row
                 {
                     Label = "Recipe " + (index + 1) + " of " + recipes.Count + ": " + HideoutBuild.AreaName((int)recipe["Area"]) + ", makes " + (int)recipe["Count"],

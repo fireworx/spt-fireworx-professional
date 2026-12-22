@@ -23,11 +23,8 @@ public sealed class UnpackRequest : IRequestData
     public bool ToStash { get; set; }
 }
 
-public sealed class UnpackResponse
+public sealed class UnpackResponse : ProResponse
 {
-    public bool Ok { get; set; }
-    public string? Error { get; set; }
-
     /// <summary>The container can leave a case behind (see <see cref="ProKeepCase"/>): Kept tells whether it stayed.</summary>
     public bool Has { get; set; }
     public bool Kept { get; set; }

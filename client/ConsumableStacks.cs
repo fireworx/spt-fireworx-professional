@@ -4,7 +4,7 @@ using EFT;
 using EFT.HealthSystem;
 using EFT.InventoryLogic;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 
 namespace Professional;
 
@@ -33,13 +33,13 @@ internal class StackedUsePatch : ModulePatch
             return;
         }
 
-        var food = item.GetItemComponent<FoodDrinkComponent>();
+        var food = item.Comp<FoodDrinkComponent>();
         if (food != null && food.MaxResource <= 1.01f)
         {
             food.HpPercent = food.MaxResource;
         }
 
-        var kit = item.GetItemComponent<MedKitComponent>();
+        var kit = item.Comp<MedKitComponent>();
         if (kit != null && kit.MaxHpResource <= 1)
         {
             kit.HpResource = kit.MaxHpResource;

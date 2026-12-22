@@ -20,10 +20,8 @@ public sealed class StashDeltaRequest : IRequestData
     public Dictionary<string, int>? Left { get; set; }
 }
 
-public sealed class StashDeltaResponse
+public sealed class StashDeltaResponse : ProResponse
 {
-    public bool Ok { get; set; }
-    public string? Error { get; set; }
     /// <summary>Items that came from the carried gear got a new id here: old id to new id.</summary>
     public Dictionary<string, string> Renamed { get; set; } = [];
     public string? Where { get; set; }
@@ -37,9 +35,8 @@ public sealed class StashRevResponse
     public string Rev { get; set; } = "";
 }
 
-public sealed class StashFullResponse
+public sealed class StashFullResponse : ProResponse
 {
-    public bool Ok { get; set; }
     public List<Item> Items { get; set; } = [];
     public string Version { get; set; } = "";
     public string Rev { get; set; } = "";
@@ -47,7 +44,6 @@ public sealed class StashFullResponse
     public string Stash { get; set; } = "";
     public int Width { get; set; } = 10;
     public int Height { get; set; } = 120;
-    public string? Error { get; set; }
     /// <summary>TEMPORARY: what the lost-items check did when the screen opened (null = nothing found).</summary>
     public string? Cleaned { get; set; }
 }
@@ -170,8 +166,7 @@ public static class ProStashFull
         }
         catch (Exception e)
         {
-            ProLog.Error("stash screen", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("stash screen", e);
         }
 
         return response;
@@ -266,8 +261,7 @@ public static class ProStashFull
         }
         catch (Exception e)
         {
-            ProLog.Error("stash screen", e);
-            response.Error = e.GetType().Name + ": " + e.Message;
+            response.Failed("stash screen", e);
         }
 
         return response;
